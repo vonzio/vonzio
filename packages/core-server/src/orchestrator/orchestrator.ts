@@ -1,4 +1,5 @@
 import { EventEmitter } from "node:events";
+import { createHash } from "node:crypto";
 import { gzipSync } from "node:zlib";
 import { lookup as dnsLookup } from "node:dns/promises";
 import { existsSync, readFileSync } from "node:fs";
@@ -27,6 +28,7 @@ import { ensureContainerRunning } from "../container/ensure-running.js";
 import { CONTAINER_MODE_LABEL, ContainerMode, AGENT_UID, AGENT_GID, parseMemory } from "../container/docker-manager.js";
 import { SessionRegistry, VOLUME_PREFIX_WORKSPACE, VOLUME_PREFIX_SDK, VOLUME_PREFIX_DOCKER } from "../container/session-registry.js";
 import { WorkspaceProvisioner } from "../container/workspace.js";
+import { agentFingerprint } from "./live-agents.js";
 import { AgentCommunicator, type AgentMessage, type TaskPayload, type GoalVerdict, type GoalStopReason } from "./agent-comms.js";
 import { decideGoalNext } from "./goal-loop.js";
 import { modelHostsFromEnv, modelEndpointsFromEnv, planEgress, buildProxyEnv, routeModelThroughGateway, internalServerHost } from "./egress.js";
@@ -201,7 +203,23 @@ export interface OrchestratorDeps {
     /** PID ceiling for docker_access containers — higher than the default
      *  fork-bomb cap, since a nested compose stack + inner dockerd needs it. */
     containerPidsLimitDockerAccess?: number;
+    /** Keep a chat's agent process open between messages. Unset: never. */
+    liveAgents?: { idleMs: number; max: number };
+    /** When a workspace is prepared, also have self-hosted models read the
+     *  fixed part of the prompt ahead of the first message. */
+    promptPreread?: boolean;
   };
+}
+
+/** Everything the agent process needs for one message. */
+interface PreparedTurn {
+  payload: TaskPayload;
+  model: string | null | undefined;
+  /** The turn may run on (and leave behind) an open agent. */
+  live: boolean;
+  fingerprint: Record<string, string>;
+  /** Drop the MCP tokens made for this turn. */
+  release: () => void;
 }
 
 interface ActiveTask {
@@ -266,6 +284,13 @@ export class Orchestrator extends EventEmitter {
   // Token lifetime — generous (tasks can run long); bounds replay if a token
   // leaks from a container env.
   private readonly EGRESS_TOKEN_TTL_SECONDS = 24 * 60 * 60;
+  /** Which documents each container's /knowledge holds. */
+  private knowledgeVersions = new Map<string, string>();
+  /** Workspaces being started ahead of their first message. */
+  private preparing = new Map<string, Promise<void>>();
+  /** Set by the server: give back a workspace that was only prepared for this
+   *  user, to make room for one that is needed. False if there was none. */
+  reclaimPrepared: (userId: string) => Promise<boolean> = async () => false;
   private memoryTokens = new Map<string, { userId: string; profileId: string; orgId: string | null }>();
   private notifyTokens = new Map<string, { userId: string; sessionId: string }>();
   private mailTokens = new Map<string, { userId: string; sessionId: string; profileId: string }>();
@@ -288,9 +313,9 @@ export class Orchestrator extends EventEmitter {
 
   constructor(private deps: OrchestratorDeps) {
     super();
-    this.agentComms = new AgentCommunicator(deps.containerManager);
     this.retry = new RetryHandler();
     this.log = deps.log?.child({ component: "orchestrator" }) ?? noopLogger;
+    this.agentComms = new AgentCommunicator(deps.containerManager, deps.config.liveAgents, this.log);
   }
 
   resolveMemoryToken(token: string): { userId: string; profileId: string; orgId: string | null } | undefined {
@@ -515,6 +540,8 @@ export class Orchestrator extends EventEmitter {
   async detachSessionContainer(sessionId: string, userId: string): Promise<boolean> {
     const session = this.deps.sessionRegistry.get(sessionId);
     if (!session || session.user_id !== userId) return false;
+    // Started ahead of the first message: it is on the wrong network too.
+    await this.preparing.get(sessionId)?.catch(() => {});
     const containerId = session.container_id;
     if (!containerId) return true;
     // safeRemoveContainer decrements the sidecar refCount and schedules
@@ -570,6 +597,7 @@ export class Orchestrator extends EventEmitter {
 
   async stop(): Promise<void> {
     this.running = false;
+    this.agentComms.live.closeAll();
     for (const timer of this.activeTimers.values()) {
       clearTimeout(timer);
     }
@@ -919,6 +947,9 @@ export class Orchestrator extends EventEmitter {
     if (!task.session_id) {
       throw new Error("Session mode requires session_id");
     }
+
+    // A workspace being prepared for this chat: let that finish, then use it.
+    await this.preparing.get(task.session_id)?.catch(() => {});
 
     const profile = await this.fetchProfile(task);
     const env = await this.buildEnvFromProfile(profile);
@@ -1361,6 +1392,7 @@ export class Orchestrator extends EventEmitter {
     );
     const usedBytes = usages.reduce((sum, n) => sum + n, 0);
     if (usedBytes + newBytes > capBytes) {
+      if (await this.reclaimPrepared(userId)) return this.assertUserMemoryBudget(userId, memory);
       throw new Error(
         `workspace memory budget exceeded: this user's running workspaces are using ` +
         `~${Math.round(usedBytes / 1024 ** 3)}g and ${memory} more would pass the ${cap} per-user limit. ` +
@@ -1522,7 +1554,16 @@ export class Orchestrator extends EventEmitter {
     return containerId;
   }
 
-  private async runAgent(task: Task, containerId: string, profile: ResolvedProfile, env?: Record<string, string>, isResume?: boolean): Promise<TaskResult> {
+  /** Get the workspace ready for a turn and build what the agent process needs.
+   *  `ahead`: there is no message yet (see startAgentAhead). */
+  private async prepareTurn(
+    task: Task,
+    containerId: string,
+    profile: ResolvedProfile,
+    env?: Record<string, string>,
+    isResume?: boolean,
+    ahead = false,
+  ): Promise<PreparedTurn> {
     // Effective model FIRST — the gateway/proxy startup below needs it. Task →
     // workspace.model_override → profile.model, shared with the dashboard and
     // bot model pickers so all code paths use the same precedence.
@@ -1551,8 +1592,9 @@ export class Orchestrator extends EventEmitter {
     // Per-turn model file for the long-running gateway daemons: their process
     // env is frozen at daemon start, so a mid-session model switch (workspace
     // model_override) would leave the claude-*-substitution stale without it.
+    const gatewaySetup: string[] = [];
     if (gatewayProvider && env) {
-      await this.runSetupCommands(containerId, ['printf %s "$LLM_GATEWAY_DEFAULT_MODEL" > /tmp/llm-gateway.model'], env);
+      gatewaySetup.push('printf %s "$LLM_GATEWAY_DEFAULT_MODEL" > /tmp/llm-gateway.model');
     }
 
     // Start the in-container gateway (packages/llm-gateway, on byok) for every
@@ -1564,7 +1606,7 @@ export class Orchestrator extends EventEmitter {
     // previous provider. PID + routing files avoid a procps dependency and
     // skip needless restarts when nothing changed.
     if (env?.LLM_GATEWAY_MODE) {
-      await this.runSetupCommands(containerId, [
+      gatewaySetup.push(
         'NEW="$LLM_GATEWAY_MODE|$LLM_GATEWAY_TARGET_URL|$LLM_GATEWAY_PASSTHROUGH_RAW|$OPENCODE_ORG_ID"\n' +
         'OLD="$(cat /tmp/llm-gateway.pid 2>/dev/null)"\n' +
         'if [ "$(cat /tmp/llm-gateway.target 2>/dev/null)" = "$NEW" ] && kill -0 "$OLD" 2>/dev/null; then\n' +
@@ -1586,8 +1628,14 @@ export class Orchestrator extends EventEmitter {
         '  printf %s "$NEW" > /tmp/llm-gateway.target\n' +
         "  sleep 0.3\n" +
         "fi",
-      ], env);
+      );
     }
+    // One command, and alongside the rest of the preparation: this runs before
+    // every message. Awaited before the agent starts.
+    const gatewayReady = gatewaySetup.length > 0
+      ? this.runSetupCommands(containerId, [gatewaySetup.join("\n")], env)
+      : Promise.resolve();
+    gatewayReady.catch(() => { /* reported where it is awaited */ });
 
     // For session mode, look up the SDK's session ID from prior runs.
     // On first turn: don't pass session_id (SDK generates its own UUID).
@@ -1806,7 +1854,7 @@ export class Orchestrator extends EventEmitter {
         `use \`local_bash\`, \`local_read\`, \`local_write\`, \`local_edit\` instead — they execute on the user's filesystem. ` +
         `All paths are confined to the project root; the user sees a preview and may reject any call, so explain destructive actions and prefer the smallest change that works.`;
     }
-    this.emit("task:system_prompt", task.id, task.session_id, systemPrompt);
+    if (!ahead) this.emit("task:system_prompt", task.id, task.session_id, systemPrompt);
 
     // Resolve subagents from profile's agent_ids
     const agentIds = profile.agent_ids ?? [];
@@ -1822,12 +1870,14 @@ export class Orchestrator extends EventEmitter {
     // setting scope so the SDK discovers them.
     const skillIds = profile.skill_ids ?? [];
     let hasSkills = false;
+    const skillContents: string[] = [];
     if (skillIds.length > 0) {
       const resolvedSkills = await this.deps.skillService.resolveSkills(skillIds);
       for (const skill of resolvedSkills) {
         // Sanitized at upload time, but guard the shell interpolation anyway.
         const safe = skill.name.replace(/[^a-zA-Z0-9._-]/g, "-");
         const dir = `"$HOME/.claude/skills/${safe}"`;
+        skillContents.push(safe, skill.archive ? skill.archive.toString("base64") : skill.content);
         if (skill.archive) {
           // Stream the zip in (base64) and unpack it into the skill dir.
           await this.drainExec(
@@ -1876,9 +1926,18 @@ export class Orchestrator extends EventEmitter {
       // world-readable (umask 022 → 644 / dirs 755), so the agent can still
       // Read them — but not modify them, which is exactly the read-only intent.
       const ROOT = "root";
-      await this.drainExec(containerId, ["sh", "-c", "rm -rf /knowledge"], undefined, ROOT);
+      // Only when the documents changed since this container last got them.
+      const version = createHash("sha256")
+        .update(JSON.stringify([isAnthropicProvider, documents.map((d) => [d.id, d.name, d.media_type, d.content_b64])]))
+        .digest("hex");
+      const outdated = this.knowledgeVersions.get(containerId) !== version;
+      const mount = async (cmd: string[], stdin?: string) => {
+        if (outdated) await this.drainExec(containerId, cmd, stdin, ROOT);
+      };
+      this.knowledgeVersions.delete(containerId);
+      await mount(["sh", "-c", "rm -rf /knowledge"]);
       if (documents.length > 0) {
-        await this.drainExec(containerId, ["mkdir", "-p", "/knowledge"], undefined, ROOT);
+        await mount(["mkdir", "-p", "/knowledge"]);
         const indexLines: string[] = [];
         const usedNames = new Set<string>();
         for (const doc of documents) {
@@ -1897,7 +1956,7 @@ export class Orchestrator extends EventEmitter {
             indexLines.push(`- ${safeName} — image, NOT available to this model (needs a vision-capable model)`);
             continue;
           }
-          await this.drainExec(containerId, ["sh", "-c", `base64 -d > /knowledge/${safeName}`], doc.content_b64, ROOT);
+          await mount(["sh", "-c", `base64 -d > /knowledge/${safeName}`], doc.content_b64);
           indexLines.push(`- ${safeName} (${doc.media_type})`);
           knowledgeManifest.push(`${safeName} (${doc.media_type})`);
         }
@@ -1906,12 +1965,13 @@ export class Orchestrator extends EventEmitter {
           "Reference documents for this agent. Read them with Read/Grep/Glob. " +
           pdfGuidance + "\n\n" +
           indexLines.join("\n") + "\n";
-        await this.drainExec(containerId, ["sh", "-c", "cat > /knowledge/INDEX.md"], indexMd, ROOT);
+        await mount(["sh", "-c", "cat > /knowledge/INDEX.md"], indexMd);
         // Ensure world-readable + traversable so the non-root agent can read them.
-        await this.drainExec(containerId, ["sh", "-c", "chmod -R a+rX /knowledge || true"], undefined, ROOT);
+        await mount(["sh", "-c", "chmod -R a+rX /knowledge || true"]);
         hasKnowledge = true;
         this.log.info({ taskId: task.id, count: documents.length }, "knowledge: mounted /knowledge");
       }
+      this.knowledgeVersions.set(containerId, version);
     } catch (err) {
       // A mount failure must not kill the task — the agent just runs without the
       // docs. Surfaced in logs so we can see size/timeout issues.
@@ -2067,6 +2127,46 @@ export class Orchestrator extends EventEmitter {
       supports_images: supportsImages,
     };
 
+    const released = { done: false };
+    const release = () => {
+      if (released.done) return;
+      released.done = true;
+      for (const { type, token } of mcpTokensToClean) {
+        if (type === "memory") this.memoryTokens.delete(token);
+        else if (type === "notify") this.notifyTokens.delete(token);
+        else if (type === "mail") this.mailTokens.delete(token);
+        else if (type === "calendar") this.calendarTokens.delete(token);
+        else if (type === "platform") this.platformTokens.delete(token);
+        else if (type === "plugin") this.pluginMcpTokens.delete(token);
+        else if (type === "localfs") this.localFsTokens.delete(token);
+      }
+    };
+    try {
+      await gatewayReady;
+    } catch (err) {
+      release();
+      throw err;
+    }
+    return {
+      payload,
+      model,
+      // A budget or an output format covers one message, not a whole process.
+      live: this.agentComms.live.enabled && task.mode === "session" && !!task.session_id
+        && !task.max_budget_usd && !task.output_schema,
+      fingerprint: agentFingerprint(payload, env, mcpTokensToClean.map((t) => t.token), {
+        platform_capabilities: platformCapabilities,
+        // Apart, so an agent that saves a memory can stay open (see runAgent).
+        system_prompt: memorySection ? payload.system_prompt?.replace(memorySection, "") : payload.system_prompt,
+        memory: memorySection,
+        skills: skillContents,
+      }),
+      release,
+    };
+  }
+
+  private async runAgent(task: Task, containerId: string, profile: ResolvedProfile, env?: Record<string, string>, isResume?: boolean): Promise<TaskResult> {
+    const { payload, model, live, fingerprint, release } = await this.prepareTurn(task, containerId, profile, env, isResume);
+
     let result: TaskResult | null = null;
     try {
     // For relay: only use the task's own session_id (not the SDK's internal UUID)
@@ -2078,7 +2178,10 @@ export class Orchestrator extends EventEmitter {
     // Track current tool_use to pair with tool_result
     let currentToolName: string | undefined;
 
-    for await (const msg of this.agentComms.dispatch(containerId, payload, env)) {
+    const messages = live
+      ? this.agentComms.dispatchLive(containerId, payload, env, { fingerprint, release })
+      : this.agentComms.dispatch(containerId, payload, env);
+    for await (const msg of messages) {
       // The SDK reports an upstream rejection as assistant text ("API Error:
       // 400 {…json…}") and as the turn's result. Reword it before it reaches
       // any surface (and the event log) so the user sees a readable message
@@ -2170,18 +2273,18 @@ export class Orchestrator extends EventEmitter {
     // surfaces show tokens only (usageBillingFor in @vonzio/shared).
     result.billing = usageBillingFor(profile.resolved_provider);
 
+    // What the agent saved to memory during this message is in the conversation
+    // it holds: no reason to start a new one for it. Memories changed between
+    // messages (another chat, the dashboard) still are.
+    if (live && profile.memory_enabled !== false && profile.user_id) {
+      this.agentComms.live.accept(containerId, "memory", await this.buildMemorySection(profile.user_id, profile.id));
+    }
+
     return result;
     } finally {
-      // Clean up MCP tokens even if the agent errors
-      for (const { type, token } of mcpTokensToClean) {
-        if (type === "memory") this.memoryTokens.delete(token);
-        else if (type === "notify") this.notifyTokens.delete(token);
-        else if (type === "mail") this.mailTokens.delete(token);
-        else if (type === "calendar") this.calendarTokens.delete(token);
-        else if (type === "platform") this.platformTokens.delete(token);
-        else if (type === "plugin") this.pluginMcpTokens.delete(token);
-        else if (type === "localfs") this.localFsTokens.delete(token);
-      }
+      // Clean up MCP tokens even if the agent errors. An agent that stays open
+      // keeps its own until it closes.
+      if (!live) release();
     }
   }
 
@@ -2259,6 +2362,65 @@ export class Orchestrator extends EventEmitter {
     }
 
     return containerId;
+  }
+
+  /**
+   * Start a workspace for a chat whose first message is still being written:
+   * container, setup, and an agent waiting for that message. Everything the
+   * message then finds different (another model, a new memory) is redone for it.
+   */
+  prepareWorkspace(sessionId: string, agent: Profile): Promise<void> {
+    const work = (async () => {
+      const egress = agent.default_egress_domains ?? [];
+      // The same task the first message will make (see TaskService.submit).
+      const task: Task = {
+        id: `ahead_${nanoid()}`,
+        mode: "session",
+        status: "running",
+        prompt: "",
+        profile_id: agent.id,
+        session_id: sessionId,
+        allowed_tools: agent.default_tools?.length ? agent.default_tools : undefined,
+        egress_domains: egress.length ? [...new Set(egress)] : undefined,
+        priority: "normal",
+        attempt: 1,
+        created_at: new Date().toISOString(),
+      };
+      const profile = await this.fetchProfile(task);
+      const containerId = await this.wakeWorkspaceContainer(sessionId, profile);
+      if (!containerId || !this.agentComms.live.enabled) return;
+      const env = await this.buildEnvFromProfile(profile);
+      const turn = await this.prepareTurn(task, containerId, profile, env, true, true);
+      // Only for a model server of the user's own: elsewhere this would be
+      // billed, and there it is what makes the first message slow.
+      const preread = this.deps.config.promptPreread === true
+        && profile.resolved_provider === "openai" && !!profile.resolved_base_url;
+      await this.agentComms.live.startAhead(
+        containerId,
+        { ...turn.payload, ...(preread ? { preread } : {}) },
+        env,
+        turn,
+      );
+    })().finally(() => this.preparing.delete(sessionId));
+    this.preparing.set(sessionId, work);
+    return work;
+  }
+
+  /** Remove a prepared workspace nobody used, with its volumes. */
+  async discardPrepared(sessionId: string): Promise<void> {
+    await this.preparing.get(sessionId)?.catch(() => {});
+    const session = this.deps.sessionRegistry.get(sessionId);
+    if (!session?.prepared) return;
+    this.deps.sessionRegistry.dropPrepared(sessionId);
+    if (session.container_id) await this.safeRemoveContainer(session.container_id);
+    for (const prefix of [VOLUME_PREFIX_WORKSPACE, VOLUME_PREFIX_SDK, VOLUME_PREFIX_DOCKER]) {
+      await this.deps.containerManager.removeNamedVolume(`${prefix}${sessionId}`).catch(() => {});
+    }
+  }
+
+  /** Close the agent process kept open in a container (before a pause). */
+  closeLiveAgent(containerId: string): void {
+    this.agentComms.live.close(containerId);
   }
 
   /** True when a task is currently dispatching for this session. Used by the
@@ -2759,6 +2921,8 @@ export class Orchestrator extends EventEmitter {
   }
 
   private async safeRemoveContainer(containerId: string): Promise<void> {
+    this.agentComms.live.close(containerId);
+    this.knowledgeVersions.delete(containerId);
     // If this agent was attached to a shared VPN sidecar, decrement
     // the tunnel's refcount. Only tear down the sidecar when the
     // last attached agent goes away; otherwise other agents lose

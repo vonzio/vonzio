@@ -64,4 +64,7 @@ export interface Workspace {
    *  it to the next prompt. Cleared by the orchestrator after the first
    *  task fires. Same code path as `crossModelReplay`. */
   needs_context_replay?: boolean;
+  /** Transient in-memory flag, NOT persisted. Started ahead of a first message
+   *  that may never come: hidden from lists, not in the DB, removed if unused. */
+  prepared?: boolean;
 }

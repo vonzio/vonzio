@@ -212,6 +212,11 @@ The full env var reference is in [packages/core-server/src/config.ts](../package
 | `POOL_MIN_SIZE` | `0` | Warm container count |
 | `SESSION_IDLE_TTL_SECS` | `14400` | How long a paused session sticks around |
 | `SESSION_IDLE_PAUSE_SECS` | `900` | Idle seconds before a chat's container is paused (`docker pause`) — near-zero CPU while parked, instant resume on the next message. `0` disables. Persistent workstations use `WORKSTATION_IDLE_PAUSE_SECS` instead. |
+| `LIVE_AGENT_IDLE_SECS` | `600` | How long a chat's agent process stays open after a message, so the next one skips its start. Uses its memory (a few hundred MB) meanwhile. `0` starts a new process for every message |
+| `LIVE_AGENT_MAX` | `20` | Most agent processes kept open at once on the server; the longest-idle one makes room |
+| `PREPARED_WORKSPACES_MAX` | `5` | Workspaces started when users open **New task**, before their first message (one per user, this many on the server). `0` disables |
+| `PREPARED_WORKSPACE_TTL_SECS` | `300` | A prepared workspace that got no message is removed after this long |
+| `PROMPT_PREREAD` | `on` | While a workspace is prepared, have a self-hosted model (an OpenAI-type key with its own URL) read the agent's instructions, so they are cached when the message arrives. `off` if that endpoint bills per token |
 | `EGRESS_ENFORCEMENT` | `1` (new installs) | Agents reach the internet only through the egress proxy (model endpoint + built-in registries/git hosts + allowlists). `0` = unrestricted. Upgraded installs are pinned to `0` — see [HARDENING.md](HARDENING.md#restrict-agent-egress). |
 | `EGRESS_ALLOWED_HOSTS` | unset | Comma-separated extra hosts every agent may reach (subdomains included) |
 | `EGRESS_BUILTIN_ALLOWLIST` | `true` | `false` drops the built-in list of model providers, package registries and git hosts |

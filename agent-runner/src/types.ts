@@ -44,6 +44,12 @@ export interface TaskPayload {
   model?: string;
   effort?: string;
   attachments?: Attachment[];
+  /** Stay open after the first message and take more of them on stdin, one
+   *  `{"prompt": …}` line each (see live.ts). */
+  live?: boolean;
+  /** Live, with no message yet: also have the provider read the fixed part of
+   *  the prompt now, so it is cached when the first message arrives. */
+  preread?: boolean;
 }
 
 export interface GoalVerdict {
@@ -82,7 +88,12 @@ export interface JudgeRequest {
 }
 
 export interface RunnerMessage {
-  type: "init" | "token" | "tool_use" | "tool_result" | "result" | "error" | "exit" | "ask_user" | "verdict";
+  type: "init" | "token" | "tool_use" | "tool_result" | "result" | "error" | "exit" | "ask_user" | "verdict"
+    /** Live mode: this message is done, the process is waiting for the next. */
+    | "turn_end"
+    /** Live mode: project settings changed on disk; the message was NOT run,
+     *  start a new process for it. */
+    | "restart";
   session_id?: string;
   verdict?: GoalVerdict;
   text?: string;

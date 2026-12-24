@@ -4,6 +4,7 @@ import type {
   ContainerManager,
   ContainerCreateOptions,
   ContainerInfo,
+  ContainerProcess,
   TerminalSession,
   TerminalSessionOptions,
 } from "@vonzio/shared";
@@ -35,6 +36,44 @@ export const ContainerMode = {
   EgressProxy: "egress-proxy",
 } as const;
 export type ContainerModeValue = (typeof ContainerMode)[keyof typeof ContainerMode];
+
+/** How long a process gets to exit once its stdin is closed. */
+const PROCESS_CLOSE_GRACE_MS = 5_000;
+
+/** Lines of a non-TTY exec stream. Docker cuts the output into frames with an
+ *  8-byte header [stream, 0, 0, 0, size (4 bytes big-endian)]; a line or a
+ *  character may span frames, so each stream is reassembled before splitting. */
+export async function* demuxLines(stream: AsyncIterable<Buffer | string>): AsyncIterable<string> {
+  let pending: Buffer = Buffer.alloc(0);
+  const rest = new Map<number, Buffer>();
+  try {
+    for await (const chunk of stream) {
+      const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      pending = pending.length ? Buffer.concat([pending, bytes]) : bytes;
+      while (pending.length >= 8) {
+        const size = pending.readUInt32BE(4);
+        if (pending.length < 8 + size) break;
+        const source = pending[0];
+        const payload = pending.subarray(8, 8 + size);
+        pending = pending.subarray(8 + size);
+        const before = rest.get(source);
+        let text = before?.length ? Buffer.concat([before, payload]) : payload;
+        for (let nl = text.indexOf(10); nl !== -1; nl = text.indexOf(10)) {
+          const line = text.subarray(0, nl).toString("utf8");
+          text = text.subarray(nl + 1);
+          if (line.trim()) yield line;
+        }
+        rest.set(source, text);
+      }
+    }
+  } catch {
+    // The connection broke; what arrived before was already handed out.
+  }
+  for (const text of rest.values()) {
+    const line = text.toString("utf8");
+    if (line.trim()) yield line;
+  }
+}
 
 export class DockerManager implements ContainerManager {
   constructor(
@@ -247,6 +286,32 @@ export class DockerManager implements ContainerManager {
         if (line.trim()) yield line;
       }
     }
+  }
+
+  async startProcess(id: string, cmd: string[], env?: Record<string, string>): Promise<ContainerProcess> {
+    const exec = await this.docker.getContainer(id).exec({
+      Cmd: cmd,
+      AttachStdin: true,
+      AttachStdout: true,
+      AttachStderr: true,
+      Env: env ? Object.entries(env).map(([k, v]) => `${k}=${v}`) : undefined,
+    });
+    const stream = await exec.start({ hijack: true, stdin: true });
+    // A broken pipe shows up as the end of `lines`; it must not crash us.
+    stream.on("error", () => { /* handled via the end of the stream */ });
+    let closing = false;
+    return {
+      writeLine: (line) => { if (!closing) stream.write(line + "\n"); },
+      lines: demuxLines(stream),
+      close: () => {
+        if (closing) return;
+        closing = true;
+        stream.end();
+        const timer = setTimeout(() => (stream as unknown as { destroy(): void }).destroy(), PROCESS_CLOSE_GRACE_MS);
+        timer.unref();
+        stream.once("close", () => clearTimeout(timer));
+      },
+    };
   }
 
   async createTerminalSession(

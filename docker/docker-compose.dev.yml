@@ -104,6 +104,11 @@ services:
       - POOL_MAX_SIZE=5
       - SESSION_IDLE_TTL_SECS=14400
       - SESSION_IDLE_PAUSE_SECS=${SESSION_IDLE_PAUSE_SECS:-900}
+      - LIVE_AGENT_IDLE_SECS=${LIVE_AGENT_IDLE_SECS:-600}
+      - LIVE_AGENT_MAX=${LIVE_AGENT_MAX:-20}
+      - PREPARED_WORKSPACES_MAX=${PREPARED_WORKSPACES_MAX:-5}
+      - PREPARED_WORKSPACE_TTL_SECS=${PREPARED_WORKSPACE_TTL_SECS:-300}
+      - PROMPT_PREREAD=${PROMPT_PREREAD:-on}
       - MAX_SESSION_CONTAINERS=10
       # Path-mode preview: no wildcard DNS needed. Agent dev servers
       # are reachable through http://localhost:3000/preview/{container_id}/{port}/

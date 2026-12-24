@@ -4,10 +4,8 @@ import { emit } from "./emit.js";
 import { ReplyText } from "./reply-text.js";
 import { buildMcpServers } from "./tool-loader.js";
 
-export async function runTask(payload: TaskPayload): Promise<void> {
-  // Dynamic import to allow mocking in tests
-  const { query } = await import("@anthropic-ai/claude-agent-sdk");
-
+/** Everything the SDK needs to start this agent, apart from the message. */
+export async function buildOptions(payload: TaskPayload): Promise<Record<string, unknown>> {
   // Build MCP servers config from tool files and MCP server definitions
   const mcpServers = await buildMcpServers(payload.tool_files, payload.mcp_servers);
 
@@ -158,6 +156,14 @@ export async function runTask(payload: TaskPayload): Promise<void> {
     }
   }
 
+  return options;
+}
+
+export async function runTask(payload: TaskPayload): Promise<void> {
+  // Dynamic import to allow mocking in tests
+  const { query } = await import("@anthropic-ai/claude-agent-sdk");
+  const options = await buildOptions(payload);
+
   // If attachments were written to /workspace by the orchestrator, the prompt already references them
   const prompt = payload.prompt;
 
@@ -171,29 +177,57 @@ export async function runTask(payload: TaskPayload): Promise<void> {
     options,
   });
 
+  const turn = new TurnReader();
+  try {
+    for await (const message of q) {
+      if (!turn.read(message as Record<string, unknown>)) {
+        abortController.abort();
+        break;
+      }
+    }
+  } catch (err) {
+    turn.failed(err);
+  }
+}
+
+/** Turns the SDK's messages for one user message into runner messages. */
+export class TurnReader {
   // The SDK reports a failed API call twice: as a synthetic assistant message
   // carrying the error text, then as an error result (and finally a thrown
   // "… returned an error result: <text>"). Hold the assistant copy back and
   // report the failure once, as an error.
-  let heldErrorText: string | null = null;
-  let errorEmitted = false;
-  const emitError = (error: string) => {
-    if (errorEmitted) return;
-    errorEmitted = true;
+  private heldErrorText: string | null = null;
+  private errorEmitted = false;
+  private reply = new ReplyText((text, partial) => emit({ type: "token", text, ...(partial ? { partial } : {}) }));
+
+  /** @param priorCostUsd what the process had already spent: the SDK reports a
+   *  running total, and each turn must only report its own share. */
+  constructor(private priorCostUsd = 0) {}
+
+  get hasFailed(): boolean {
+    return this.errorEmitted;
+  }
+
+  private emitError(error: string): void {
+    if (this.errorEmitted) return;
+    this.errorEmitted = true;
     emit({ type: "error", error: stripSdkErrorPrefix(error) });
-  };
+  }
 
-  const reply = new ReplyText((text, partial) => emit({ type: "token", text, ...(partial ? { partial } : {}) }));
+  /** The SDK threw. Nothing more to say if the failure was already reported
+   *  (an error result, or the abort after a rejected key). */
+  failed(err: unknown): void {
+    this.emitError(err instanceof Error ? err.message : String(err));
+  }
 
-  try {
-  for await (const message of q) {
+  /** Handle one SDK message. False: the key was rejected, stop here. */
+  read(message: Record<string, unknown>): boolean {
     if (message.type === "system" && (message as Record<string, unknown>).subtype === "api_retry") {
       // A rejected key won't start working on a retry — fail the turn now.
       const status = (message as Record<string, unknown>).error_status;
       if (status === 401 || status === 403) {
-        emitError(`API Error: ${status} ${status === 401 ? "Unauthorized" : "Forbidden"}`);
-        abortController.abort();
-        break;
+        this.emitError(`API Error: ${status} ${status === 401 ? "Unauthorized" : "Forbidden"}`);
+        return false;
       }
     } else if (message.type === "system" && (message as Record<string, unknown>).subtype === "init") {
       emit({
@@ -206,7 +240,7 @@ export async function runTask(payload: TaskPayload): Promise<void> {
       const msg = m.message as Record<string, unknown> | undefined;
       if (m.error && m.error !== "max_output_tokens") {
         // The SDK's synthetic error message — reported once, via the result.
-        heldErrorText = textOf(msg) || heldErrorText;
+        this.heldErrorText = textOf(msg) || this.heldErrorText;
       } else if (msg?.content && Array.isArray(msg.content)) {
         const blocks = msg.content as Array<Record<string, unknown>>;
         // Emit the turn's narration (text) BEFORE its tool calls. Within one
@@ -218,11 +252,11 @@ export async function runTask(payload: TaskPayload): Promise<void> {
           if (block.type !== "text" || !block.text) continue;
           // A subagent's text is never streamed, so it has nothing to match.
           if (m.parent_tool_use_id) emit({ type: "token", text: block.text as string });
-          else reply.finished(block.text as string);
+          else this.reply.finished(block.text as string);
         }
         for (const block of blocks) {
           if (block.type === "tool_use") {
-            if (!m.parent_tool_use_id) reply.settled();
+            if (!m.parent_tool_use_id) this.reply.settled();
             emit({
               type: "tool_use",
               tool: block.name as string,
@@ -235,17 +269,17 @@ export async function runTask(payload: TaskPayload): Promise<void> {
       const m = message as Record<string, unknown>;
       const event = m.event as Record<string, unknown> | undefined;
       // A subagent's text is not part of the reply.
-      if (!event || m.parent_tool_use_id) continue;
+      if (!event || m.parent_tool_use_id) return true;
 
       // Only text is streamed. Tool calls come from the finished assistant
       // message, with their full input.
       if (event.type === "message_start") {
-        reply.messageStart();
+        this.reply.messageStart();
       } else if (event.type === "content_block_start") {
-        reply.blockStart();
+        this.reply.blockStart();
       } else if (event.type === "content_block_delta") {
         const delta = event.delta as { type?: string; text?: string } | undefined;
-        if (delta?.type === "text_delta" && delta.text) reply.delta(delta.text);
+        if (delta?.type === "text_delta" && delta.text) this.reply.delta(delta.text);
       }
     } else if (message.type === "result") {
       const m = message as Record<string, unknown>;
@@ -258,14 +292,14 @@ export async function runTask(payload: TaskPayload): Promise<void> {
             text: "",
             input_tokens: ((m.usage as Record<string, number>)?.input_tokens) ?? 0,
             output_tokens: ((m.usage as Record<string, number>)?.output_tokens) ?? 0,
-            cost_usd: (m.total_cost_usd as number) ?? 0,
+            cost_usd: this.costOf(m),
             turns: (m.num_turns as number) ?? 0,
           },
         });
-        emitError((m.result as string) || heldErrorText || "The model call failed");
+        this.emitError((m.result as string) || this.heldErrorText || "The model call failed");
       } else if (m.subtype === "success") {
         // An error message the result didn't flag: show it as before.
-        if (heldErrorText) emit({ type: "token", text: heldErrorText });
+        if (this.heldErrorText) emit({ type: "token", text: this.heldErrorText });
         emit({
           type: "result",
           session_id: m.session_id as string,
@@ -273,7 +307,7 @@ export async function runTask(payload: TaskPayload): Promise<void> {
             text: m.result as string,
             input_tokens: ((m.usage as Record<string, number>)?.input_tokens) ?? 0,
             output_tokens: ((m.usage as Record<string, number>)?.output_tokens) ?? 0,
-            cost_usd: (m.total_cost_usd as number) ?? 0,
+            cost_usd: this.costOf(m),
             turns: (m.num_turns as number) ?? 0,
           },
         });
@@ -288,18 +322,19 @@ export async function runTask(payload: TaskPayload): Promise<void> {
             text: "",
             input_tokens: ((m.usage as Record<string, number>)?.input_tokens) ?? 0,
             output_tokens: ((m.usage as Record<string, number>)?.output_tokens) ?? 0,
-            cost_usd: (m.total_cost_usd as number) ?? 0,
+            cost_usd: this.costOf(m),
             turns: (m.num_turns as number) ?? 0,
           },
         });
-        emitError(`Agent failed: ${m.subtype}`);
+        this.emitError(`Agent failed: ${m.subtype}`);
       }
     }
+    return true;
   }
-  } catch (err) {
-    // Already reported (an error result, or the abort after a rejected key).
-    if (errorEmitted) return;
-    emitError(err instanceof Error ? err.message : String(err));
+
+  private costOf(m: Record<string, unknown>): number {
+    const total = (m.total_cost_usd as number) ?? 0;
+    return Math.max(0, total - this.priorCostUsd);
   }
 }
 

@@ -53,6 +53,7 @@ export { FILE_SERVER_PORT } from "./types/container.js";
 export type {
   ContainerCreateOptions,
   ContainerInfo,
+  ContainerProcess,
   ContainerManager,
   TerminalSession,
   TerminalSessionOptions,

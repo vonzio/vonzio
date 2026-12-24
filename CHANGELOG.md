@@ -5,6 +5,20 @@ All notable changes to vonzio OSS core are recorded here. Releases are cut as
 
 ## [Unreleased]
 
+### Added
+
+- **Follow-up messages start in a fraction of a second.** A chat's agent
+  process now stays open between messages instead of being started again for
+  each one. It closes after 10 idle minutes (`LIVE_AGENT_IDLE_SECS`), and
+  whenever something it was started with changes: model, tools, instructions,
+  credentials, project settings. The next message then starts a new one and
+  resumes the conversation, as before. Set it to `0` to turn this off.
+- **"New task" gets the workspace ready while you type.** The container, setup
+  commands and agent start when the screen opens, and the first message takes
+  them over. One that gets no message is removed (`PREPARED_WORKSPACES_MAX`,
+  `PREPARED_WORKSPACE_TTL_SECS`). With a self-hosted model, the agent's
+  instructions are also read ahead of the message (`PROMPT_PREREAD`).
+
 ### Changed
 
 - **Agents start with fewer tools, so the first reply comes sooner.** An

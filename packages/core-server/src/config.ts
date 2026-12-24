@@ -196,6 +196,19 @@ const configSchema = z.object({
   // Frees CPU/scheduler for parked conversations while keeping resume instant
   // (unpause, no context replay). 0 disables pausing. Issue #333.
   SESSION_IDLE_PAUSE_SECS: z.coerce.number().default(900),
+  // Keep a chat's agent process open this long after a message, so the next one
+  // skips its start (seconds). Costs its memory meanwhile. 0 = off.
+  LIVE_AGENT_IDLE_SECS: z.coerce.number().default(600),
+  // Most agent processes kept open at once; the longest-idle one makes room.
+  LIVE_AGENT_MAX: z.coerce.number().default(20),
+  // Start a workspace when the user opens "New task", before the first message.
+  // This many at once on the server (one per user). 0 = off.
+  PREPARED_WORKSPACES_MAX: z.coerce.number().default(5),
+  // Remove a prepared workspace that got no message after this long.
+  PREPARED_WORKSPACE_TTL_SECS: z.coerce.number().default(300),
+  // While preparing, let a self-hosted model (an OpenAI-type key with its own
+  // URL) read the agent's instructions, so they are cached for the message.
+  PROMPT_PREREAD: z.enum(["on", "off"]).default("on"),
   SESSION_MAX_LIFETIME_SECS: z.coerce.number().default(86400),
   MAX_SESSION_CONTAINERS: z.coerce.number().default(50),
 

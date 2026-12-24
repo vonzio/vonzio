@@ -1,6 +1,7 @@
 import type { ContainerManager } from "@vonzio/shared";
 import type { McpServerConfig } from "@vonzio/shared";
 import type { TaskAttachment } from "@vonzio/shared";
+import { LIVE_AGENT_PID_FILE, LiveAgents, type LiveAgentSpec, type LiveAgentsConfig } from "./live-agents.js";
 
 export interface GoalVerdict {
   done: boolean;
@@ -32,7 +33,9 @@ export interface JudgePayload {
 }
 
 export interface AgentMessage {
-  type: "init" | "token" | "tool_use" | "tool_result" | "result" | "error" | "exit" | "ask_user" | "verdict";
+  type: "init" | "token" | "tool_use" | "tool_result" | "result" | "error" | "exit" | "ask_user" | "verdict"
+    /** Live agents only (see live-agents.ts). */
+    | "turn_end" | "restart";
   session_id?: string;
   /** Set on `verdict` messages from a judge-mode dispatch. */
   verdict?: GoalVerdict;
@@ -81,6 +84,9 @@ export interface TaskPayload {
   model?: string;
   effort?: string;
   attachments?: TaskAttachment[];
+  /** Started before its first message: have the provider read (and cache) the
+   *  fixed part of the prompt meanwhile. */
+  preread?: boolean;
 }
 
 // Where the agent records its own PID inside the container (see dispatch()).
@@ -91,7 +97,41 @@ const AGENT_PID_FILE = "/tmp/vonzio-agent.pid";
 export class AgentCommunicator {
   private activeExecs = new Map<string, AbortController>();
 
-  constructor(private manager: ContainerManager) {}
+  readonly live: LiveAgents;
+
+  constructor(
+    private manager: ContainerManager,
+    liveConfig: LiveAgentsConfig = { idleMs: 0, max: 0 },
+    log: { info(obj: Record<string, unknown>, msg: string): void } = { info() {} },
+  ) {
+    this.live = new LiveAgents(manager, liveConfig, log);
+  }
+
+  /** Run one message of a chat on the workspace's open agent, keeping it open
+   *  for the next one. Takes over `spec.release`. */
+  async *dispatchLive(
+    containerId: string,
+    payload: TaskPayload,
+    env: Record<string, string> | undefined,
+    spec: LiveAgentSpec,
+  ): AsyncIterable<AgentMessage> {
+    const controller = new AbortController();
+    const turn = this.live.runTurn(containerId, payload, env, spec, controller.signal);
+    if (!turn) {
+      try {
+        yield* this.dispatch(containerId, payload, env);
+      } finally {
+        spec.release();
+      }
+      return;
+    }
+    this.activeExecs.set(containerId, controller);
+    try {
+      yield* turn;
+    } finally {
+      if (this.activeExecs.get(containerId) === controller) this.activeExecs.delete(containerId);
+    }
+  }
 
   async *dispatch(
     containerId: string,
@@ -137,7 +177,7 @@ export class AgentCommunicator {
         yield { type: "error", error: lastNonJsonLines.join("\n") } as AgentMessage;
       }
     } finally {
-      this.activeExecs.delete(containerId);
+      if (this.activeExecs.get(containerId) === controller) this.activeExecs.delete(containerId);
     }
   }
 
@@ -177,6 +217,7 @@ export class AgentCommunicator {
       // Stops OUR read loop immediately so the UI goes quiet at once.
       controller.abort();
     }
+    this.live.close(containerId);
     if (!keepContainer) {
       // Batch mode: stopping the whole container is the kill.
       try {
@@ -200,12 +241,12 @@ export class AgentCommunicator {
     // `-$P` targets the process group; `$P` the process itself — belt and
     // suspenders since the agent may or may not be a group leader. The brief
     // sleep gives a clean SIGTERM shutdown before the hard SIGKILL.
+    const files = `${AGENT_PID_FILE} ${LIVE_AGENT_PID_FILE}`;
     const script =
-      `P=$(cat ${AGENT_PID_FILE} 2>/dev/null); [ -z "$P" ] && exit 0; ` +
-      `kill -TERM -"$P" 2>/dev/null; kill -TERM "$P" 2>/dev/null; ` +
+      `PIDS=$(cat ${files} 2>/dev/null); [ -z "$PIDS" ] && exit 0; rm -f ${files}; ` +
+      `for P in $PIDS; do kill -TERM -"$P" 2>/dev/null; kill -TERM "$P" 2>/dev/null; done; ` +
       `sleep 1; ` +
-      `kill -KILL -"$P" 2>/dev/null; kill -KILL "$P" 2>/dev/null; ` +
-      `rm -f ${AGENT_PID_FILE} 2>/dev/null; true`;
+      `for P in $PIDS; do kill -KILL -"$P" 2>/dev/null; kill -KILL "$P" 2>/dev/null; done; true`;
     try {
       // Drain the exec stream so the kill actually runs to completion.
       for await (const _line of this.manager.execInContainer(containerId, ["sh", "-c", script])) {

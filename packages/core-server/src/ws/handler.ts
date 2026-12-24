@@ -1,3 +1,5 @@
+import type { ApiKeyService } from "../services/api-key-service.js";
+import type { PreparedWorkspaces } from "../orchestrator/prepared-workspaces.js";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import type WebSocket from "ws";
 import { randomUUID } from "node:crypto";
@@ -33,6 +35,10 @@ export interface WsHandlerOptions {
   profileService: ProfileService;
   eventLog: EventLog;
   imageRewriterService: ImageRewriterService;
+  /** Workspaces started ahead of a first message. Unset: `session.prepare` is ignored. */
+  preparedWorkspaces?: PreparedWorkspaces;
+  /** Checks that a key picked for a chat may be used by the caller. */
+  apiKeyService?: Pick<ApiKeyService, "isAccessible">;
   log?: Logger;
   /**
    * Optional SaaS hook (see CoreDeps.recordTaskOrg) — when present and
@@ -325,6 +331,7 @@ export function setupWsHandler(
 
     socket.on("close", () => {
       connectionManager.remove(connectionId);
+      opts.preparedWorkspaces?.connectionClosed(connectionId);
       wsLog?.info({ connectionId }, "Client disconnected");
     });
   });
@@ -446,13 +453,31 @@ export function setupWsHandler(
         break;
       }
 
+      case "session.prepare": {
+        // Only a head start: anything wrong with it is left for the message to
+        // report, and never shown here.
+        if (!opts.preparedWorkspaces || !checkTokenRate(user).allowed) break;
+        if (!(await getUserProfileIds(user)).includes(msg.profile_id)) break;
+        const apiKeyId = msg.api_key_id || null;
+        if (apiKeyId && !(await opts.apiKeyService?.isAccessible(apiKeyId, user.id, user.role))) break;
+        const profile = await opts.profileService.get(msg.profile_id);
+        // Gone meanwhile: nobody would be left to give the workspace back.
+        if (!profile || !connectionManager.get(connectionId)) break;
+        const preparedId = opts.preparedWorkspaces.prepare({
+          connectionId, userId: user.id, orgId: connectionOrgId, profile,
+          model: msg.model || null, apiKeyId,
+        });
+        // The agent's instructions say who is watching the chat: same as later.
+        if (preparedId) connectionManager.subscribeSession(connectionId, preparedId);
+        break;
+      }
+
       case "session.start": {
         const startRate = checkTokenRate(user);
         if (!startRate.allowed) {
           connectionManager.sendTo(connectionId, { type: "error", code: "RATE_LIMITED", message: `Rate limit exceeded — retry in ${startRate.retryAfter ?? 60}s` });
           return;
         }
-        const newSessionId = randomUUID();
         // Default to user's first profile if none specified (e.g. chat widget without ?profile=)
         let profileId = msg.profile_id;
         if (!profileId) {
@@ -467,6 +492,13 @@ export function setupWsHandler(
             return;
           }
         }
+        const localExec = msg.capabilities?.includes("local-exec") ?? false;
+        const preparedId = localExec ? null : await opts.preparedWorkspaces?.take(connectionId, user.id, profileId);
+        if (preparedId) {
+          connectionManager.sendTo(connectionId, { type: "session.ready", session_id: preparedId, container_id: "pending" });
+          break;
+        }
+        const newSessionId = randomUUID();
         // Look up profile to check persistent_sessions flag
         const profile = await opts.profileService.get(profileId);
         const persistent = profile?.persistent_sessions ?? false;
@@ -484,7 +516,7 @@ export function setupWsHandler(
         // localtool.call frames. Record it (ephemeral, connection-scoped) so the
         // orchestrator localizes the agent's file/shell tools for this session.
         // Server can never initiate this — it only activates when the client asks.
-        if (msg.capabilities?.includes("local-exec")) {
+        if (localExec) {
           opts.sessionRegistry.setLocalExec(newSessionId, { root: msg.local_root ?? "" });
         }
         connectionManager.subscribeSession(connectionId, newSessionId);
