@@ -37,6 +37,8 @@ export interface AgentMessage {
   /** Set on `verdict` messages from a judge-mode dispatch. */
   verdict?: GoalVerdict;
   text?: string;
+  /** On `token`: a piece of a message still being written, not a whole one. */
+  partial?: boolean;
   tool?: string;
   input?: Record<string, unknown>;
   output?: string;

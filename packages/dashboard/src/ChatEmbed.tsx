@@ -325,6 +325,8 @@ export function ChatEmbed() {
         break;
       case "token":
         if (suppressNextAssistantRef.current) break;
+        // One notification per message, not per streamed piece.
+        if (!streamBufferRef.current) notifyParent("message", { role: "assistant" });
         streamBufferRef.current += msg.text as string;
         setMessages((prev) => {
           const last = prev[prev.length - 1];
@@ -334,7 +336,6 @@ export function ChatEmbed() {
           return [...prev, { id: nextId(), role: "assistant", content: streamBufferRef.current, timestamp: new Date() }];
         });
         setStreaming(true);
-        notifyParent("message", { role: "assistant" });
         break;
       case "done":
       case "turn.done": {

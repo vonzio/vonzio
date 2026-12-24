@@ -49,12 +49,13 @@ RUN echo "apt snapshot ${APT_SNAPSHOT}" \
 #
 # Then patch npm's OWN bundled deps (same fix as Dockerfile.server, see the
 # comment there): npm@latest still vendors brace-expansion 5.0.7,
-# ip-address 10.2.0 and undici 6.28.0 with HIGH advisories.
+# ip-address 10.2.0, undici 6.28.0 and tar 7.5.22 with HIGH advisories.
+# Keep tar on 7.x: npm breaks with 8.x.
 RUN npm install -g npm@latest && \
     mkdir /tmp/npm-dep-patch && cd /tmp/npm-dep-patch && \
-    npm install --no-audit --no-fund brace-expansion@^5.0.9 ip-address@^10.3.1 undici@^6.28.1 && \
+    npm install --no-audit --no-fund brace-expansion@^5.0.9 ip-address@^10.3.1 undici@^6.28.1 tar@^7.5.24 && \
     NPMDIR=/usr/local/lib/node_modules/npm/node_modules && \
-    for p in brace-expansion ip-address undici; do \
+    for p in brace-expansion ip-address undici tar; do \
       rm -rf "$NPMDIR/$p" && cp -r "/tmp/npm-dep-patch/node_modules/$p" "$NPMDIR/$p"; \
     done && \
     cd / && rm -rf /tmp/npm-dep-patch
@@ -107,7 +108,8 @@ RUN curl -fsSL https://cli.github.com/packages/githubcli-archive-keyring.gpg | d
     && rm -rf /var/lib/apt/lists/*
 
 # Claude Agent SDK (CLI + programmatic API).
-RUN npm install -g @anthropic-ai/claude-agent-sdk agent-browser
+# Same version as agent-runner/package.json: update both together.
+RUN npm install -g @anthropic-ai/claude-agent-sdk@0.3.303 agent-browser
 
 # Common global tooling. yarn/pnpm come via corepack — which node >= 25 no
 # longer BUNDLES (it moved out of the runtime distribution), so install it

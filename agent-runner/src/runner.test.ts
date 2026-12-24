@@ -79,6 +79,46 @@ describe("runTask", () => {
     expect(tokens[1].text).toBe("world");
   });
 
+  const RESULT = { type: "result", subtype: "success", result: "Hello world", session_id: "s1", usage: { input_tokens: 10, output_tokens: 5 }, total_cost_usd: 0.01, num_turns: 1 };
+  const start = (id: string, parent: string | null = null) => ({ type: "stream_event", parent_tool_use_id: parent, event: { type: "message_start", message: { id } } });
+  const delta = (text: string, parent: string | null = null) => ({ type: "stream_event", parent_tool_use_id: parent, event: { type: "content_block_delta", delta: { type: "text_delta", text } } });
+
+  it("asks the SDK for partial messages", async () => {
+    mockMessages([RESULT]);
+    await runTask({ prompt: "test" });
+    expect(mockQuery.mock.lastCall?.[0].options?.includePartialMessages).toBe(true);
+  });
+
+  it("emits streamed text once, and still emits the message's tool calls", async () => {
+    mockMessages([
+      start("m1"), delta("Hello "), delta("world"),
+      { type: "assistant", message: { id: "m1", content: [{ type: "text", text: "Hello world" }] } },
+      { type: "assistant", message: { id: "m1", content: [{ type: "tool_use", name: "Bash", input: { command: "ls" } }] } },
+      RESULT,
+    ]);
+    await runTask({ prompt: "test" });
+    const msgs = parsedOutput();
+    expect(msgs.filter((m) => m.type === "token").map((m) => m.text)).toEqual(["Hello ", "world"]);
+    expect(msgs.filter((m) => m.type === "tool_use")).toEqual([{ type: "tool_use", tool: "Bash", input: { command: "ls" } }]);
+  });
+
+  it("emits the text of a message that was not streamed", async () => {
+    mockMessages([
+      start("m1"), delta("one"),
+      { type: "assistant", message: { id: "m1", content: [{ type: "text", text: "one" }] } },
+      { type: "assistant", message: { id: "m2", content: [{ type: "text", text: "two" }] } },
+      RESULT,
+    ]);
+    await runTask({ prompt: "test" });
+    expect(parsedOutput().filter((m) => m.type === "token").map((m) => m.text)).toEqual(["one", "two"]);
+  });
+
+  it("does not stream a subagent's text into the reply", async () => {
+    mockMessages([start("sub", "tool_1"), delta("internal", "tool_1"), RESULT]);
+    await runTask({ prompt: "test" });
+    expect(parsedOutput().filter((m) => m.type === "token")).toEqual([]);
+  });
+
   it("emits result on success", async () => {
     mockMessages([
       {

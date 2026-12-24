@@ -297,6 +297,20 @@ export function useWorkspaceChat({ sessionId, profileId, onContainerIdChange, on
         });
         setStreaming(true);
         break;
+      case "stream.sync": {
+        // Reopened mid-reply: the whole text so far. Goes last, replacing a
+        // bubble made from pieces that arrived during the replay.
+        if (suppressNextAssistantRef.current) break;
+        const text = msg.text as string;
+        const oldId = streamingMsgIdRef.current;
+        const newId = nextId();
+        streamBufferRef.current = text;
+        streamingMsgIdRef.current = newId;
+        setMessages((prev) => [...prev.filter((m) => m.id !== oldId), { id: newId, role: "assistant", content: text, timestamp: new Date() }]);
+        setAgentStatus({ state: "thinking" });
+        setStreaming(true);
+        break;
+      }
       case "turn.continuing": {
         const continuation = msg.continuation as number;
         const maxCont = msg.max_continuations as number;

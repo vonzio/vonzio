@@ -55,6 +55,11 @@ export class EventLog {
     }
   }
 
+  /** Text streamed since the last event, not written to the log yet. */
+  pendingText(sessionId: string): string {
+    return this.tokenBuffers.get(sessionId) ?? "";
+  }
+
   /** Append an event. Tokens are buffered; all other types flush tokens first. */
   append(sessionId: string, type: string, data: Record<string, unknown>): void {
     if (type === "token") {

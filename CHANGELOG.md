@@ -81,6 +81,19 @@ All notable changes to vonzio OSS core are recorded here. Releases are cut as
 
 ### Fixed
 
+- **Replies appear as they are written.** The runner now asks the SDK for
+  partial messages, so text streams into the chat instead of arriving once the
+  whole message is finished. If the provider's stream breaks, the retry carries
+  on from what was already shown, and reopening a workspace mid-reply shows the
+  text so far.
+- **The agent image pins its Claude Agent SDK (0.3.303, as in v0.5.18).** It
+  used to install whatever was newest on the day the image was built.
+- **Telegram replies are complete.** Text that arrives while the placeholder is
+  being sent is kept, previews are edited at most every 3 seconds, and a
+  rate-limited final edit is retried, then sent as a new message.
+- **Faster follow-ups on non-Anthropic providers.** The SDK's attribution line
+  at the start of the system prompt is turned off for them: whenever it changed,
+  the provider's prompt cache was lost for everything after it.
 - **OpenCode's free-tier models are no longer offered.** They answer 403 to
   any client but OpenCode's own apps, so the model list for an `opencode` key
   leaves them out and the default model is never one of them (OpenCode keys

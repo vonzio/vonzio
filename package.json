@@ -49,6 +49,7 @@
       "esbuild": "0.28.1"
     },
     "shell-quote": "^1.8.4",
-    "undici": "^8.10.2"
+    "undici": "^8.10.2",
+    "domutils": "^4.1.0"
   }
 }
