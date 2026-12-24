@@ -40,6 +40,9 @@ All notable changes to vonzio OSS core are recorded here. Releases are cut as
 
 ### Fixed
 
+- **Search results are shown as a list of links.** The card in the chat showed
+  the raw data. It also said "No results" for long results that were cut off
+  and for every page the agent fetched.
 - **Web search works on Ollama Cloud and on gateways that offer one.** Only
   Anthropic runs the agent's `WebSearch` itself; elsewhere it returned nothing
   or text the model made up. The in-container gateway now runs it: through
