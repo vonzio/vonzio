@@ -10,6 +10,7 @@ import { accountIdFromJwt, OPENCODE_BASE } from "@amenophis1er/byok/core/auth";
 import { anthropicToChatRequest, type AnthropicRequest } from "./translate.js";
 import { AnthropicStream, errorStatus, foldResult, frame } from "./sse.js";
 import { substituteClaudeModel } from "./model.js";
+import { answerSearch, searchQueryOf, type SearchBackend } from "./web-search.js";
 
 export interface ByokModeOptions {
   mode: "openai" | "codex" | "opencode";
@@ -75,9 +76,16 @@ export function turnError(opts: Pick<ByokModeOptions, "mode">, error: string | u
   return message;
 }
 
+/** The key the SDK sent, from either auth header. */
+export function credentialOf(req: http.IncomingMessage): string {
+  const apiKey = req.headers["x-api-key"];
+  return (Array.isArray(apiKey) ? apiKey[0] : apiKey)
+    || String(req.headers["authorization"] ?? "").replace(/^Bearer\s+/i, "");
+}
+
 let warnedToolChoice = false;
 
-export async function handleByok(req: http.IncomingMessage, res: http.ServerResponse, opts: ByokModeOptions): Promise<void> {
+export async function handleByok(req: http.IncomingMessage, res: http.ServerResponse, opts: ByokModeOptions, search: SearchBackend | null = null): Promise<void> {
   const url = req.url ?? "/";
 
   // count_tokens has no equivalent outside Anthropic: a cheap char/4 estimate
@@ -103,9 +111,13 @@ export async function handleByok(req: http.IncomingMessage, res: http.ServerResp
     return;
   }
 
-  const apiKey = req.headers["x-api-key"];
-  const credential = (Array.isArray(apiKey) ? apiKey[0] : apiKey)
-    || String(req.headers["authorization"] ?? "").replace(/^Bearer\s+/i, "");
+  const credential = credentialOf(req);
+  const searchQuery = searchQueryOf(body);
+  if (searchQuery) {
+    await answerSearch(res, body, searchQuery, search, credential);
+    return;
+  }
+
   const model = substituteClaudeModel(body.model);
   const request = anthropicToChatRequest(body);
   if (body.tool_choice && body.tool_choice.type !== "auto" && !warnedToolChoice) {

@@ -5,6 +5,30 @@ All notable changes to vonzio OSS core are recorded here. Releases are cut as
 
 ## [Unreleased]
 
+### Changed
+
+- **Agents start with fewer tools, so the first reply comes sooner.** An
+  agent's tool list now decides which tools the model is given; before, every
+  built-in tool was sent whatever the list said. An empty list means the
+  standard set: Read, Write, Edit, Bash, Glob, Grep, WebFetch, WebSearch,
+  Skill and AskUserQuestion. The platform tools (playbooks, tasks, workspaces,
+  skills, subagents, knowledge) are opt-in per agent: Advanced → Platform
+  capabilities → Manage the platform. **Upgrading:** migration 39 resets
+  lists that had every tool selected to the standard set, keeps other lists,
+  and turns the platform tools on for agents that have playbooks. Turn them on
+  yourself for other agents that need them. An API task's `allowed_tools` now
+  limits the built-in tools too.
+
+### Fixed
+
+- **Web search works on Ollama Cloud and on gateways that offer one.** Only
+  Anthropic runs the agent's `WebSearch` itself; elsewhere it returned nothing
+  or text the model made up. The in-container gateway now runs it: through
+  Ollama's web search API with the same key, or through the connected
+  OpenAI-compatible endpoint when it serves a SearXNG-style
+  `/search?format=json`. When the provider has no search, the agent isn't
+  given the tool.
+
 ### Added
 
 - **Sign in with OpenCode.** Settings → Keys and onboarding offer an OpenCode
@@ -88,6 +112,8 @@ All notable changes to vonzio OSS core are recorded here. Releases are cut as
   text so far.
 - **The agent image pins its Claude Agent SDK (0.3.303, as in v0.5.18).** It
   used to install whatever was newest on the day the image was built.
+- **New workspaces start faster.** The per-user memory check took about 2s for
+  each workspace already running, one after another. It now takes milliseconds.
 - **Telegram replies are complete.** Text that arrives while the placeholder is
   being sent is kept, previews are edited at most every 3 seconds, and a
   rate-limited final edit is retried, then sent as a new message.

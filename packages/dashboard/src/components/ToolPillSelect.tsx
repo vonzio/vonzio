@@ -117,16 +117,12 @@ const CATEGORIES: { label: string; tools: ToolDef[] }[] = [
   },
 ];
 
-// "Core" subset — what `Core only` resets to. Matches the old behaviour:
-// File I/O + Shell + Web + Delegation. Plan/Tasks/Worktree/Cron/MCP/System
-// are opt-in.
-const CORE_CATEGORY_LABELS = new Set(["File I/O", "Shell", "Web", "Delegation"]);
+// "Core" subset — what `Core only` resets to, and what an empty list means.
+// Mirror of STANDARD_AGENT_TOOLS in core-server's orchestrator/agent-tools.ts.
+const CORE_NAMES = ["Read", "Write", "Edit", "Bash", "Glob", "Grep", "WebFetch", "WebSearch", "Skill", "AskUserQuestion"];
 
 const ALL_TOOLS: ToolDef[] = CATEGORIES.flatMap((c) => c.tools);
 const ALL_NAMES = new Set(ALL_TOOLS.map((t) => t.name));
-const CORE_NAMES = CATEGORIES
-  .filter((c) => CORE_CATEGORY_LABELS.has(c.label))
-  .flatMap((c) => c.tools.map((t) => t.name));
 
 interface Props {
   label?: string;

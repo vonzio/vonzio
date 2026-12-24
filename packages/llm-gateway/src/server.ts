@@ -3,8 +3,9 @@
  * provider the user connected. See README.md for the modes and env.
  */
 import http from "node:http";
-import { handleByok, type ByokModeOptions } from "./byok-handler.js";
+import { credentialOf, handleByok, type ByokModeOptions } from "./byok-handler.js";
 import { handlePassthrough } from "./passthrough.js";
+import { SEARCH_STATUS_PATH, SearchProbe, searchBackend } from "./web-search.js";
 
 export type GatewayMode = "openai" | "codex" | "opencode" | "ollama" | "passthrough";
 
@@ -44,10 +45,20 @@ export function createServer(config: GatewayConfig): http.Server {
   const byok: ByokModeOptions | null = config.mode === "openai" || config.mode === "codex" || config.mode === "opencode"
     ? { mode: config.mode, target: config.target, codexAccountId: config.codexAccountId, opencodeOrgId: config.opencodeOrgId }
     : null;
+  // Native Anthropic (passthrough) runs its own searches.
+  const search = searchBackend(config.mode, config.target);
+  const probe = new SearchProbe(search);
   return http.createServer((req, res) => {
+    if (req.url === SEARCH_STATUS_PATH && config.mode !== "passthrough") {
+      void probe.available(credentialOf(req)).then((available) => {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ available }));
+      });
+      return;
+    }
     const run = byok
-      ? handleByok(req, res, byok)
-      : Promise.resolve(handlePassthrough(req, res, { target: config.target, raw: config.raw && config.mode === "passthrough" }));
+      ? handleByok(req, res, byok, search)
+      : Promise.resolve(handlePassthrough(req, res, { target: config.target, raw: config.raw && config.mode === "passthrough", ...(config.mode === "ollama" ? { search } : {}) }));
     run.catch((e: unknown) => {
       const message = e instanceof Error ? e.message : String(e);
       if (!res.headersSent) res.writeHead(502, { "content-type": "application/json" });

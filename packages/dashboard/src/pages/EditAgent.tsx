@@ -57,6 +57,11 @@ const TAB_VALUES = ["overview", "tools", "extensions", "network"] as const;
 // `group` strings must match the gated tool defs in platform-mcp.ts.
 const PLATFORM_CAPABILITY_GROUPS: { group: string; label: string; description: string }[] = [
   {
+    group: "platform_tools",
+    label: "Manage the platform",
+    description: "Let this agent schedule playbooks, run tasks, and work with your workspaces, skills, subagents, and knowledge. Adds about 35 tools, which makes the first reply slower on small or self-hosted models.",
+  },
+  {
     group: "workspace_destructive",
     label: "Delete workspaces",
     description: "Let this agent permanently delete workspaces (tears down the container and drops the conversation).",
@@ -673,7 +678,7 @@ export function EditAgent() {
           {activeTab === "tools" && (
             <div style={{ display: "flex", flexDirection: "column", gap: 16, marginTop: 16 }}>
               <Panel title="Allowed tools">
-                <ToolPillSelect value={tools} onChange={setTools} hint="Empty = all tools available." />
+                <ToolPillSelect value={tools} onChange={setTools} hint="Empty = the standard set: files, shell, web, skills and questions. Every tool you add makes the first reply slower on small or self-hosted models." />
               </Panel>
               <Panel title="MCP servers">
                 <McpServerEditor servers={mcpServers} onChange={setMcpServers} />
@@ -788,7 +793,7 @@ export function EditAgent() {
               <Panel title="Platform capabilities">
                 <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
                   <p style={{ fontSize: 12, color: "var(--vz-muted)", margin: 0 }}>
-                    Powerful/destructive platform tools this agent may call via the built-in vonzio MCP. Off by default — enable only what you trust this agent to do autonomously.
+                    Platform tools this agent may call via the built-in vonzio MCP. Off by default — enable only what this agent needs and what you trust it to do autonomously.
                   </p>
                   {PLATFORM_CAPABILITY_GROUPS.map((cap) => (
                     <Checkbox

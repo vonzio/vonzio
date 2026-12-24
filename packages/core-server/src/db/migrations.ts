@@ -800,6 +800,20 @@ const migrations: Migration[] = [
       await handle.db.execute(sql`ALTER TABLE api_keys ADD COLUMN IF NOT EXISTS account_id TEXT`);
     },
   },
+  {
+    version: 39,
+    description: "Lighter agents: a saved \"every tool\" list becomes the standard set (it never limited anything before), and agents that have playbooks keep the platform tools, now opt-in.",
+    up: async (handle) => {
+      const everyTool = JSON.stringify([
+        "Read", "Edit", "Write", "NotebookEdit", "Grep", "Glob", "Bash", "WebFetch", "WebSearch", "Agent", "Skill", "ToolSearch", "EnterPlanMode", "ExitPlanMode", "TodoWrite", "AskUserQuestion", "TaskCreate", "TaskGet", "TaskList", "TaskUpdate", "TaskOutput", "TaskStop", "EnterWorktree", "ExitWorktree", "CronCreate", "CronDelete", "CronList", "Mcp", "ListMcpResources", "ReadMcpResource", "Config", "Monitor", "LSP", "SendUserMessage",
+      ]);
+      await handle.db.execute(sql`UPDATE profiles SET default_tools = '[]'::jsonb
+        WHERE default_tools @> ${everyTool}::jsonb AND default_tools <@ ${everyTool}::jsonb`);
+      await handle.db.execute(sql`UPDATE profiles SET platform_capabilities = platform_capabilities || '["platform_tools"]'::jsonb
+        WHERE NOT platform_capabilities @> '["platform_tools"]'::jsonb
+          AND id IN (SELECT profile_id FROM playbooks)`);
+    },
+  },
 ];
 
 /**

@@ -19,6 +19,13 @@ Two kinds of mode:
   with `LLM_GATEWAY_PASSTHROUGH_RAW=1` is how a native-Anthropic agent reaches
   the egress proxy, since the SDK ignores proxy env.
 
+**Web search.** Only Anthropic runs the SDK's `WebSearch` tool itself, so in
+the other modes the gateway answers it: `ollama` through Ollama's
+`/api/web_search`, `openai` through `/search?format=json` (the SearXNG JSON
+API) next to the endpoint's `/v1`, when it exists. `codex` and `opencode` have
+none. `GET /internal/web-search` says whether search is available; the agent
+runner drops the tool when it isn't.
+
 | Env | Meaning |
 |---|---|
 | `LLM_GATEWAY_MODE` | `openai` \| `codex` \| `opencode` \| `ollama` \| `passthrough` |

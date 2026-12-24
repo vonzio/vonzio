@@ -27,7 +27,7 @@ import type { DocumentService } from "../services/document-service.js";
 import type { EventLog } from "../events/event-log.js";
 import AdmZip from "adm-zip";
 import type { Workspace, WorkspaceStatus } from "@vonzio/shared";
-import { WORKSPACE_STATUSES } from "@vonzio/shared";
+import { PLATFORM_TOOLS_CAPABILITY, WORKSPACE_STATUSES } from "@vonzio/shared";
 import { generatePreviewCode } from "../auth/preview-auth.js";
 import { encrypt } from "../auth/crypto.js";
 
@@ -115,8 +115,15 @@ interface ToolDef {
   name: string;
   description: string;
   inputSchema: Record<string, unknown>;
-  /** Opt-in capability group; absent = always available (default-on). */
+  /** Opt-in capability group; absent = PLATFORM_TOOLS_CAPABILITY. */
   group?: string;
+  /** Other groups that also need this tool (e.g. to look up an id to act on). */
+  alsoFor?: string[];
+}
+
+/** Whether an agent that opted into `capabilities` may see and call a tool. */
+export function isToolEnabled(def: Pick<ToolDef, "group" | "alsoFor">, capabilities: readonly string[]): boolean {
+  return [def.group ?? PLATFORM_TOOLS_CAPABILITY, ...(def.alsoFor ?? [])].some((g) => capabilities.includes(g));
 }
 
 const TOOL_DEFINITIONS: ToolDef[] = [
@@ -243,6 +250,7 @@ const TOOL_DEFINITIONS: ToolDef[] = [
   // ─── Workspace tools ───
   {
     name: "workspace_list",
+    alsoFor: ["workspace_destructive", "preview_access"],
     description:
       "List the user's Vonzio workspaces (chat sessions on their account). THIS is how you answer \"how many workspaces/chats do I have\", \"list my sessions\", etc. — do not inspect the filesystem or your own container. Each workspace is a long-lived chat backed by its own container; returns status, model, and overrides.",
     inputSchema: {
@@ -261,6 +269,7 @@ const TOOL_DEFINITIONS: ToolDef[] = [
   },
   {
     name: "workspace_get",
+    alsoFor: ["workspace_destructive", "preview_access"],
     description:
       "Get full state of a workspace by session_id, including container status, model_override, last_run_model, and counts of recent tasks.",
     inputSchema: {
@@ -366,12 +375,14 @@ const TOOL_DEFINITIONS: ToolDef[] = [
   // ─── Profile tools (read-only) ───
   {
     name: "profile_list",
+    alsoFor: ["profiles_write"],
     description:
       "List agent profiles available to the caller. Profiles define the model, tools, MCP servers, claude.md, and other settings used when an agent runs. Secrets are redacted.",
     inputSchema: { type: "object", properties: {} },
   },
   {
     name: "profile_get",
+    alsoFor: ["profiles_write"],
     description:
       "Get one profile's full configuration by ID. Secrets in mcp_servers env/headers and container_registry are redacted.",
     inputSchema: {
@@ -1496,7 +1507,9 @@ export const platformMcpPlugin = fp(
               protocolVersion: "2024-11-05",
               capabilities: { tools: {} },
               serverInfo: { name: "vonzio-platform", version: "1.0.0" },
-              instructions: PLATFORM_MCP_INSTRUCTIONS,
+              // They describe the whole toolset; an agent with only a narrow
+              // capability would be told about tools it doesn't have.
+              ...(session.capabilities.includes(PLATFORM_TOOLS_CAPABILITY) ? { instructions: PLATFORM_MCP_INSTRUCTIONS } : {}),
             }),
           );
 
@@ -1507,8 +1520,8 @@ export const platformMcpPlugin = fp(
           // Hide gated tools whose capability group the agent hasn't opted into.
           // The `group` field is internal metadata — strip it from the wire.
           const visible = TOOL_DEFINITIONS
-            .filter((t) => !t.group || session.capabilities.includes(t.group))
-            .map(({ group: _group, ...rest }) => rest);
+            .filter((t) => isToolEnabled(t, session.capabilities))
+            .map(({ group: _group, alsoFor: _alsoFor, ...rest }) => rest);
           return reply.send(rpcResult(id, { tools: visible }));
         }
 
@@ -1519,11 +1532,11 @@ export const platformMcpPlugin = fp(
           }
 
           try {
-            // Gate: a tool with a `group` is only callable when the agent has
-            // opted into that capability group. Mirrors the tools/list filter.
+            // Gate: a tool is only callable when the agent has opted into its
+            // capability group. Mirrors the tools/list filter.
             const def = TOOL_DEFINITIONS.find((t) => t.name === params.name);
-            if (def?.group && !session.capabilities.includes(def.group)) {
-              return reply.send(rpcResult(id, toolResult(`Tool "${params.name}" is not enabled for this agent. Enable the "${def.group}" capability in the agent's settings.`, true)));
+            if (def && !isToolEnabled(def, session.capabilities)) {
+              return reply.send(rpcResult(id, toolResult(`Tool "${params.name}" is not enabled for this agent. Enable the "${def.group ?? PLATFORM_TOOLS_CAPABILITY}" capability in the agent's settings.`, true)));
             }
             const result = await handleToolCall(playbookService, taskService, chainRunner, integrationService, workspaceService, profileService, skillService, subagentService, documentService, eventLog, encryptionKey, session, params.name, params.arguments ?? {});
             return reply.send(rpcResult(id, result));

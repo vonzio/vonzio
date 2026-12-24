@@ -8,7 +8,7 @@ import type { TaskQueue } from "@vonzio/shared";
 import type { Task, TaskResult } from "@vonzio/shared";
 import { usageBillingFor } from "@vonzio/shared";
 import type { ContainerManager } from "@vonzio/shared";
-import { FILE_SERVER_PORT } from "@vonzio/shared";
+import { FILE_SERVER_PORT, PLATFORM_TOOLS_CAPABILITY } from "@vonzio/shared";
 import type { ConcurrencyLimiter, VpnTunnelProvider } from "@vonzio/shared";
 import type { McpServerSpec } from "@vonzio/plugin-api";
 import { buildPluginMcpInjection } from "./plugin-mcp.js";
@@ -17,6 +17,7 @@ import type { DrizzleDB } from "../db/index.js";
 import { schema } from "../db/index.js";
 import { eq } from "drizzle-orm";
 import { buildPresenceSection, type Presence } from "./presence.js";
+import { builtinToolsFor } from "./agent-tools.js";
 import type { SessionPresenceRegistry } from "../lib/session-presence.js";
 import { resolveTaskModel } from "../lib/model-resolution.js";
 import { NoModelError, isAnthropicProvider, pickDefaultModel } from "../lib/default-model.js";
@@ -93,6 +94,11 @@ const PROVIDER_ROUTE_ENV = [
   "ANTHROPIC_DEFAULT_SONNET_MODEL",
   "ANTHROPIC_DEFAULT_OPUS_MODEL",
 ] as const;
+
+const PLATFORM_TOOLS_OFF_NOTE =
+  "\n\n## Platform tools\nTools for scheduling recurring work, running separate tasks, and managing the user's Vonzio skills, subagents and knowledge " +
+  "are turned off for this agent. If the user asks for one of those, say so and tell them to turn on \"Manage the platform\" " +
+  "under Agents → this agent → Advanced → Platform capabilities, or to create a playbook from the Playbooks page. Don't imitate it with cron or a background process.";
 
 const PLATFORM_MCP_PRIMER = `\n\n## The "vonzio" platform tools\nYou have a "vonzio" toolset that controls the Vonzio platform you run on — it acts on the USER'S ACCOUNT, not the machine you're executing in. Don't confuse platform objects with your own runtime:\n- A WORKSPACE is a Vonzio chat session (its own container), NOT your working directory or the container you're in. For "how many workspaces/chats do I have", call workspace_list — never inspect the filesystem or run ls to answer that.\n- An AGENT (profile) is a saved config (model/tools/skills/prompt) → profile_list/profile_*. A SKILL is a reusable playbook (skill_list/create_skill). A SUBAGENT is a delegate template (subagent_*). KNOWLEDGE = docs at /knowledge (knowledge_*). A PLAYBOOK is a scheduled/repeatable automation; a TASK is a single run.\n- SCHEDULING: when the user asks for recurring or time-based work ("every day at 2pm…", "remind me…", "each Monday…", "keep checking…"), CREATE A PLAYBOOK with a cron schedule (playbook_create) — don't just do it once. Put the recurring instructions in the playbook's prompt.\n- NOTIFYING: to alert/message the user (reminders, findings, "ping me on Slack/Telegram"), use the notify_user tool — it routes to the user's configured channel automatically. Don't assume a specific channel.\n- LEARNING SKILLS: when you work out a non-trivial, repeatable procedure, save it as a skill with create_skill (bundle helper scripts via files) so future runs reuse it. skill_list first to avoid duplicates; improve an existing one with skill_update rather than duplicating. This is how you improve over time.\n- PREREQUISITES: sending to Slack/Telegram needs that integration connected. You can't connect integrations yourself — check with integration_list and, if a channel is missing, ask the user to connect it in Settings before scheduling.\nUse the vonzio tools for questions about the user's account/history/agents/automations; use your normal filesystem tools (Read/Bash/…) for the files in front of you.`;
 
@@ -1347,11 +1353,13 @@ export class Orchestrator extends EventEmitter {
     // workspace holding a 6g limit uses ~tens of MB, so summing ceilings blocked
     // new workspaces long before the box was under any real pressure. Admit on
     // real working-set instead, then guard the host below (feature 0041 follow-up).
-    let usedBytes = 0;
-    for (const c of await this.deps.containerManager.listManagedContainers()) {
-      if (c.status !== "running" || c.labels["vonzio-user-id"] !== userId) continue;
-      usedBytes += await this.deps.containerManager.getContainerMemoryUsage(c.id).catch(() => 0);
-    }
+    // Read in parallel: this runs before every new workspace's first message.
+    const mine = (await this.deps.containerManager.listManagedContainers())
+      .filter((c) => c.status === "running" && c.labels["vonzio-user-id"] === userId);
+    const usages = await Promise.all(
+      mine.map((c) => this.deps.containerManager.getContainerMemoryUsage(c.id).catch(() => 0)),
+    );
+    const usedBytes = usages.reduce((sum, n) => sum + n, 0);
     if (usedBytes + newBytes > capBytes) {
       throw new Error(
         `workspace memory budget exceeded: this user's running workspaces are using ` +
@@ -1689,15 +1697,18 @@ export class Orchestrator extends EventEmitter {
       }
     }
 
-    // Platform MCP: inject server for agent-initiated platform operations (playbooks, tasks)
-    if (this.deps.config.internalServerUrl && userId) {
+    // Platform MCP: inject server for agent-initiated platform operations
+    // (playbooks, tasks). Opt-in per agent: its ~40 definitions are a large
+    // part of the prompt, and most conversations never use them.
+    const platformCapabilities = profile.platform_capabilities ?? [];
+    if (this.deps.config.internalServerUrl && userId && platformCapabilities.length > 0) {
       const platformToken = `platform_${nanoid()}`;
       this.platformTokens.set(platformToken, {
         userId,
         profileId: profile.id,
         orgId: taskOrgId,
         sessionId: task.session_id ?? task.id,
-        capabilities: profile.platform_capabilities ?? [],
+        capabilities: platformCapabilities,
       });
       mcpTokensToClean.push({ type: "platform", token: platformToken });
       const platformMcpUrl = `${this.deps.config.internalServerUrl}/mcp/platform`;
@@ -1778,8 +1789,10 @@ export class Orchestrator extends EventEmitter {
     // do I have" by inspecting its container instead of calling workspace_list.
     // The MCP server also sends this via initialize.instructions; this is the
     // belt-and-suspenders copy.
-    if (nonSdkServers.some((s) => s.name === "vonzio")) {
-      systemPrompt += PLATFORM_MCP_PRIMER;
+    if (platformCapabilities.includes(PLATFORM_TOOLS_CAPABILITY)) {
+      if (nonSdkServers.some((s) => s.name === "vonzio")) systemPrompt += PLATFORM_MCP_PRIMER;
+    } else {
+      systemPrompt += PLATFORM_TOOLS_OFF_NOTE;
     }
     // Local-exec surface note: the agent's file/shell tools act on the user's
     // machine, outside this container's sandbox. Steer it to the local_* tools
@@ -2015,6 +2028,7 @@ export class Orchestrator extends EventEmitter {
       prompt: taskPrompt,
       allowed_tools: task.allowed_tools,
       disallowed_tools: disallowedTools,
+      tools: builtinToolsFor(task.allowed_tools, sdkToolNames),
       max_turns: task.max_turns ?? profile.max_turns ?? this.deps.config.maxTurns,
       max_budget_usd: task.max_budget_usd,
       model: model || undefined,
