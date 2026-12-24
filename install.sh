@@ -275,7 +275,7 @@ ensure_openssl() {
 docker_unreachable_reason() {
   local out
   out="$(docker info 2>&1 >/dev/null || true)"
-  if printf '%s' "$out" | grep -qi "permission denied"; then
+  if grep -qi "permission denied" <<<"$out"; then
     printf 'permission'
   else
     printf 'daemon'
@@ -438,7 +438,7 @@ on_error() {
 port_in_use() {
   local p="$1"
   if require_cmd lsof; then lsof -nP -iTCP:"$p" -sTCP:LISTEN >/dev/null 2>&1; return; fi
-  if require_cmd ss;   then ss -ltn 2>/dev/null | awk '{print $4}' | grep -qE ":${p}\$"; return; fi
+  if require_cmd ss;   then grep -qE ":${p}\$" <<<"$(ss -ltn 2>/dev/null | awk '{print $4}')"; return; fi
   return 1
 }
 
@@ -518,8 +518,8 @@ find_free_port() {
 port_is_this_instance() {
   local p="$1"
   require_cmd docker || return 1
-  docker ps --filter "label=com.docker.compose.project=${PROJECT}" \
-    --format '{{.Ports}}' 2>/dev/null | grep -qE ":${p}->"
+  grep -qE ":${p}->" <<<"$(docker ps --filter "label=com.docker.compose.project=${PROJECT}" \
+    --format '{{.Ports}}' 2>/dev/null)"
 }
 
 preflight_ports() {
@@ -603,7 +603,7 @@ preflight() {
 # remains on the host. Matches both the pulled image (ghcr.io/vonzio/vonzio/
 # server) and the source-built one (vonzio-server).
 no_vonzio_servers_remain() {
-  ! docker ps -a --format '{{.Image}}' 2>/dev/null | grep -qE '(^|/)vonzio[-/]server(:|$)'
+  ! grep -qE '(^|/)vonzio[-/]server(:|$)' <<<"$(docker ps -a --format '{{.Image}}' 2>/dev/null)"
 }
 
 # Remove per-session volumes left behind by any instance, but only when the
