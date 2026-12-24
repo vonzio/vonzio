@@ -225,7 +225,7 @@ const configSchema = z.object({
 
   // Container resources
   CONTAINER_CPU_LIMIT_BATCH: z.coerce.number().default(1),
-  CONTAINER_CPU_LIMIT_SESSION: z.coerce.number().default(0.5),
+  CONTAINER_CPU_LIMIT_SESSION: z.coerce.number().positive().default(2),
   CONTAINER_MEMORY_LIMIT_BATCH: z
     .string()
     .regex(/^\d+[bkmg]$/i, "Must be a Docker memory value (e.g. 512m, 1g)")

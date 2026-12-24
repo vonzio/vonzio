@@ -21,6 +21,12 @@ All notable changes to vonzio OSS core are recorded here. Releases are cut as
 
 ### Changed
 
+- **New chats start faster.** A chat's container may use 2 CPU cores instead of
+  half of one (`CONTAINER_CPU_LIMIT_SESSION`), so its agent starts in a fraction
+  of the time. With providers behind the in-container gateway, the SDK's notes
+  about the environment now come before the user's message, so a prompt cache
+  covers them too. A first message no longer waits for the read-ahead to finish.
+  The SDK's own request for a session title, which nothing used, is off.
 - **A new chat reuses what the model read for the previous one.** The agent's
   instructions (`config/vonzio.md`) had the container name and session near the
   top, so models that cache prompts read almost all of it again for each chat.

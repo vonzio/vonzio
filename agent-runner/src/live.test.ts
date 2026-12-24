@@ -143,34 +143,27 @@ describe("runLive", () => {
     expect(messages()).toEqual([]);
   });
 
-  it("pre-reads in a separate session the first message waits for", async () => {
-    const order: string[] = [];
-    let read!: () => void;
-    const inner = session((t) => { order.push("message"); return [result(t, 0)]; });
+  it("pre-reads in a separate session that the first message stops", async () => {
+    const close = vi.fn();
+    session((t) => [result(t, 0)]);
     const live = mockQuery.getMockImplementation()!;
     mockQuery.mockImplementation(((args: { prompt: unknown; options: Msg }) => {
       if (typeof args.prompt !== "string") return live(args as never);
       expect(args.options).toMatchObject({ persistSession: false, maxTurns: 1 });
       return {
-        close: vi.fn(),
-        async *[Symbol.asyncIterator]() {
-          await new Promise<void>((r) => { read = r; });
-          order.push("pre-read");
-          yield { type: "stream_event", event: { type: "content_block_delta" } };
-        },
+        close,
+        async *[Symbol.asyncIterator]() { await new Promise(() => {}); },
       };
     }) as unknown as typeof query);
     const input = stdin();
     const run = runLive({ prompt: "", live: true, preread: true }, input.iterator);
-    await vi.waitFor(() => expect(read).toBeDefined());
+    await vi.waitFor(() => expect(mockQuery).toHaveBeenCalledTimes(2));
+    expect(close).not.toHaveBeenCalled();
     input.send("hello");
-    await new Promise((r) => setTimeout(r, 30));
-    expect(inner.seen).toEqual([]);
-    read();
     await turns(1);
+    expect(close).toHaveBeenCalled();
     input.end();
     await run;
-    expect(order).toEqual(["pre-read", "message"]);
     expect(types()).toEqual(["init", "result", "turn_end"]);
   });
 });

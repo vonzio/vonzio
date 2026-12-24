@@ -2,6 +2,10 @@ import { createInterface } from "node:readline";
 import { runTask } from "./runner.js";
 import { emit } from "./emit.js";
 
+// The SDK would have the model name each new session, next to the first answer.
+// Nothing here uses that name, and on a local model it delays the answer.
+process.env.CLAUDE_CODE_DISABLE_TERMINAL_TITLE ??= "1";
+
 async function main() {
   // The first line is the whole request. Only a live agent reads further ones.
   const rl = createInterface({ input: process.stdin });

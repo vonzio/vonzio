@@ -85,6 +85,28 @@ export function credentialOf(req: http.IncomingMessage): string {
 
 let warnedToolChoice = false;
 
+/** Marks the agent's request that only has the model read its instructions. */
+export const PREREAD_HEADER = "x-vonzio-preread";
+const PREREAD_PROMPT = /Reply with OK\.$/;
+
+/** Counts model requests, to notice one that came in meanwhile. */
+let requests = 0;
+let branching: AbortController | null = null;
+
+/** Local model servers can only go back to certain points of what they read,
+ *  and they add one where two prompts part. A second prompt that differs only
+ *  in the user's words puts one right before them. Any other request stops it. */
+function branchCache(conn: Connection, credential: string, request: Parameters<typeof chat>[2]): void {
+  const last = request.messages.at(-1);
+  if (last?.role !== "user" || typeof last.content !== "string" || !PREREAD_PROMPT.test(last.content)) return;
+  const messages = [...request.messages.slice(0, -1), { ...last, content: last.content.replace(PREREAD_PROMPT, "Hello") }];
+  const controller = new AbortController();
+  branching = controller;
+  void chat(conn, credential, { ...request, messages }, { signal: controller.signal, timeoutMs: TURN_TIMEOUT_MS })
+    .catch(() => { /* only a head start */ })
+    .finally(() => { if (branching === controller) branching = null; });
+}
+
 export async function handleByok(req: http.IncomingMessage, res: http.ServerResponse, opts: ByokModeOptions, search: SearchBackend | null = null): Promise<void> {
   const url = req.url ?? "/";
 
@@ -125,6 +147,8 @@ export async function handleByok(req: http.IncomingMessage, res: http.ServerResp
     console.log(`[llm-gateway] tool_choice '${body.tool_choice.type}' is not forwarded; the model chooses`);
   }
   const conn = connectionFor(opts, credential);
+  const turn = ++requests;
+  branching?.abort();
 
   // The client went away: stop the model (the sink's throw fails the turn).
   const controller = new AbortController();
@@ -157,6 +181,7 @@ export async function handleByok(req: http.IncomingMessage, res: http.ServerResp
       stream.push(event);
     },
   });
+  if (req.headers[PREREAD_HEADER] && stream.hasStarted && turn === requests) branchCache(conn, credential, { ...request, model });
   if (res.destroyed) return;
   if (!result.ok) {
     const message = turnError(opts, result.error);

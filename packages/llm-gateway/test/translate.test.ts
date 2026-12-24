@@ -63,6 +63,22 @@ describe("anthropicToChatRequest", () => {
     });
   });
 
+  it("puts the SDK's notes before the user's message, so a prompt cache covers them", () => {
+    const req = anthropicToChatRequest({
+      messages: [
+        { role: "user", content: [{ type: "text", text: "Hi" }] },
+        { role: "system", content: "# Environment" },
+        { role: "system", content: "# Skills" },
+        { role: "assistant", content: [{ type: "tool_use", id: "t1", name: "Read", input: {} }] },
+        { role: "user", content: [{ type: "tool_result", tool_use_id: "t1", content: "file" }] },
+        { role: "system", content: "Reminder" },
+      ],
+    });
+    expect(req.messages.map((m) => `${m.role}:${m.content ?? ""}`)).toEqual([
+      "user:# Environment", "user:# Skills", "user:Hi", "assistant:", "tool:file", "user:Reminder",
+    ]);
+  });
+
   it("systemToText tolerates every shape", () => {
     expect(systemToText(undefined)).toBe("");
     expect(systemToText("s")).toBe("s");
