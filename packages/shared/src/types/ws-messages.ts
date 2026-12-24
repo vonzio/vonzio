@@ -24,6 +24,9 @@ export type ClientMessage =
       // into the system-prompt note.
       local_root?: string;
     }
+  // The user is about to start a chat with this agent: get a workspace ready so
+  // the session.start that follows finds it running. No reply; safe to repeat.
+  | { type: "session.prepare"; profile_id: string; model?: string | null; api_key_id?: string | null }
   | { type: "session.resume"; session_id: string }
   | { type: "session.turn"; session_id: string; message: string; model?: string }
   | { type: "session.turn.cancel"; session_id: string }

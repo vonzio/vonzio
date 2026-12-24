@@ -101,7 +101,20 @@ export class SessionRegistry {
     // dispatch in runWithOrgId (WS + orchestrator). OSS deployments
     // never set the storage so this fallback is null — existing
     // behavior. See packages/core-server/src/lib/active-org.ts.
-    const effectiveOrgId = orgId ?? getActiveOrgId();
+    const session = this.newSession(sessionId, containerId, userId, profileId, persistent, orgId ?? getActiveOrgId());
+    this.sessions.set(sessionId, session);
+    await this.persist(session);
+    return session;
+  }
+
+  private newSession(
+    sessionId: string,
+    containerId: string | null,
+    userId: string,
+    profileId: string,
+    persistent: boolean,
+    orgId: string | null,
+  ): Workspace {
     const now = new Date().toISOString();
     const lifetimeSecs = persistent
       ? this.config.workstationMaxLifetimeSecs
@@ -110,11 +123,11 @@ export class SessionRegistry {
       Date.now() + lifetimeSecs * 1000,
     ).toISOString();
 
-    const session: Workspace = {
+    return {
       session_id: sessionId,
       container_id: containerId,
       user_id: userId,
-      org_id: effectiveOrgId,
+      org_id: orgId,
       profile_id: profileId,
       name: null,
       pinned: false,
@@ -136,8 +149,14 @@ export class SessionRegistry {
       created_at: now,
       expires_at: expiresAt,
     };
+  }
 
-    this.sessions.set(sessionId, session);
+  /** Write a new session's row. */
+  private async persist(session: Workspace): Promise<void> {
+    const {
+      session_id: sessionId, container_id: containerId, user_id: userId, org_id: orgId,
+      profile_id: profileId, persistent, volume_id: volumeId, last_active_at: now, expires_at: expiresAt,
+    } = session;
 
     // Revive-or-insert. A workspace row may already exist for this
     // session id with status "expired" — expired rows are retained for
@@ -174,9 +193,10 @@ export class SessionRegistry {
             session_id: sessionId,
             container_id: containerId,
             user_id: userId,
-            org_id: effectiveOrgId,
+            org_id: orgId,
             profile_id: profileId,
             persistent,
+            volume_id: volumeId,
             status: "active",
             last_active_at: now,
             created_at: now,
@@ -200,8 +220,38 @@ export class SessionRegistry {
         throw err;
       }
     }
+  }
 
+  /**
+   * A workspace started ahead of a first message that may never come. Lives in
+   * memory only until adopt(): an abandoned one leaves no trace, and after a
+   * crash its container is an orphan like any other.
+   */
+  registerPrepared(sessionId: string, userId: string, profileId: string, persistent: boolean, orgId: string | null): Workspace {
+    const session = this.newSession(sessionId, null, userId, profileId, persistent, orgId ?? getActiveOrgId());
+    session.prepared = true;
+    this.sessions.set(sessionId, session);
     return session;
+  }
+
+  /** The first message is coming: a prepared workspace becomes a normal one. */
+  async adoptPrepared(sessionId: string): Promise<Workspace | null> {
+    const session = this.sessions.get(sessionId);
+    if (!session?.prepared) return null;
+    session.prepared = false;
+    // The chat sets its own model choice, if any, before the first message.
+    session.model_override = null;
+    session.api_key_id_override = null;
+    const { container_id, volume_id } = session;
+    await this.persist(session);
+    // Preparation may have finished while the row was being written.
+    if (session.container_id && session.container_id !== container_id) await this.setContainerId(sessionId, session.container_id);
+    if (session.volume_id && session.volume_id !== volume_id) await this.setVolumeId(sessionId, session.volume_id);
+    return session;
+  }
+
+  dropPrepared(sessionId: string): void {
+    if (this.sessions.get(sessionId)?.prepared) this.sessions.delete(sessionId);
   }
 
   get(sessionId: string): Workspace | null {
@@ -611,6 +661,8 @@ export class SessionRegistry {
     const connectedIds = this.getConnectedSessionIds();
 
     for (const [id, session] of entries) {
+      // Not a chat yet; whoever prepared it removes it.
+      if (session.prepared) continue;
       // Pinned ("always-on") sessions are fully exempt from the sweeper: no
       // idle-pause, no idle-destroy, and no absolute expiry. Keep their TTL
       // pushed forward so the displayed expiry reflects "alive" and the expiry

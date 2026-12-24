@@ -73,6 +73,7 @@ import { TelegramService } from "./services/telegram-service.js";
 import { SecretVaultService } from "./services/secret-vault-service.js";
 import { PlaybookService } from "./services/playbook-service.js";
 import { PlaybookScheduler } from "./services/playbook-scheduler.js";
+import { PreparedWorkspaces } from "./orchestrator/prepared-workspaces.js";
 import { ChainRunner } from "./orchestrator/chain-runner.js";
 import { playbookRoutes, playbookWebhookRoute } from "./routes/playbooks.js";
 import { NotificationService } from "./services/notification-service.js";
@@ -212,6 +213,7 @@ export async function buildServer(deps: ServerDeps) {
         // turn's unpause then failed against a container that was never
         // paused.
         try {
+          orchestrator.closeLiveAgent(containerId);
           await containerManager.pauseContainer(containerId);
         } catch (err) {
           server.log.error({ sessionId, containerId, err }, "Failed to pause container");
@@ -368,6 +370,8 @@ export async function buildServer(deps: ServerDeps) {
     log: server.log,
     config: {
       taskTimeoutSeconds: config.TASK_TIMEOUT_SECONDS,
+      liveAgents: { idleMs: config.LIVE_AGENT_IDLE_SECS * 1000, max: config.LIVE_AGENT_MAX },
+      promptPreread: config.PROMPT_PREREAD === "on",
       maxTurns: config.MAX_TURNS,
       agentImage: config.AGENT_IMAGE,
       containerCpuBatch: config.CONTAINER_CPU_LIMIT_BATCH,
@@ -388,6 +392,14 @@ export async function buildServer(deps: ServerDeps) {
       egressBaseline: egressAllowBaseline,
     },
   });
+
+  const preparedWorkspaces = new PreparedWorkspaces(
+    sessionRegistry,
+    orchestrator,
+    { max: config.DOCKER_ENABLED ? config.PREPARED_WORKSPACES_MAX : 0, ttlMs: config.PREPARED_WORKSPACE_TTL_SECS * 1000 },
+    server.log,
+  );
+  orchestrator.reclaimPrepared = (userId) => preparedWorkspaces.reclaim(userId);
 
   // Idle-pause exemptions (issue #333): never pause playbook sessions — a
   // chain sitting in its chain_delay_ms gap has no WS connection and no
@@ -840,6 +852,8 @@ export async function buildServer(deps: ServerDeps) {
       profileService,
       eventLog,
       imageRewriterService,
+      preparedWorkspaces,
+      apiKeyService,
       log: server.log,
       // Same late-binding pattern as the /v1/tasks route — cp-server
       // mutates coreDeps.recordTaskOrg AFTER this register call, so a
@@ -1218,6 +1232,7 @@ export async function buildServer(deps: ServerDeps) {
     // intervals in teardown().
     await teardownPlugins(loadedPlugins, server.log);
     scheduler.stopAll();
+    await preparedWorkspaces.discardAll();
     await orchestrator.stop();
     await containerPool.shutdown();
     playbookScheduler.stop();

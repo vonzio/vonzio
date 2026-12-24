@@ -790,6 +790,14 @@ export function useWorkspaceChat({ sessionId, profileId, onContainerIdChange, on
     });
   }, [profileId]);
 
+  // Ask the server to get a workspace ready while the first message is being
+  // written. No answer: startSession() simply finds it running.
+  const prepare = useCallback((agentId: string, model: string | null, apiKeyId: string | null) => {
+    const ws = wsRef.current;
+    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    ws.send(JSON.stringify({ type: "session.prepare", profile_id: agentId, model, api_key_id: apiKeyId }));
+  }, []);
+
   return {
     messages,
     streaming,
@@ -803,5 +811,6 @@ export function useWorkspaceChat({ sessionId, profileId, onContainerIdChange, on
     sendQuickReply,
     cancel,
     startSession,
+    prepare,
   };
 }

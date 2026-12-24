@@ -84,6 +84,17 @@ export interface TerminalSessionOptions {
   rows?: number;
 }
 
+/** A process kept running inside a container, spoken to line by line. */
+export interface ContainerProcess {
+  /** Send one line to its stdin. */
+  writeLine(line: string): void;
+  /** Its output lines (stdout and stderr), until it exits. Read once. */
+  lines: AsyncIterable<string>;
+  /** Close its stdin: the process is expected to exit. The connection is
+   *  dropped if it doesn't. */
+  close(): void;
+}
+
 export interface ContainerManager {
   createContainer(opts: ContainerCreateOptions): Promise<string>;
   startContainer(id: string): Promise<void>;
@@ -103,6 +114,13 @@ export interface ContainerManager {
     env?: Record<string, string>,
     user?: string,
   ): AsyncIterable<string>;
+  /** Start a process and keep its stdin open. Optional: without it every agent
+   *  message runs in a new process. */
+  startProcess?(
+    id: string,
+    cmd: string[],
+    env?: Record<string, string>,
+  ): Promise<ContainerProcess>;
   /** Open an interactive PTY session (TTY) inside a running container. */
   createTerminalSession(
     id: string,

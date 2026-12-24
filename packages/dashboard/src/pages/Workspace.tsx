@@ -28,6 +28,8 @@ import { authClient } from "../lib/auth-client.js";
 // workspaces in this browser. Newest entry last; capped to keep it light.
 const COMPOSER_HISTORY_KEY = "vonzio_composer_history";
 const COMPOSER_HISTORY_MAX = 100;
+/** How often typing tells the server the prepared workspace is still wanted. */
+const PREPARE_REPEAT_MS = 60_000;
 
 // ─── Helpers ────────────────────────────────────────────────────────
 
@@ -812,7 +814,35 @@ export function Workspace() {
     navigate(`/w/${workspace.session_id}`, { replace: true });
   }
 
+  // "New task" was clicked, as opposed to landing on the empty screen.
+  const [newTaskClicked, setNewTaskClicked] = useState(false);
+  function handleNewTask() {
+    handleCreate();
+    setNewTaskClicked(true);
+  }
+
+  // Get a workspace ready while the first message is being written: on "New
+  // task", or once something is typed on the empty screen. Repeated while
+  // typing so the server keeps it; again when the agent or model changes.
+  const lastPrepare = useRef({ key: "", at: 0 });
+  const prepareAgentId = selectedProfileId || defaultProfileId;
+  const wantsWorkspace = !activeWorkspaceId && !keyMissing && chat.connected
+    && !!prepareAgentId && (newTaskClicked || input.trim().length > 0);
+  const { prepare } = chat;
+  useEffect(() => {
+    if (!wantsWorkspace) { lastPrepare.current = { key: "", at: 0 }; return; }
+    const key = JSON.stringify([prepareAgentId, pendingModelOverride, pendingKeyOverride]);
+    if (key === lastPrepare.current.key && Date.now() - lastPrepare.current.at < PREPARE_REPEAT_MS) return;
+    // A moment's pause: picking an agent then a model is one preparation.
+    const timer = setTimeout(() => {
+      lastPrepare.current = { key, at: Date.now() };
+      prepare(prepareAgentId, pendingModelOverride, pendingKeyOverride);
+    }, 200);
+    return () => clearTimeout(timer);
+  }, [wantsWorkspace, prepareAgentId, pendingModelOverride, pendingKeyOverride, input, prepare]);
+
   function handleCreate() {
+    setNewTaskClicked(false);
     resetWorkspaceState();
     setAutoSendText(null);
     setActiveWorkspaceId(null);
@@ -830,8 +860,8 @@ export function Workspace() {
   // ⌘K / Ctrl+K → new task. (⌘N can't be used — browsers reserve it for "new
   // window" and a page can't preventDefault it.) Ref keeps the handler fresh
   // without re-binding the listener every render.
-  const handleCreateRef = useRef(handleCreate);
-  handleCreateRef.current = handleCreate;
+  const handleCreateRef = useRef(handleNewTask);
+  handleCreateRef.current = handleNewTask;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
@@ -1086,7 +1116,7 @@ export function Workspace() {
               grouped={grouped}
               activeId={activeWorkspaceId}
               onSelect={(w) => { handleSelect(w); setSidebarOpen(false); }}
-              onCreate={() => { handleCreate(); setSidebarOpen(false); }}
+              onCreate={() => { handleNewTask(); setSidebarOpen(false); }}
               onUpdate={(id, fields) => update(id, fields)}
               onDelete={async (id) => {
                 await remove(id);
@@ -1104,7 +1134,7 @@ export function Workspace() {
               grouped={grouped}
               activeId={activeWorkspaceId}
               onSelect={handleSelect}
-              onCreate={handleCreate}
+              onCreate={handleNewTask}
               onCollapse={toggleSidebarCollapsed}
               onUpdate={(id, fields) => update(id, fields)}
               onDelete={async (id) => {
@@ -1143,7 +1173,7 @@ export function Workspace() {
               onToggleSidebar={isNarrow ? () => setSidebarOpen(true) : undefined}
               sidebarCollapsed={!isNarrow && sidebarCollapsed}
               onExpandSidebar={toggleSidebarCollapsed}
-              onNewTask={handleCreate}
+              onNewTask={handleNewTask}
               onRename={(name) => update(activeWorkspace.session_id, { name })}
               messages={chat.messages}
               workspaceName={activeWorkspace.name ?? "workspace"}
@@ -1180,7 +1210,7 @@ export function Workspace() {
               {!isNarrow && sidebarCollapsed && (
                 <button
                   type="button"
-                  onClick={handleCreate}
+                  onClick={handleNewTask}
                   className="vz-action-btn"
                   aria-label="New task"
                   title="New task"

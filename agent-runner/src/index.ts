@@ -3,14 +3,10 @@ import { runTask } from "./runner.js";
 import { emit } from "./emit.js";
 
 async function main() {
-  // Read single JSON line from stdin
+  // The first line is the whole request. Only a live agent reads further ones.
   const rl = createInterface({ input: process.stdin });
-  let input = "";
-
-  for await (const line of rl) {
-    input = line;
-    break; // Only read the first line
-  }
+  const lines = rl[Symbol.asyncIterator]();
+  const input = ((await lines.next()).value as string | undefined) ?? "";
 
   if (!input) {
     emit({ type: "error", error: "No input received on stdin" });
@@ -24,6 +20,14 @@ async function main() {
     emit({ type: "error", error: "Invalid JSON on stdin" });
     process.exit(1);
   }
+
+  if (payload && typeof payload === "object" && payload.live) {
+    const { runLive } = await import("./live.js");
+    const code = await runLive(payload, lines);
+    emit({ type: "exit", code });
+    process.exit(code);
+  }
+  rl.close();
 
   try {
     // Judge mode: a payload with a `judge` field runs the completion judge

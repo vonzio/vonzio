@@ -11,6 +11,7 @@ function budget(usage: Record<string, number>, cap = "8g") {
     { id: "b", status: "running", labels: { "vonzio-user-id": "u1" } },
     { id: "gone", status: "running", labels: { "vonzio-user-id": "u1" } },
     { id: "paused", status: "paused", labels: { "vonzio-user-id": "u1" } },
+    ...("prepared" in usage ? [{ id: "prepared", status: "running", labels: { "vonzio-user-id": "u1" } }] : []),
     { id: "other", status: "running", labels: { "vonzio-user-id": "u2" } },
   ];
   const self = {
@@ -28,6 +29,14 @@ function budget(usage: Record<string, number>, cap = "8g") {
       },
     },
     hostAvailableMemoryBytes: () => null,
+    assertUserMemoryBudget: (Orchestrator.prototype as unknown as { assertUserMemoryBudget: unknown }).assertUserMemoryBudget,
+    /** A workspace prepared for a chat not started yet: given back once. */
+    reclaimPrepared: async () => {
+      if (!("prepared" in usage)) return false;
+      delete usage.prepared;
+      containers.splice(containers.findIndex((c) => c.id === "prepared"), 1);
+      return true;
+    },
   };
   const check = (memory: string): Promise<void> =>
     (Orchestrator.prototype as unknown as {
@@ -37,6 +46,11 @@ function budget(usage: Record<string, number>, cap = "8g") {
 }
 
 describe("per-user memory budget", () => {
+  it("gives back an unused prepared workspace before refusing a new one", async () => {
+    await expect(budget({ a: 3 * GB, b: 2 * GB, prepared: GB }, "7g").check("2g")).resolves.toBeUndefined();
+    await expect(budget({ a: 3 * GB, b: 3 * GB, prepared: GB }, "7g").check("2g")).rejects.toThrow(/memory budget exceeded/);
+  });
+
   it("reads the user's running workspaces in parallel", async () => {
     const b = budget({ a: GB, b: GB });
     await b.check("2g");

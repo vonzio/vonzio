@@ -165,6 +165,11 @@ services:
       # Pause (docker pause) idle non-persistent chat containers after this many
       # seconds — near-zero CPU while parked, instant resume. 0 disables. #333
       - SESSION_IDLE_PAUSE_SECS=${SESSION_IDLE_PAUSE_SECS:-900}
+      - LIVE_AGENT_IDLE_SECS=${LIVE_AGENT_IDLE_SECS:-600}
+      - LIVE_AGENT_MAX=${LIVE_AGENT_MAX:-20}
+      - PREPARED_WORKSPACES_MAX=${PREPARED_WORKSPACES_MAX:-5}
+      - PREPARED_WORKSPACE_TTL_SECS=${PREPARED_WORKSPACE_TTL_SECS:-300}
+      - PROMPT_PREREAD=${PROMPT_PREREAD:-on}
       - MAX_SESSION_CONTAINERS=10
       # Path-mode preview: agent dev servers are reachable through the
       # server's /preview/{container_id}/{port}/ route. No wildcard DNS

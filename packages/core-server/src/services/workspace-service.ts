@@ -47,6 +47,9 @@ export class WorkspaceService {
         : this.registry.listAll();
     }
 
+    // Started ahead of a first message: not a chat yet.
+    all = all.filter((w) => !w.prepared);
+
     // Org-scoped filter (defense in depth): when orgId is provided,
     // the in-memory Workspace row's org_id must match. Workspaces
     // created without an org_id (legacy OSS rows that pre-date the v9
