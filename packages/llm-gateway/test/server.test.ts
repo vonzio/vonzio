@@ -45,6 +45,43 @@ const ANTHROPIC_REQ = {
   stream: true,
 };
 
+describe("a read-ahead of the instructions", () => {
+  const request = { ...ANTHROPIC_REQ, messages: [{ role: "user", content: "Reply with OK." }] };
+  const answer = () => new Response(sse(['{"choices":[{"delta":{"content":"OK"}}]}', '{"choices":[{"delta":{},"finish_reason":"stop"}]}']), { status: 200, headers: { "content-type": "text/event-stream" } });
+  const asked = (call: unknown[]) => JSON.parse((call[1] as { body: string }).body).messages.at(-1).content;
+
+  it("is followed by one that differs only in the user's words", async () => {
+    const fetchSpy = vi.fn(async (..._args: unknown[]) => answer());
+    vi.stubGlobal("fetch", fetchSpy);
+    await post("/v1/messages", request, { "x-vonzio-preread": "1" });
+    await vi.waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(2));
+    expect(fetchSpy.mock.calls.map(asked)).toEqual(["Reply with OK.", "Hello"]);
+  });
+
+  it("gives way to a real message", async () => {
+    let second: AbortSignal | undefined;
+    const fetchSpy = vi.fn((...args: unknown[]) => {
+      if (asked(args) !== "Hello") return Promise.resolve(answer());
+      second = (args[1] as { signal: AbortSignal }).signal;
+      return new Promise<Response>((_, reject) => second!.addEventListener("abort", () => reject(new Error("aborted"))));
+    });
+    vi.stubGlobal("fetch", fetchSpy);
+    await post("/v1/messages", request, { "x-vonzio-preread": "1" });
+    await vi.waitFor(() => expect(second).toBeDefined());
+    const res = await post("/v1/messages", ANTHROPIC_REQ);
+    expect(res.status).toBe(200);
+    expect(second!.aborted).toBe(true);
+  });
+
+  it("does not happen for other requests", async () => {
+    const fetchSpy = vi.fn(async () => answer());
+    vi.stubGlobal("fetch", fetchSpy);
+    await post("/v1/messages", request);
+    await new Promise((r) => setTimeout(r, 30));
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("openai mode", () => {
   it("streams a Chat Completions turn back as Anthropic SSE and substitutes the session model", async () => {
     process.env.LLM_GATEWAY_DEFAULT_MODEL = "gpt-x";

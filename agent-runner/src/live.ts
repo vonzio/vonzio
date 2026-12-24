@@ -19,8 +19,6 @@ import type { TaskPayload } from "./types.js";
 
 /** Safety net: the server closes idle agents long before this. */
 const IDLE_EXIT_MS = 30 * 60_000;
-/** How long a first message waits for the pre-read it is about to benefit from. */
-const PREREAD_WAIT_MS = 30_000;
 
 type SdkMessage = Record<string, unknown>;
 type SdkQuery = AsyncIterable<SdkMessage> & { close(): void };
@@ -52,7 +50,8 @@ export async function runLive(payload: TaskPayload, lines: AsyncIterator<string>
           return 0;
         }
       }
-      if (preread) await firstOf(preread.done, sleep(PREREAD_WAIT_MS));
+      // Whatever it has read by now is cached; the message reads the rest itself.
+      preread?.stop();
       const outcome = await agent.run(prompt);
       prompt = undefined;
       if (outcome === "failed") return 1;
@@ -68,10 +67,10 @@ export async function runLive(payload: TaskPayload, lines: AsyncIterator<string>
 /** Has the provider read the fixed part of the prompt (tools, instructions,
  *  project notes) so its cache holds it. A separate throw-away session: nothing
  *  of it may show up in the conversation. */
-function startPreread(query: QueryFn, payload: TaskPayload): { done: Promise<void>; stop(): void } {
+function startPreread(query: QueryFn, payload: TaskPayload): { stop(): void } {
   let session: SdkQuery | undefined;
   let stopped = false;
-  const done = (async () => {
+  void (async () => {
     try {
       const options = await buildOptions(payload);
       if (stopped) return;
@@ -81,7 +80,12 @@ function startPreread(query: QueryFn, payload: TaskPayload): { done: Promise<voi
           ...options,
           maxTurns: 1,
           persistSession: false,
-          env: { ...process.env, CLAUDE_CODE_MAX_OUTPUT_TOKENS: "16" },
+          env: {
+            ...process.env,
+            CLAUDE_CODE_MAX_OUTPUT_TOKENS: "16",
+            // Tells the in-container gateway what this is for.
+            ANTHROPIC_CUSTOM_HEADERS: [process.env.ANTHROPIC_CUSTOM_HEADERS, "x-vonzio-preread: 1"].filter(Boolean).join("\n"),
+          },
         },
       });
       for await (const message of session) {
@@ -95,7 +99,7 @@ function startPreread(query: QueryFn, payload: TaskPayload): { done: Promise<voi
       session?.close();
     }
   })();
-  return { done, stop: () => { stopped = true; session?.close(); } };
+  return { stop: () => { stopped = true; session?.close(); } };
 }
 
 /** The SDK side of a live agent: reads its messages for as long as it lives. */

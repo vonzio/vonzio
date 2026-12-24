@@ -86,6 +86,26 @@ function toolResultContent(content: unknown): string | UserPart[] {
   return "";
 }
 
+/** The SDK puts its notes about the environment in a system message after the
+ *  user's own. Providers read them as said by the user, and a prompt cache stops
+ *  at the first new word: put before it, they are reused in every chat. Notes
+ *  after tool results stay, as those must follow the call they answer. */
+function notesFirst(messages: Message[]): Message[] {
+  const out: Message[] = [];
+  let user = -1;
+  for (const m of messages) {
+    if (!m) continue;
+    if (m.role === "system" && user >= 0) {
+      out.splice(user++, 0, m);
+      continue;
+    }
+    const toolResults = Array.isArray(m.content) && m.content.some((b) => b?.type === "tool_result");
+    user = m.role === "user" && !toolResults ? out.length : -1;
+    out.push(m);
+  }
+  return out;
+}
+
 /** Full Anthropic Messages request body → byok ChatRequest (model excluded). */
 export function anthropicToChatRequest(body: AnthropicRequest): Omit<ChatRequest, "model"> {
   const messages: ChatRequest["messages"] = [];
@@ -93,8 +113,7 @@ export function anthropicToChatRequest(body: AnthropicRequest): Omit<ChatRequest
   // carries the tool's name, so remember it from the assistant turn.
   const toolNames = new Map<string, string>();
 
-  for (const m of body.messages ?? []) {
-    if (!m) continue;
+  for (const m of notesFirst(body.messages ?? [])) {
     const content = m.content;
     if (m.role === "assistant") {
       const blocks = typeof content === "string" ? [{ type: "text", text: content } as Block] : (content ?? []);

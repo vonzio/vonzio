@@ -1,4 +1,5 @@
 import { defaultModelForProvider } from "./lib/default-model.js";
+import { cpus } from "node:os";
 import { existsSync, readFileSync } from "node:fs";
 import { LOG_REDACT_PATHS } from "./auth/log-redaction.js";
 import { join, dirname, resolve } from "node:path";
@@ -375,7 +376,8 @@ export async function buildServer(deps: ServerDeps) {
       maxTurns: config.MAX_TURNS,
       agentImage: config.AGENT_IMAGE,
       containerCpuBatch: config.CONTAINER_CPU_LIMIT_BATCH,
-      containerCpuSession: config.CONTAINER_CPU_LIMIT_SESSION,
+      // Docker refuses a limit above what the machine has.
+      containerCpuSession: Math.min(config.CONTAINER_CPU_LIMIT_SESSION, cpus().length || 1),
       containerMemoryBatch: config.CONTAINER_MEMORY_LIMIT_BATCH,
       containerMemorySession: config.CONTAINER_MEMORY_LIMIT_SESSION,
       containerMemoryDockerAccess: config.CONTAINER_MEMORY_LIMIT_DOCKER_ACCESS,
