@@ -1,5 +1,6 @@
 import type { TaskPayload } from "./types.js";
 import { emit } from "./emit.js";
+import { ReplyText } from "./reply-text.js";
 import { buildMcpServers } from "./tool-loader.js";
 
 export async function runTask(payload: TaskPayload): Promise<void> {
@@ -15,6 +16,9 @@ export async function runTask(payload: TaskPayload): Promise<void> {
     maxTurns: payload.max_turns ?? 200,
     // Containers are sandboxed in Docker — bypass interactive permission prompts
     permissionMode: "bypassPermissions",
+    // Send text as the model writes it; without this it only arrives once the
+    // whole message is finished, which on a slow model looks like a hang.
+    includePartialMessages: true,
     // Hooks to capture tool results and intercept AskUserQuestion
     hooks: {
       // Guard image reads on models that can't accept image input. Without this
@@ -169,10 +173,7 @@ export async function runTask(payload: TaskPayload): Promise<void> {
     emit({ type: "error", error: stripSdkErrorPrefix(error) });
   };
 
-  // Track active tool_use blocks being streamed
-  const toolUseNames = new Map<string, string>();
-  const toolInputBuffers = new Map<string, string>();
-  let activeToolBlockIndex: number | null = null;
+  const reply = new ReplyText((text, partial) => emit({ type: "token", text, ...(partial ? { partial } : {}) }));
 
   try {
   for await (const message of q) {
@@ -204,12 +205,14 @@ export async function runTask(payload: TaskPayload): Promise<void> {
         // block ahead of the text in the content array — which would render the
         // tool call above the explanation. Two passes keep text-before-tools.
         for (const block of blocks) {
-          if (block.type === "text" && block.text) {
-            emit({ type: "token", text: block.text as string });
-          }
+          if (block.type !== "text" || !block.text) continue;
+          // A subagent's text is never streamed, so it has nothing to match.
+          if (m.parent_tool_use_id) emit({ type: "token", text: block.text as string });
+          else reply.finished(block.text as string);
         }
         for (const block of blocks) {
           if (block.type === "tool_use") {
+            if (!m.parent_tool_use_id) reply.settled();
             emit({
               type: "tool_use",
               tool: block.name as string,
@@ -219,69 +222,20 @@ export async function runTask(payload: TaskPayload): Promise<void> {
         }
       }
     } else if (message.type === "stream_event") {
-      const event = (message as Record<string, unknown>).event as Record<string, unknown>;
-      if (!event) continue;
+      const m = message as Record<string, unknown>;
+      const event = m.event as Record<string, unknown> | undefined;
+      // A subagent's text is not part of the reply.
+      if (!event || m.parent_tool_use_id) continue;
 
-      // Text token streaming
-      if (
-        event.type === "content_block_delta" &&
-        (event.delta as Record<string, unknown>)?.type === "text_delta"
-      ) {
-        emit({
-          type: "token",
-          text: (event.delta as Record<string, unknown>).text as string,
-        });
-      }
-
-      // Tool call starts — emit immediately with tool name
-      if (event.type === "content_block_start") {
-        const block = (event.content_block as Record<string, unknown>) ?? {};
-        if (block.type === "tool_use") {
-          const toolId = block.id as string;
-          const toolName = block.name as string;
-          activeToolBlockIndex = event.index as number;
-          toolUseNames.set(toolId, toolName);
-          toolInputBuffers.set(toolId, "");
-          // Emit tool_use immediately with tool name (no input yet)
-          emit({ type: "tool_use", tool: toolName, input: {} });
-        }
-      }
-
-      // Tool input JSON streaming — accumulate chunks
-      if (
-        event.type === "content_block_delta" &&
-        (event.delta as Record<string, unknown>)?.type === "input_json_delta"
-      ) {
-        const chunk = (event.delta as Record<string, unknown>).partial_json as string;
-        if (chunk && activeToolBlockIndex !== null) {
-          // Find the active tool by matching the block index
-          for (const [toolId] of toolInputBuffers) {
-            const existing = toolInputBuffers.get(toolId) ?? "";
-            toolInputBuffers.set(toolId, existing + chunk);
-            break; // Update the most recent one
-          }
-        }
-      }
-
-      // Tool call complete — emit with full input
-      if (event.type === "content_block_stop" && activeToolBlockIndex !== null) {
-        // Find the tool that was being streamed and emit final input
-        const entries = Array.from(toolInputBuffers.entries());
-        if (entries.length > 0) {
-          const [toolId, rawInput] = entries[entries.length - 1];
-          const toolName = toolUseNames.get(toolId) ?? "unknown";
-          try {
-            const parsed = JSON.parse(rawInput);
-            emit({ type: "tool_use", tool: toolName, input: parsed });
-          } catch {
-            // Input didn't parse — emit raw
-            if (rawInput) {
-              emit({ type: "tool_use", tool: toolName, input: { _raw: rawInput } });
-            }
-          }
-          toolInputBuffers.delete(toolId);
-        }
-        activeToolBlockIndex = null;
+      // Only text is streamed. Tool calls come from the finished assistant
+      // message, with their full input.
+      if (event.type === "message_start") {
+        reply.messageStart();
+      } else if (event.type === "content_block_start") {
+        reply.blockStart();
+      } else if (event.type === "content_block_delta") {
+        const delta = event.delta as { type?: string; text?: string } | undefined;
+        if (delta?.type === "text_delta" && delta.text) reply.delta(delta.text);
       }
     } else if (message.type === "result") {
       const m = message as Record<string, unknown>;

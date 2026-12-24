@@ -626,6 +626,14 @@ export function setupWsHandler(
             });
           }
 
+          // A reply being written right now is not in the log yet. Send all of
+          // it so far, replacing any pieces relayed during the replay. A new
+          // type, so clients that only know "token" do not append it twice.
+          const pendingText = eventLog.pendingText(msg.session_id);
+          if (pendingText) {
+            connectionManager.sendTo(connectionId, { type: "stream.sync", session_id: msg.session_id, text: pendingText });
+          }
+
           connectionManager.sendTo(connectionId, {
             type: "session.ready",
             session_id: msg.session_id,

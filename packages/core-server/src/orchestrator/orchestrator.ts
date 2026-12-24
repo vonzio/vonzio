@@ -84,6 +84,7 @@ const PROVIDER_ROUTE_ENV = [
   "LLM_GATEWAY_DEFAULT_MODEL",
   "CODEX_ACCOUNT_ID",
   "OPENCODE_ORG_ID",
+  "CLAUDE_CODE_ATTRIBUTION_HEADER",
   // Model-alias remaps (issue: subagent model:"haiku" on a non-Anthropic
   // provider resolves to a claude-* id the upstream rejects). Set for
   // gateway-routed providers; must reset on a switch back to Anthropic or
@@ -2067,8 +2068,9 @@ export class Orchestrator extends EventEmitter {
       // The SDK reports an upstream rejection as assistant text ("API Error:
       // 400 {…json…}") and as the turn's result. Reword it before it reaches
       // any surface (and the event log) so the user sees a readable message
-      // with a hint instead of a raw JSON blob.
-      if (msg.type === "token" && msg.text) {
+      // with a hint instead of a raw JSON blob. Those errors arrive whole; a
+      // streamed piece is the model's own words and is left alone.
+      if (msg.type === "token" && msg.text && !msg.partial) {
         msg.text = humanizeProviderError(msg.text, { httpForm: false }) ?? msg.text;
       } else if (msg.type === "result" && msg.result?.text) {
         msg.result.text = humanizeProviderError(msg.result.text, { httpForm: false }) ?? msg.result.text;
@@ -2463,6 +2465,13 @@ export class Orchestrator extends EventEmitter {
     } else {
       throw new Error("No API key linked to this agent. Go to Agents → Edit to attach one.");
     }
+
+    // The SDK puts an attribution line for Anthropic at the start of the system
+    // prompt. Other providers have no use for it, and whenever it changes they
+    // lose their prompt cache for everything after it: on a local model that is
+    // seconds per message. LLM_GATEWAY_MODE is only set here for non-Anthropic
+    // providers (the egress passthrough for Anthropic is applied later).
+    if (env.LLM_GATEWAY_MODE) env.CLAUDE_CODE_ATTRIBUTION_HEADER = "0";
 
     // Neutralize cross-provider env leaks on a REUSED session container. The
     // first turn's provider env is baked into the container; a later turn is a

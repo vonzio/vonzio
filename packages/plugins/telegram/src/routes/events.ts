@@ -44,6 +44,7 @@ import type {
 } from "@vonzio/plugin-api";
 import type { TelegramService } from "../services/telegram-service.js";
 import { toTelegramHtml, chunkMarkdown, stripTelegramHtml } from "../services/telegram-service.js";
+import { editFinal } from "../services/final-edit.js";
 import { PlatformBotService } from "../services/platform-bot-service.js";
 import type { TelegramConfig } from "../types.js";
 import { createStrangerCtaGate } from "./stranger-cta.js";
@@ -300,6 +301,8 @@ interface StreamingState {
   rawText: string;
   lastEditAt: number;
   pendingEdit: NodeJS.Timeout | null;
+  /** The preview edit being sent, if any; the final edit must come after it. */
+  editing?: Promise<unknown>;
   botToken: string;
   chatId: number | string;
 }
@@ -311,7 +314,10 @@ const lastFinalizedBlock = new Map<string, string>();
 // Guards a race where two rapid token events both try to create the
 // placeholder message simultaneously and we end up with duplicates.
 const streamInitInFlight = new Set<string>();
-const EDIT_THROTTLE_MS = 700;
+// Text that arrived while that placeholder was being sent.
+const streamInitPending = new Map<string, string>();
+// Telegram allows about 20 messages a minute in a group; edits count too.
+const EDIT_THROTTLE_MS = 3000;
 const STREAM_PLACEHOLDER = "…";
 // Live-stream window — Telegram caps a single message at 4096 chars. We
 // trim from the head when raw text exceeds this so the latest output
@@ -2096,14 +2102,18 @@ function setupTelegramRelay(opts: TelegramEventsRoutesOptions, server: FastifyIn
 
     let state = streamingState.get(sessionId);
     if (!state) {
-      if (streamInitInFlight.has(sessionId)) return;
+      if (streamInitInFlight.has(sessionId)) {
+        // The placeholder is still being sent: keep this text for when it is.
+        streamInitPending.set(sessionId, (streamInitPending.get(sessionId) ?? "") + chunk);
+        return;
+      }
       streamInitInFlight.add(sessionId);
       try {
         const ctx = await getTelegramContext(sessionId);
         if (!ctx) return;
         // Re-check after async — another pump may have lost the race.
         if (streamingState.has(sessionId)) {
-          streamingState.get(sessionId)!.rawText += chunk;
+          streamingState.get(sessionId)!.rawText += chunk + (streamInitPending.get(sessionId) ?? "");
           scheduleStreamFlush(sessionId);
           return;
         }
@@ -2113,7 +2123,7 @@ function setupTelegramRelay(opts: TelegramEventsRoutesOptions, server: FastifyIn
         });
         state = {
           messageId: sent.message_id,
-          rawText: chunk,
+          rawText: chunk + (streamInitPending.get(sessionId) ?? ""),
           lastEditAt: Date.now(),
           pendingEdit: null,
           botToken: ctx.botToken,
@@ -2123,6 +2133,7 @@ function setupTelegramRelay(opts: TelegramEventsRoutesOptions, server: FastifyIn
         scheduleStreamFlush(sessionId);
       } finally {
         streamInitInFlight.delete(sessionId);
+        streamInitPending.delete(sessionId);
       }
       return;
     }
@@ -2152,9 +2163,10 @@ function setupTelegramRelay(opts: TelegramEventsRoutesOptions, server: FastifyIn
       ? "…" + state.rawText.slice(-STREAM_VISIBLE_TAIL)
       : state.rawText || STREAM_PLACEHOLDER;
     // Plain text only — partial tokens are unsafe to apply MarkdownV2 to.
-    await telegramService.editMessageText(
+    state.editing = telegramService.editMessageText(
       state.botToken, state.chatId, state.messageId, display,
     ).catch(() => {});
+    await state.editing;
   }
 
   // Finalize the current assistant text block: re-render its FULL accumulated
@@ -2175,17 +2187,12 @@ function setupTelegramRelay(opts: TelegramEventsRoutesOptions, server: FastifyIn
     const rewritten = await imageRewriterService.forSession(sessionId, rawText).catch(() => null);
     const text = rewritten?.textWithoutImages || rawText;
     const chunks = chunkMarkdown(text, 3800).map((c) => toTelegramHtml(c));
-    const first = chunks[0];
-    try {
-      await telegramService.editMessageText(
-        state.botToken, state.chatId, state.messageId, first, { parse_mode: "HTML" },
-      );
-    } catch {
-      await telegramService.editMessageText(
-        state.botToken, state.chatId, state.messageId, stripTelegramHtml(first),
-      ).catch(() => {});
-    }
-    for (const chunk of chunks.slice(1)) {
+    await state.editing;
+    const edited = await editFinal(
+      (t, o) => telegramService.editMessageText(state.botToken, state.chatId, state.messageId, t, o),
+      chunks[0],
+    );
+    for (const chunk of edited ? chunks.slice(1) : chunks) {
       try {
         await telegramService.sendMessage(state.botToken, {
           chat_id: state.chatId, text: chunk, parse_mode: "HTML", disable_web_page_preview: true,
@@ -2283,6 +2290,7 @@ function setupTelegramRelay(opts: TelegramEventsRoutesOptions, server: FastifyIn
     const stream = streamingState.get(sessionId);
     if (stream?.pendingEdit) clearTimeout(stream.pendingEdit);
     streamingState.delete(sessionId);
+    await stream?.editing;
 
     if (pendingAskSessions.has(sessionId)) {
       pendingAskSessions.delete(sessionId);
@@ -2370,21 +2378,11 @@ function setupTelegramRelay(opts: TelegramEventsRoutesOptions, server: FastifyIn
       const restChunks = chunks.slice(1);
       let editedInPlace = false;
       if (stream && firstChunk) {
-        try {
-          await telegramService.editMessageText(
-            stream.botToken, stream.chatId, stream.messageId, firstChunk,
-            { parse_mode: "HTML" },
-          );
-          editedInPlace = true;
-        } catch (err) {
-          // HTML parse error → retry as plain text.
-          server.log.warn({ err, sessionId }, "Telegram HTML edit failed, retrying as plain text");
-          await telegramService.editMessageText(
-            stream.botToken, stream.chatId, stream.messageId,
-            stripTelegramHtml(firstChunk),
-          ).catch(() => { /* placeholder may be gone; fall through to send */ });
-          editedInPlace = true;
-        }
+        editedInPlace = await editFinal(
+          (t, o) => telegramService.editMessageText(stream.botToken, stream.chatId, stream.messageId, t, o),
+          firstChunk,
+        );
+        if (!editedInPlace) server.log.warn({ sessionId }, "Telegram final edit failed, sending a new message");
       }
 
       const chunksToSend = editedInPlace ? restChunks : chunks;
