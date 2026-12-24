@@ -67,6 +67,19 @@
 # linux-libc-dev kernel headers, jq — are NOT dind-specific: they clear on a
 # fresh agent-base build and are covered by the agent-base scan.)
 
+# ── tar 7.x vendored inside npm (both images) ── EXPIRES 2027-01-31 ──────────
+# 21 HIGH node-tar advisories fixed only in tar 8.x. npm (including 12.2.3, the
+# latest) depends on tar ^7.5, and swapping in 8.x breaks it: tar.x() no longer
+# returns a stream, so npm fails and installs empty packages. The Dockerfiles
+# already move the vendored copy to 7.5.24, the newest 7.x.
+# Most are denial of service. Some are not: CVE-2026-140239 and CVE-2026-140244
+# can let a malicious package read or write outside its own folder. npm runs in
+# the sandboxed, unprivileged agent container, and at server startup to fetch
+# the Better Auth CLI, so the exposure is a malicious npm package.
+# Scoped to these IDs and to npm's own copy; any other tar still fails the gate.
+# The rule stops matching by itself after the expiry date. DROP it, and the tar
+# line in the Dockerfiles, once npm ships tar >= 8.0.2.
+
 package trivy
 
 default ignore = false
@@ -104,4 +117,36 @@ ignore {
 ignore {
 	input.VulnerabilityID == "CVE-2026-34040"
 	input.PkgName == "github.com/docker/docker"
+}
+
+# tar vendored inside npm — see the block above.
+npm_tar_ids := {
+	"CVE-2026-140118",
+	"CVE-2026-140119",
+	"CVE-2026-140229",
+	"CVE-2026-140230",
+	"CVE-2026-140231",
+	"CVE-2026-140234",
+	"CVE-2026-140235",
+	"CVE-2026-140236",
+	"CVE-2026-140238",
+	"CVE-2026-140239",
+	"CVE-2026-140240",
+	"CVE-2026-140241",
+	"CVE-2026-140244",
+	"CVE-2026-140245",
+	"CVE-2026-140246",
+	"CVE-2026-140247",
+	"CVE-2026-140248",
+	"CVE-2026-140249",
+	"CVE-2026-140250",
+	"CVE-2026-140251",
+	"CVE-2026-140252",
+}
+
+ignore {
+	npm_tar_ids[input.VulnerabilityID]
+	input.PkgName == "tar"
+	input.PkgPath == "usr/local/lib/node_modules/npm/node_modules/tar/package.json"
+	time.now_ns() < time.parse_rfc3339_ns("2027-02-01T00:00:00Z")
 }
