@@ -21,6 +21,11 @@ All notable changes to vonzio OSS core are recorded here. Releases are cut as
 
 ### Changed
 
+- **A new chat reuses what the model read for the previous one.** The agent's
+  instructions (`config/vonzio.md`) had the container name and session near the
+  top, so models that cache prompts read almost all of it again for each chat.
+  What differs per chat is now at the end. If you mount your own copy, move
+  those lines down to get the same.
 - **Agents start with fewer tools, so the first reply comes sooner.** An
   agent's tool list now decides which tools the model is given; before, every
   built-in tool was sent whatever the list said. An empty list means the

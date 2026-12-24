@@ -233,6 +233,21 @@ const noopLogger: Logger = {
   child() { return noopLogger; },
 };
 
+/** Stands in the instructions where the agent's own sections go. */
+const AGENT_SECTIONS = "\u0000agent-sections\u0000";
+
+/** Adds a section that depends on the agent, not on the chat: before what
+ *  differs per chat, so models that cache prompts can reuse it in the next one.
+ *  At the end when the instructions have no place for it. */
+export function addPromptSection(prompt: string, section: string): string {
+  const at = prompt.indexOf(AGENT_SECTIONS);
+  return at < 0 ? prompt + section : `${prompt.slice(0, at).trimEnd()}\n\n${section.trim()}\n\n${prompt.slice(at)}`;
+}
+
+export function finishPrompt(prompt: string): string {
+  return prompt.replace(AGENT_SECTIONS, "").replace(/\n{3,}/g, "\n\n").trim();
+}
+
 export class Orchestrator extends EventEmitter {
   private agentComms: AgentCommunicator;
   private retry: RetryHandler;
@@ -244,6 +259,8 @@ export class Orchestrator extends EventEmitter {
   // safeRemoveContainer can decrement the tunnel's refcount. Empty
   // for OSS (no tunnels).
   private sidecarsByAgent = new Map<string, { sidecarId: string; tunnelId: string }>();
+  /** The network each session container was created on: its tunnel, if any. */
+  private networks = new Map<string, "bypassed" | { tunnelId: string | null }>();
   // One sidecar per active VPN tunnel — all agents that attach to a
   // given tunnel share the same network namespace via
   // network_mode: container:<sidecarId>. Avoids duplicate-cert
@@ -536,14 +553,23 @@ export class Orchestrator extends EventEmitter {
    * Returns false when the session isn't found or doesn't belong to
    * this user; true on success even if the container was already gone
    * (idempotent).
+   *
+   * `unlessSameNetwork` keeps a container that already runs on the network the
+   * workspace should have now: "auto" that finds no tunnel and "none" are the
+   * same, and dropping the container would throw away a prepared workspace.
    */
-  async detachSessionContainer(sessionId: string, userId: string): Promise<boolean> {
+  async detachSessionContainer(
+    sessionId: string,
+    userId: string,
+    opts: { unlessSameNetwork?: boolean } = {},
+  ): Promise<boolean> {
     const session = this.deps.sessionRegistry.get(sessionId);
     if (!session || session.user_id !== userId) return false;
     // Started ahead of the first message: it is on the wrong network too.
     await this.preparing.get(sessionId)?.catch(() => {});
     const containerId = session.container_id;
     if (!containerId) return true;
+    if (opts.unlessSameNetwork && await this.hasCurrentNetwork(sessionId, session, containerId)) return true;
     // safeRemoveContainer decrements the sidecar refCount and schedules
     // the standard grace-teardown timer — so a follow-up dispatch within
     // 60s reuses the warm sidecar even though the agent is fresh.
@@ -552,6 +578,25 @@ export class Orchestrator extends EventEmitter {
     // hits the resurrection path (creates fresh with the new tunnel).
     await this.deps.sessionRegistry.clearContainer(sessionId);
     return true;
+  }
+
+  /** Whether a container is on the network its workspace should have now.
+   *  False when unknown, such as for one created before a server restart. */
+  private async hasCurrentNetwork(
+    sessionId: string,
+    session: { user_id: string; profile_id: string },
+    containerId: string,
+  ): Promise<boolean> {
+    const network = this.networks.get(containerId);
+    if (network === undefined) return false;
+    // Docker access bypasses the VPN, whatever is chosen.
+    if (network === "bypassed") return true;
+    try {
+      const tunnel = await this.deps.vpnTunnelProvider?.()?.resolveActiveTunnel(session.user_id, session.profile_id, sessionId);
+      return (tunnel?.id ?? null) === network.tunnelId;
+    } catch {
+      return false;
+    }
   }
 
   /** Decrement the refCount for a tunnel by one and schedule the
@@ -1533,6 +1578,7 @@ export class Orchestrator extends EventEmitter {
         ...this.ownerLabels(profile.user_id, profile.id),
       },
     });
+    this.networks.set(containerId, dind ? "bypassed" : { tunnelId: vpn?.tunnelId ?? null });
     if (vpn) {
       this.sidecarsByAgent.set(containerId, { sidecarId: vpn.sidecarId, tunnelId: vpn.tunnelId });
       try {
@@ -1838,23 +1884,23 @@ export class Orchestrator extends EventEmitter {
     // The MCP server also sends this via initialize.instructions; this is the
     // belt-and-suspenders copy.
     if (platformCapabilities.includes(PLATFORM_TOOLS_CAPABILITY)) {
-      if (nonSdkServers.some((s) => s.name === "vonzio")) systemPrompt += PLATFORM_MCP_PRIMER;
+      if (nonSdkServers.some((s) => s.name === "vonzio")) systemPrompt = addPromptSection(systemPrompt, PLATFORM_MCP_PRIMER);
     } else {
-      systemPrompt += PLATFORM_TOOLS_OFF_NOTE;
+      systemPrompt = addPromptSection(systemPrompt, PLATFORM_TOOLS_OFF_NOTE);
     }
     // Local-exec surface note: the agent's file/shell tools act on the user's
     // machine, outside this container's sandbox. Steer it to the local_* tools
     // and to confirm-before-destroy, since the user can reject any call.
     if (localExec) {
-      systemPrompt +=
+      systemPrompt = addPromptSection(systemPrompt,
         `\n\n## Local-exec mode\n` +
         `Your file and shell tools run on the USER'S machine` +
         (localExec.root ? ` at \`${localExec.root}\`` : "") +
         `, OUTSIDE this container's sandbox. The built-in Bash/Read/Edit/Write tools are disabled; ` +
         `use \`local_bash\`, \`local_read\`, \`local_write\`, \`local_edit\` instead — they execute on the user's filesystem. ` +
-        `All paths are confined to the project root; the user sees a preview and may reject any call, so explain destructive actions and prefer the smallest change that works.`;
+        `All paths are confined to the project root; the user sees a preview and may reject any call, so explain destructive actions and prefer the smallest change that works.`);
     }
-    if (!ahead) this.emit("task:system_prompt", task.id, task.session_id, systemPrompt);
+    if (!ahead) this.emit("task:system_prompt", task.id, task.session_id, finishPrompt(systemPrompt));
 
     // Resolve subagents from profile's agent_ids
     const agentIds = profile.agent_ids ?? [];
@@ -2098,8 +2144,8 @@ export class Orchestrator extends EventEmitter {
       output_schema: task.output_schema,
       mcp_servers: nonSdkServers.length > 0 ? nonSdkServers : undefined,
       tool_files: toolFiles.length > 0 ? toolFiles : undefined,
-      system_prompt: hasKnowledge
-        ? systemPrompt +
+      system_prompt: finishPrompt(hasKnowledge
+        ? addPromptSection(systemPrompt,
           "\n\n## Knowledge base\n" +
           "This agent has a curated knowledge base mounted read-only at `/knowledge`. " +
           "ALWAYS treat it as the primary, authoritative source for the user's domain. " +
@@ -2120,8 +2166,8 @@ export class Orchestrator extends EventEmitter {
           "Rules: cite ONLY documents you actually opened/extracted this turn; use the real " +
           "filename as shown above; `page` is the PDF page you read (null if unknown); keep quotes " +
           "short and verbatim; never fabricate a citation. Emit nothing if you didn't use the docs. " +
-          "Put the block at the very end — it is parsed and hidden from the user, shown as citation chips."
-        : systemPrompt,
+          "Put the block at the very end — it is parsed and hidden from the user, shown as citation chips.")
+        : systemPrompt),
       agents: subagents,
       has_skills: hasSkills,
       supports_images: supportsImages,
@@ -2807,6 +2853,7 @@ export class Orchestrator extends EventEmitter {
       .replace(/\{\{memory_section\}\}/g, memorySection)
       .replace(/\{\{presence_section\}\}/g, presenceSection)
       .replace(/\{\{docker_note\}\}/g, dockerNote)
+      .replace(/\{\{agent_sections\}\}/g, AGENT_SECTIONS)
       .replace(/\n{3,}/g, "\n\n") // Clean up extra blank lines
       .trim();
   }
@@ -2923,6 +2970,7 @@ export class Orchestrator extends EventEmitter {
   private async safeRemoveContainer(containerId: string): Promise<void> {
     this.agentComms.live.close(containerId);
     this.knowledgeVersions.delete(containerId);
+    this.networks.delete(containerId);
     // If this agent was attached to a shared VPN sidecar, decrement
     // the tunnel's refcount. Only tear down the sidecar when the
     // last attached agent goes away; otherwise other agents lose
