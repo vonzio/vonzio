@@ -160,7 +160,7 @@ export class DockerManager implements ContainerManager {
     // A one-shot stats read (no streaming). cgroup counts page cache in `usage`;
     // subtract inactive_file for the working set — what the workload actually
     // keeps resident — mirroring what `docker stats` shows.
-    const stats = (await this.docker.getContainer(id).stats({ stream: false })) as {
+    const stats = (await this.docker.getContainer(id).stats({ stream: false, "one-shot": true })) as {
       memory_stats?: { usage?: number; stats?: { inactive_file?: number } };
     };
     const usage = stats.memory_stats?.usage ?? 0;

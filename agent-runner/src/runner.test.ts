@@ -39,6 +39,25 @@ describe("runTask", () => {
       .map((l) => JSON.parse(l));
   }
 
+  it("limits the tools sent to the ones the agent has", async () => {
+    mockMessages([]);
+    await runTask({ prompt: "x", tools: ["Read"], allowed_tools: ["Read"], has_skills: true, agents: { a: { description: "d", prompt: "p" } } });
+    const options = (mockQuery.mock.lastCall![0] as { options: Record<string, unknown> }).options;
+    expect(options.tools).toEqual(["Read", "Agent", "Skill"]);
+  });
+
+  it("drops WebSearch when the provider has no search", async () => {
+    vi.stubEnv("LLM_GATEWAY_MODE", "openai");
+    vi.stubEnv("ANTHROPIC_BASE_URL", "http://127.0.0.1:1");
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ available: false })));
+    mockMessages([]);
+    await runTask({ prompt: "x", tools: ["Read", "WebSearch"] });
+    const options = (mockQuery.mock.lastCall![0] as { options: Record<string, unknown> }).options;
+    expect(options.disallowedTools).toEqual(["WebSearch"]);
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+  });
+
   it("emits init message with session_id", async () => {
     mockMessages([
       { type: "system", subtype: "init", session_id: "sess_abc" },

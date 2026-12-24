@@ -63,6 +63,8 @@ export interface TaskPayload {
   prompt: string;
   allowed_tools?: string[];
   disallowed_tools?: string[];
+  /** Built-in tools sent to the model (see agent-tools.ts). */
+  tools?: string[];
   max_turns?: number;
   max_budget_usd?: number;
   session_id?: string;

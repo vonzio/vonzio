@@ -255,10 +255,10 @@ export interface Profile {
 }
 
 /**
- * Catalog of OPT-IN platform-MCP capability groups (Bucket B). The default-on
- * tools (introspection + the originally-shipped writes) carry no group and are
- * always available; only the powerful/destructive groups below are gated behind
- * an explicit per-agent opt-in stored in `profile.platform_capabilities`.
+ * Catalog of OPT-IN platform-MCP capability groups, stored per agent in
+ * `profile.platform_capabilities`. An agent with none doesn't get the platform
+ * MCP at all: its definitions slow down the start of every conversation. Tools
+ * that name no group belong to PLATFORM_TOOLS_CAPABILITY.
  * Single source of truth shared by the server (tool filtering) and the dashboard
  * (the per-agent toggle UI). The `group` strings must match the tool defs.
  */
@@ -268,7 +268,14 @@ export interface PlatformCapabilityGroup {
   description: string;
 }
 
+export const PLATFORM_TOOLS_CAPABILITY = "platform_tools";
+
 export const PLATFORM_CAPABILITY_GROUPS: readonly PlatformCapabilityGroup[] = [
+  {
+    group: PLATFORM_TOOLS_CAPABILITY,
+    label: "Manage the platform",
+    description: "Let this agent schedule playbooks, run tasks, and work with your workspaces, skills, subagents, and knowledge. Adds about 35 tools, which makes the first reply slower on small or self-hosted models.",
+  },
   {
     group: "workspace_destructive",
     label: "Delete workspaces",

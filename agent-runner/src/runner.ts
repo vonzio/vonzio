@@ -1,3 +1,4 @@
+import { webSearchAvailable } from "./web-search.js";
 import type { TaskPayload } from "./types.js";
 import { emit } from "./emit.js";
 import { ReplyText } from "./reply-text.js";
@@ -10,9 +11,18 @@ export async function runTask(payload: TaskPayload): Promise<void> {
   // Build MCP servers config from tool files and MCP server definitions
   const mcpServers = await buildMcpServers(payload.tool_files, payload.mcp_servers);
 
+  // Only the tools this agent needs go to the model: every definition is read
+  // again on each new conversation, which on a slow model is most of the wait.
+  const tools = payload.tools ? [...payload.tools] : undefined;
+  if (tools && payload.agents && Object.keys(payload.agents).length > 0 && !tools.includes("Agent")) tools.push("Agent");
+  if (tools && payload.has_skills && !tools.includes("Skill")) tools.push("Skill");
+  const disallowedTools = [...(payload.disallowed_tools ?? [])];
+  if ((!tools || tools.includes("WebSearch")) && !(await webSearchAvailable())) disallowedTools.push("WebSearch");
+
   const options: Record<string, unknown> = {
     allowedTools: payload.allowed_tools,
-    ...(payload.disallowed_tools?.length ? { disallowedTools: payload.disallowed_tools } : {}),
+    ...(tools ? { tools } : {}),
+    ...(disallowedTools.length ? { disallowedTools } : {}),
     maxTurns: payload.max_turns ?? 200,
     // Containers are sandboxed in Docker — bypass interactive permission prompts
     permissionMode: "bypassPermissions",

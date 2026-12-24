@@ -13,6 +13,8 @@
 import type http from "node:http";
 import { makeUpstreamReq } from "./proxy.js";
 import { substituteClaudeModel } from "./model.js";
+import { answerSearch, searchQueryOf, type SearchBackend } from "./web-search.js";
+import type { AnthropicRequest } from "./translate.js";
 
 // Hop-by-hop headers (RFC 7230 §6.1) must not be blindly forwarded upstream:
 // a client-controlled Transfer-Encoding/Connection enables request smuggling,
@@ -26,6 +28,8 @@ export interface PassthroughOptions {
   target: string;
   /** Keep the client's auth headers instead of rewriting x-api-key → Bearer. */
   raw: boolean;
+  /** Set when the upstream can't run the SDK's WebSearch: answer it here. */
+  search?: SearchBackend | null;
 }
 
 type AnthropicBlock = { type?: string; text?: string; content?: unknown; [k: string]: unknown };
@@ -127,5 +131,17 @@ export function handlePassthrough(req: http.IncomingMessage, res: http.ServerRes
     res.writeHead(502, { "content-type": "application/json" });
     res.end(JSON.stringify({ type: "error", error: { type: "api_error", message: "request stream error" } }));
   });
-  req.on("end", () => forward(req, res, url, headers, rewriteMessagesBody(Buffer.concat(chunks))));
+  req.on("end", () => {
+    const raw = Buffer.concat(chunks);
+    if (opts.search !== undefined) {
+      let body: AnthropicRequest | null = null;
+      try { body = JSON.parse(raw.toString("utf8")) as AnthropicRequest; } catch { /* forwarded as is */ }
+      const query = body && searchQueryOf(body);
+      if (body && query) {
+        void answerSearch(res, body, query, opts.search, String(req.headers["x-api-key"] || ""));
+        return;
+      }
+    }
+    forward(req, res, url, headers, rewriteMessagesBody(raw));
+  });
 }

@@ -25,6 +25,9 @@ export interface TaskPayload {
   prompt: string;
   allowed_tools?: string[];
   disallowed_tools?: string[];
+  /** Built-in tools to send to the model. `allowed_tools` only pre-approves:
+   *  without this the SDK sends every built-in it has. */
+  tools?: string[];
   max_turns?: number;
   max_budget_usd?: number;
   session_id?: string;

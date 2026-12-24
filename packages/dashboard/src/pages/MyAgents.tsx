@@ -328,7 +328,7 @@ function ProfileCard({
           borderTop: "1px dashed var(--vz-border)",
         }}
       >
-        <span>{toolCount === 0 ? "all tools" : `${toolCount} ${toolCount === 1 ? "tool" : "tools"}`}</span>
+        <span>{toolCount === 0 ? "standard tools" : `${toolCount} ${toolCount === 1 ? "tool" : "tools"}`}</span>
       </div>
     </Card>
   );
