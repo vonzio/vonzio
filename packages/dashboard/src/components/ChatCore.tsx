@@ -9,6 +9,7 @@ import remarkGfm from "remark-gfm";
 import rehypeRaw from "rehype-raw";
 import mermaid from "mermaid";
 import { CodeBlock } from "./CodeBlock.js";
+import { parseWebResults, siteOf } from "../lib/web-search.js";
 
 mermaid.initialize({ startOnLoad: false, theme: "neutral", securityLevel: "strict", suppressErrorRendering: true });
 
@@ -1002,20 +1003,7 @@ function ReadRenderer({ input, output }: { input?: Record<string, unknown>; outp
 
 function WebSearchRenderer({ input, output }: { input?: Record<string, unknown>; output?: string }) {
   const query = (input?.query ?? input?.url ?? "") as string;
-  let results: string[] = [];
-  let durationSeconds: number | undefined;
-  if (output) {
-    try {
-      const parsed = JSON.parse(output);
-      const raw = parsed?.results ?? parsed?.content;
-      if (Array.isArray(raw)) {
-        results = raw.map((r) => typeof r === "string" ? r : (r?.title ?? r?.text ?? r?.url ?? JSON.stringify(r)));
-      } else if (typeof raw === "string") {
-        results = [raw];
-      }
-      if (typeof parsed?.durationSeconds === "number") durationSeconds = parsed.durationSeconds;
-    } catch { /* fall back to empty */ }
-  }
+  const { links, text, seconds: durationSeconds } = parseWebResults(output);
 
   return (
     <div>
@@ -1033,20 +1021,49 @@ function WebSearchRenderer({ input, output }: { input?: Record<string, unknown>;
           )}
         </div>
       )}
-      {results.length > 0 ? (
-        <ol style={{ margin: 0, padding: "6px 0" }}>
-          {results.map((r, i) => (
-            <li
-              key={i}
-              className="flex gap-2 px-3 py-1"
-              style={{ listStyle: "none", color: "var(--vz-ink-2)", fontSize: 12 }}
-            >
-              <span className="font-mono shrink-0" style={{ color: "var(--vz-muted-2)" }}>{i + 1}.</span>
-              <span>{r}</span>
-            </li>
-          ))}
+      {links.length > 0 && (
+        <ol className="max-h-80 overflow-y-auto" style={{ margin: 0, padding: "6px 0" }}>
+          {links.map((link, i) => {
+            const site = siteOf(link.url);
+            return (
+              <li key={i} className="px-3 py-1.5 min-w-0" style={{ listStyle: "none", fontSize: 12 }}>
+                <div className="flex items-baseline gap-2 min-w-0">
+                  {site ? (
+                    <a
+                      href={link.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      title={link.url}
+                      className="truncate font-medium hover:underline"
+                      style={{ color: "var(--vz-ink)" }}
+                    >
+                      {link.title}
+                    </a>
+                  ) : (
+                    <span className="truncate font-medium" style={{ color: "var(--vz-ink)" }}>{link.title}</span>
+                  )}
+                  {site && (
+                    <span className="font-mono text-[10px] shrink-0" style={{ color: "var(--vz-muted-2)" }}>{site}</span>
+                  )}
+                </div>
+                {link.snippet && (
+                  <p className="line-clamp-2" style={{ margin: "2px 0 0", color: "var(--vz-ink-2)" }}>{link.snippet}</p>
+                )}
+              </li>
+            );
+          })}
         </ol>
-      ) : (
+      )}
+      {text.map((t, i) => (
+        <div
+          key={i}
+          className="px-3 py-2 max-h-48 overflow-y-auto whitespace-pre-wrap break-words"
+          style={{ color: "var(--vz-ink-2)", fontSize: 12 }}
+        >
+          {t}
+        </div>
+      ))}
+      {links.length === 0 && text.length === 0 && (
         <div className="px-3 py-2" style={{ color: "var(--vz-muted)", fontSize: 12 }}>No results.</div>
       )}
     </div>
