@@ -177,11 +177,11 @@ describe.skipIf(!url)("Telegram chat, end to end", () => {
     await pool.query("UPDATE telegram_sent_messages SET sent_at = $1 WHERE kind <> 'notice'", [at]);
   };
 
-  it("shows the work at once, then only the answer, and calls nobody but Telegram", async () => {
+  it("posts the answer and nothing else, and calls nobody but Telegram", async () => {
     const task = await turn(() => say("/new hello"));
-    await vi.waitFor(() => expect(texts()).toContain("Working on it…"));
+    expect(texts()).toHaveLength(1);
     await done(task, "Hi Amen");
-    expect(texts()).not.toContain("Working on it…");
+    expect(texts()).toEqual([expect.stringContaining("New session"), "Hi Amen"]);
     expect([...hosts]).toEqual(["api.telegram.org"]);
   });
 
@@ -311,6 +311,5 @@ describe.skipIf(!url)("Telegram chat, end to end", () => {
     submitError = new Error("insert into tasks failed");
     await say("again");
     await vi.waitFor(() => expect(texts().at(-1)).toMatch(/^⚠️ Something went wrong/));
-    expect(texts()).not.toContain("Working on it…");
   });
 });
