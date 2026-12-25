@@ -770,6 +770,48 @@
 }
 .vz-empty__action { margin-top: 12px; }
 
+/* ─── Chat composer ───
+   Footer row: tool buttons · meta (model picker, plugin slots) · send.
+   The meta line must keep overflow visible (its menus open upward), so when
+   the composer is narrow it moves to its own row instead of spilling over the
+   send button. A container query, not a viewport one: the composer is also
+   narrow on desktop when the side panel is open. */
+.vz-composer { container: vz-composer / inline-size; }
+.vz-composer__footer {
+  display: flex; align-items: center; gap: 8px;
+  margin-top: 12px;
+}
+.vz-composer__meta {
+  flex: 1; min-width: 0;
+  display: flex; align-items: center;
+  margin-left: 4px;
+  font-family: var(--vz-font-mono);
+  font-size: 11.5px;
+  letter-spacing: 0.02em;
+  color: var(--vz-muted);
+}
+.vz-composer__send { flex-shrink: 0; margin-left: auto; }
+@container vz-composer (max-width: 680px) {
+  .vz-composer__footer { flex-wrap: wrap; }
+  .vz-composer__meta {
+    order: -1;
+    flex: 0 0 100%;
+    flex-wrap: wrap;
+    margin-left: -8px; /* line the picker's text up with the message text */
+    row-gap: 4px;
+    position: relative;
+  }
+  /* Anchor every menu to the row rather than to its own button, so one opened
+     from the right-hand end can't run off the screen. */
+  .vz-composer__meta > div { position: static !important; }
+}
+
+/* iOS Safari zooms the page when a focused field's text is under 16px, and
+   stays zoomed. !important because many fields set a smaller size inline. */
+@media (pointer: coarse) {
+  input, textarea, select { font-size: 16px !important; }
+}
+
 /* ─── Layout helpers ─── */
 .vz-stack { display: flex; flex-direction: column; }
 .vz-row   { display: flex; align-items: center; }

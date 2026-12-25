@@ -180,6 +180,8 @@ export function Workspace() {
   const [dragOver, setDragOver] = useState(false);
   const isMobile = useIsMobile();
   const isNarrow = useIsNarrow();
+  // Composer control size: bigger tap targets on phones.
+  const composerBtn = isMobile ? 36 : 28;
   const [sidebarOpen, setSidebarOpen] = useState(false);
   // Voice dictation → composer (reviewed before send, never auto-sent).
   const voice = useVoiceDictation({
@@ -1229,14 +1231,16 @@ export function Workspace() {
             <div
               ref={scrollRef}
               className="flex-1 overflow-y-auto relative"
-              style={{ paddingBottom: chat.messages.length > 0 ? 180 : 0 }}
+              // The composer floats over this area; the empty state needs the same
+              // room on a phone, where the two would otherwise overlap.
+              style={{ paddingBottom: chat.messages.length > 0 ? (isMobile ? 220 : 180) : isMobile ? 230 : 0 }}
               onScroll={handleScroll}
               onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
               onDragLeave={() => setDragOver(false)}
               onDrop={handleDrop}
             >
               {chat.messages.length === 0 ? (
-                <div className="flex flex-col items-center justify-center h-full gap-6 px-4">
+                <div className="flex flex-col items-center justify-center min-h-full gap-6 px-4">
                   {!activeWorkspaceId || pendingNew ? (
                     <>
                       {/* Empty state — ready to start */}
@@ -1484,8 +1488,10 @@ export function Workspace() {
                     sideways if the user adds more suggestions later.
                     `vz-strip` hides the scrollbar (the global webkit
                     rule would otherwise paint a 10px bar under a 36px
-                    strip). Suggestions grow horizontally, not vertically. */}
-                {chat.messages.length === 0 && !chat.pendingQuestion && (
+                    strip). Suggestions grow horizontally, not vertically.
+                    On a phone they go once you start typing: the keyboard
+                    leaves no room for them. */}
+                {chat.messages.length === 0 && !chat.pendingQuestion && !(isMobile && input.trim()) && (
                   <div className="vz-strip mb-2" style={{ paddingBottom: 2 }}>
                     {suggestions.map((s, i) => (
                       <button
@@ -1507,7 +1513,7 @@ export function Workspace() {
                   </div>
                 )}
                 <div
-                  className="relative rounded-2xl transition-shadow"
+                  className="vz-composer relative rounded-2xl transition-shadow"
                   style={{
                     background: "var(--vz-card)",
                     border: "1px solid var(--vz-border)",
@@ -1618,14 +1624,14 @@ export function Workspace() {
                   />
 
                   {/* Composer footer: tool chips · meta · send */}
-                  <div className="flex items-center gap-2 mt-3">
+                  <div className="vz-composer__footer">
                     {/* Tool chips */}
                     <button
                       type="button"
                       onClick={() => fileInputRef.current?.click()}
                       title="Attach file"
                       style={{
-                        width: 28, height: 28, borderRadius: "var(--vz-radius-sm)",
+                        width: composerBtn, height: composerBtn, borderRadius: "var(--vz-radius-sm)",
                         display: "grid", placeItems: "center",
                         background: "var(--vz-mute)",
                         border: "1px solid var(--vz-border)",
@@ -1661,7 +1667,7 @@ export function Workspace() {
                       aria-label="Run until done"
                       aria-pressed={effectiveGoalMode}
                       style={{
-                        height: 28, width: 28, padding: 0, borderRadius: "var(--vz-radius-sm)",
+                        height: composerBtn, width: composerBtn, padding: 0, borderRadius: "var(--vz-radius-sm)",
                         display: "inline-flex", alignItems: "center", justifyContent: "center",
                         background: effectiveGoalMode ? "var(--vz-sodium)" : "var(--vz-mute)",
                         border: `1px solid ${effectiveGoalMode ? "var(--vz-sodium)" : "var(--vz-border)"}`,
@@ -1689,7 +1695,7 @@ export function Workspace() {
                           aria-label={voice.listening ? "Stop dictation" : "Dictate a message"}
                           aria-pressed={voice.listening}
                           style={{
-                            width: 28, height: 28, borderRadius: "var(--vz-radius-sm)",
+                            width: composerBtn, height: composerBtn, borderRadius: "var(--vz-radius-sm)",
                             display: "grid", placeItems: "center",
                             background: voice.listening ? "var(--vz-fail)" : "var(--vz-mute)",
                             border: `1px solid ${voice.listening ? "var(--vz-fail)" : "var(--vz-border)"}`,
@@ -1708,13 +1714,13 @@ export function Workspace() {
                             (e.g. "EN") so a rarely-touched control doesn't crowd
                             the composer. The real <select> is transparent on top,
                             so a tap still opens the native OS language picker. */}
-                        <div style={{ position: "relative", height: 28, display: "inline-flex", alignItems: "center" }}>
+                        <div style={{ position: "relative", height: composerBtn, display: "inline-flex", alignItems: "center" }}>
                           <span
                             aria-hidden
                             style={{
                               pointerEvents: "none",
                               display: "inline-flex", alignItems: "center", gap: 3,
-                              height: 28, padding: "0 7px", borderRadius: "var(--vz-radius-sm)",
+                              height: composerBtn, padding: "0 7px", borderRadius: "var(--vz-radius-sm)",
                               background: "var(--vz-mute)", border: "1px solid var(--vz-border)",
                               color: "var(--vz-muted)", fontFamily: "var(--vz-font-mono)",
                               fontSize: 10.5, letterSpacing: "0.04em",
@@ -1744,22 +1750,10 @@ export function Workspace() {
                         inside a <span> is invalid HTML and breaks layout).
                         Do NOT add `truncate` here — its overflow:hidden
                         clips the upward-opening dropdown. Truncate only
-                        the workspace-name span below. */}
-                    <div
-                      style={{
-                        flex: 1,
-                        display: "inline-flex",
-                        alignItems: "center",
-                        gap: 0,
-                        fontFamily: "var(--vz-font-mono)",
-                        fontSize: 11.5,
-                        color: "var(--vz-muted)",
-                        letterSpacing: "0.02em",
-                        marginLeft: 4,
-                        minWidth: 0,
-                        overflow: "visible",
-                      }}
-                    >
+                        the workspace-name span below. In a narrow composer this
+                        line gets its own row (see .vz-composer in primitives.css)
+                        so it can never sit on top of Send/Stop. */}
+                    <div className="vz-composer__meta">
                       {activeProfile?.id && (
                         <ModelPicker
                           profileApiKeyId={activeProfile.api_key_id ?? null}
@@ -1816,8 +1810,11 @@ export function Workspace() {
                       <button
                         onClick={() => chat.cancel()}
                         title="Stop agent"
+                        aria-label="Stop agent"
+                        className="vz-composer__send"
                         style={{
                           background: "var(--vz-fail)", color: "#fff",
+                          minHeight: composerBtn,
                           padding: "6px 14px", borderRadius: "var(--vz-radius-sm)",
                           fontFamily: "var(--vz-font-mono)", fontSize: 11.5, fontWeight: 600,
                           letterSpacing: "0.06em", textTransform: "uppercase",
@@ -1825,15 +1822,18 @@ export function Workspace() {
                           border: 0, cursor: "pointer",
                         }}
                       >
-                        <Square className="w-3 h-3 fill-current" />
-                        Stop
+                        <Square className={isMobile ? "w-4 h-4 fill-current" : "w-3 h-3 fill-current"} />
+                        {!isMobile && "Stop"}
                       </button>
                     ) : (
                       <button
                         onClick={() => { void handleSend(); }}
                         disabled={(!chat.connected && !!activeWorkspaceId) || (!input.trim() && attachments.length === 0)}
+                        aria-label="Send message"
+                        className="vz-composer__send"
                         style={{
                           background: "var(--vz-sodium)", color: "#fff",
+                          minHeight: composerBtn,
                           padding: "6px 14px", borderRadius: "var(--vz-radius-sm)",
                           fontFamily: "var(--vz-font-mono)", fontSize: 11.5, fontWeight: 600,
                           letterSpacing: "0.06em", textTransform: "uppercase",
@@ -1864,10 +1864,13 @@ export function Workspace() {
                   </div>
                 </div>
 
-                <p className="text-[10px] text-center mt-1.5 select-none" style={{ color: "var(--vz-muted-2)", fontFamily: "var(--vz-font-mono)" }}>
-                  <kbd>shift + enter</kbd> for a new line
-                  {sentHistory.length > 0 && <> · <kbd>↑</kbd> recall history</>}
-                </p>
+                {/* Keyboard hints — meaningless on a phone keyboard. */}
+                {!isMobile && (
+                  <p className="text-[10px] text-center mt-1.5 select-none" style={{ color: "var(--vz-muted-2)", fontFamily: "var(--vz-font-mono)" }}>
+                    <kbd>shift + enter</kbd> for a new line
+                    {sentHistory.length > 0 && <> · <kbd>↑</kbd> recall history</>}
+                  </p>
+                )}
               </div>
             </div>
             )}
