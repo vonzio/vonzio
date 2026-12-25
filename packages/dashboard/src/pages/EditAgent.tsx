@@ -114,6 +114,7 @@ export function EditAgent() {
   const [slugEditable, setSlugEditable] = useState(false);
   const [duplicatedFrom, setDuplicatedFrom] = useState<string | null>(null);
   const [profileModel, setProfileModel] = useState("");
+  const [smallModel, setSmallModel] = useState("");
   const [effort, setEffort] = useState("");
   const [claudeMd, setClaudeMd] = useState("");
   const [tools, setTools] = useState<string[]>([]);
@@ -195,6 +196,8 @@ export function EditAgent() {
 
   const selectedKey = (availableApiKeys ?? []).find((k) => k.id === apiKeyId);
   const isOllamaKey = selectedKey?.provider === "ollama";
+  const isAnthropicKey = selectedKey?.provider === "api_key" || selectedKey?.provider === "claude_subscription";
+  const smallModelDefault = isAnthropicKey ? "Default (Haiku)" : "Same as main model";
 
   // Hydrate from server when editing OR duplicating. The /profiles/:id
   // GET returns the full profile including mcp_servers; in duplicate
@@ -285,6 +288,7 @@ export function EditAgent() {
         setPlatformCaps((full.platform_capabilities as string[]) ?? []);
         setGitProviderIds((full.git_provider_ids as string[]) ?? (full.git_provider_id ? [full.git_provider_id as string] : []));
         setProfileModel((full.model as string) ?? "");
+        setSmallModel((full.small_model as string) ?? "");
         setEffort((full.effort as string) ?? "");
         setContainerImage((full.container_image as string) ?? "");
         setSetupCommands(((full.setup_commands as string[]) ?? []).join("\n"));
@@ -370,7 +374,7 @@ export function EditAgent() {
     try {
       const body: Record<string, unknown> = {
         name, slug: slug.trim() || undefined,
-        api_key_id: apiKeyId || null, model: profileModel || undefined, effort: effort || undefined,
+        api_key_id: apiKeyId || null, model: profileModel || undefined, small_model: smallModel || null, effort: effort || undefined,
         // When "Allow all egress" is on, keep the entered domains alongside "*"
         // (which still means bypass) so unchecking later restores them instead
         // of silently losing them across a save/reload.
@@ -633,6 +637,8 @@ export function EditAgent() {
                         // (and a phantom "legacy" row). Clear it whenever the
                         // provider changes; keep it across same-provider keys.
                         if (newKey?.provider !== oldKey?.provider) setProfileModel("");
+                        // Other key, other list: an unknown small model would break page reading.
+                        if (v !== apiKeyId) setSmallModel("");
                         setApiKeyId(v);
                       }}
                     />
@@ -668,6 +674,16 @@ export function EditAgent() {
                         onChange={setEffort}
                       />
                     </Field>
+                  </div>
+                  {/* Not a <Field>: its <label> would pass clicks in the open list to the picker's button. */}
+                  <div className="vz-field">
+                    <span className="vz-field__label">Small model</span>
+                    {isOllamaKey ? (
+                      <OllamaModelPicker key={apiKeyId} apiKeyId={apiKeyId} value={smallModel} onChange={setSmallModel} emptyLabel={smallModelDefault} />
+                    ) : (
+                      <ProfileModelSelect profileId={editingId} apiKeyId={apiKeyId || null} value={smallModel} onChange={setSmallModel} emptyLabel={smallModelDefault} />
+                    )}
+                    <span className="vz-field__hint">Summarizes the web pages this agent opens, and runs subagents set to Haiku. A fast one speeds up web research but can miss details. On a self-hosted server, choose one that stays loaded next to the main model.</span>
                   </div>
                 </div>
               </Panel>

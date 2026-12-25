@@ -43,3 +43,13 @@ export function resolveTaskModel(
   if (keyMismatch) return profile?.model ?? null;
   return resolveWorkspaceModel(workspace, profile);
 }
+
+/** The model for the turn's side work (web page summaries, "haiku" subagents).
+ *  It belongs to the agent's own key, so a turn on another key can't use it.
+ *  Null = no separate one. */
+export function resolveSmallModel(
+  profile: { small_model?: string | null; api_key_id?: string; resolved_api_key_id?: string },
+): string | null {
+  if (!profile.small_model || profile.resolved_api_key_id !== profile.api_key_id) return null;
+  return profile.small_model;
+}

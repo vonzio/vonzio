@@ -18,6 +18,11 @@ All notable changes to vonzio OSS core are recorded here. Releases are cut as
   them over. One that gets no message is removed (`PREPARED_WORKSPACES_MAX`,
   `PREPARED_WORKSPACE_TTL_SECS`). With a self-hosted model, the agent's
   instructions are also read ahead of the message (`PROMPT_PREREAD`).
+- **A small model per agent.** Edit agent → Model → Small model picks the model
+  that summarizes the web pages the agent opens and runs its "haiku" subagents.
+  It uses the agent's own key. Unset, nothing changes: the main model does it
+  (Haiku on Anthropic keys). With OpenAI-type keys, the main model also takes
+  over when the small one refuses a request, such as a page too long for it.
 
 ### Changed
 

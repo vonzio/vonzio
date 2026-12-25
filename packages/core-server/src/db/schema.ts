@@ -158,6 +158,7 @@ export const profiles = pgTable("profiles", {
     .notNull()
     .default([]),
   model: text("model"),
+  small_model: text("small_model"),
   effort: text("effort"),
   container_image: text("container_image"),
   container_registry: jsonb("container_registry")

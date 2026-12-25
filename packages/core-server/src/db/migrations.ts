@@ -814,6 +814,13 @@ const migrations: Migration[] = [
           AND id IN (SELECT profile_id FROM playbooks)`);
     },
   },
+  {
+    version: 40,
+    description: "Small model: profiles.small_model (the agent's model for side work such as web page summaries; null = the main model).",
+    up: async (handle) => {
+      await handle.db.execute(sql`ALTER TABLE profiles ADD COLUMN IF NOT EXISTS small_model TEXT`);
+    },
+  },
 ];
 
 /**

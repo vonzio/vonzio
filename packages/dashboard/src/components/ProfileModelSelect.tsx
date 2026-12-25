@@ -42,6 +42,8 @@ interface Props {
   value: string;
   onChange: (v: string) => void;
   disabled?: boolean;
+  /** Offers an empty choice with this label. */
+  emptyLabel?: string;
   /**
    * Optional override for how the live model list is fetched. SaaS
    * surfaces (org-agent editor) pass a fetcher that hits
@@ -66,6 +68,7 @@ export function ProfileModelSelect({
   value,
   onChange,
   disabled,
+  emptyLabel,
   fetcher,
 }: Props) {
   const [open, setOpen] = useState(false);
@@ -147,7 +150,7 @@ export function ProfileModelSelect({
   // ids like "claude-opus-4-7[1m]" when left to pick its own default,
   // breaking the agent at run time).
   function labelFor(v: string): string {
-    if (v === "") return "Pick a model…";
+    if (v === "") return emptyLabel ?? "Pick a model…";
     if (LEGACY_ALIAS_LABEL[v]) return LEGACY_ALIAS_LABEL[v];
     const live = models.find((m) => m.id === v);
     return live?.display_name ?? v;
@@ -179,7 +182,7 @@ export function ProfileModelSelect({
         onClick={() => !disabled && setOpen((o) => !o)}
         disabled={disabled}
       >
-        <span style={{ color: value === "" ? "var(--vz-muted-2)" : "var(--vz-ink)" }}>
+        <span style={{ color: value === "" && !emptyLabel ? "var(--vz-muted-2)" : "var(--vz-ink)" }}>
           {labelFor(value)}
         </span>
         <Icon.chevron />
@@ -237,6 +240,22 @@ export function ProfileModelSelect({
                   }
                 }}
               />
+            </div>
+          )}
+
+          {emptyLabel && (
+            <div
+              role="option"
+              aria-selected={value === ""}
+              className={`vz-menu__item ${value === "" ? "vz-menu__item--active" : ""}`}
+              onMouseDown={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                onChange("");
+                setOpen(false);
+              }}
+            >
+              {emptyLabel}
             </div>
           )}
 

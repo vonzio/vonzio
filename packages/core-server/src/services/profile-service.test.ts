@@ -32,6 +32,15 @@ describe("ProfileService", () => {
     expect(profile.default_tools).toEqual(["Read", "Grep"]);
   });
 
+  it("saves the small model, and clears it", async () => {
+    const { id } = await profileService.create({ name: "small", small_model: "tiny" }, "u_small");
+    expect((await profileService.get(id))!.small_model).toBe("tiny");
+    await profileService.update(id, { name: "renamed" });
+    expect((await profileService.get(id))!.small_model).toBe("tiny");
+    await profileService.update(id, { small_model: null });
+    expect((await profileService.get(id))!.small_model).toBeUndefined();
+  });
+
   describe("default agent (is_default)", () => {
     it("marks a user's first agent as default, subsequent ones not", async () => {
       const a = await profileService.create({ name: "first" }, "u_mark");
