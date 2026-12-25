@@ -123,6 +123,8 @@ export class NotificationService {
     urgency?: "low" | "normal" | "high";
     source: "agent" | "platform";
     taskId?: string;
+    /** The session whose agent sends this: an answer to it continues that session. */
+    sessionId?: string;
     /**
      * Telegram-only. When set, attaches [Reply here] / [Keep my chat]
      * inline buttons and persists a `telegram_playbook_threads` row so
@@ -146,6 +148,7 @@ export class NotificationService {
         text: message,
         metadata: {
           userId,
+          sessionId: opts.sessionId,
           threadClaim: opts.threadClaim,
         },
       });
@@ -206,7 +209,7 @@ export class NotificationService {
             kind: "telegram",
             recipient: integration.id,
             text: message,
-            metadata: { userId },
+            metadata: { userId, sessionId: opts.sessionId },
           });
           if (tgResult.ok) {
             result = { success: true, channel: "telegram" };

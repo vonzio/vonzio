@@ -22,6 +22,8 @@ export interface TelegramSendMessage {
   reply_to_message_id?: number;
   reply_markup?: unknown;
   disable_web_page_preview?: boolean;
+  /** Arrives without a sound. */
+  disable_notification?: boolean;
 }
 
 export interface TelegramMe {
@@ -88,6 +90,10 @@ export class TelegramService {
       text,
       ...opts,
     });
+  }
+
+  async deleteMessage(botToken: string, chatId: number | string, messageId: number): Promise<void> {
+    await this.call(botToken, "deleteMessage", { chat_id: chatId, message_id: messageId });
   }
 
   async sendChatAction(botToken: string, chatId: number | string, action = "typing"): Promise<void> {

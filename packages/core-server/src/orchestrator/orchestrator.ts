@@ -684,6 +684,8 @@ export class Orchestrator extends EventEmitter {
 
     const active = this.activeTasks.get(taskId);
     if (active) {
+      // The aborted turn may report itself done first: say why beforehand.
+      this.emit("task:cancelling", taskId);
       // Session tasks: keep the container alive (just abort the exec process)
       // Batch tasks: stop the whole container
       await this.agentComms.abort(active.containerId, !!active.sessionId);

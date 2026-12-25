@@ -31,9 +31,12 @@ import {
   stripTelegramHtml,
 } from "./services/telegram-service.js";
 import { telegramPlaybookThreads } from "./db/schema.js";
+import { recordSent } from "./services/sent-messages.js";
 
 interface TelegramNotifyMetadata {
   userId?: string;
+  /** The session whose agent sends this, when one does. */
+  sessionId?: string;
   threadClaim?: { sessionId: string; label?: string };
 }
 
@@ -109,6 +112,7 @@ export function buildTelegramNotifyHandler(
     const threadClaim = meta.threadClaim;
     const lastIdx = chunks.length - 1;
     let lastSentMessageId: number | null = null;
+    const sentIds: number[] = [];
 
     for (let i = 0; i < chunks.length; i++) {
       const chunk = chunks[i];
@@ -133,6 +137,7 @@ export function buildTelegramNotifyHandler(
           disable_web_page_preview: true,
           ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
         });
+        sentIds.push(sent.message_id);
         if (isLast) lastSentMessageId = sent.message_id;
       } catch (mvErr) {
         // HTML parse rejection from the API -- retry as plain text after
@@ -143,6 +148,7 @@ export function buildTelegramNotifyHandler(
             text: stripTelegramHtml(chunk),
             ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
           });
+          sentIds.push(sent.message_id);
           if (isLast) lastSentMessageId = sent.message_id;
         } catch (plainErr) {
           ctx.log.warn(
@@ -158,6 +164,15 @@ export function buildTelegramNotifyHandler(
           };
         }
       }
+    }
+
+    // So that answering this message continues the chat that sent it.
+    if (meta.sessionId && config.bot_user_id) {
+      await recordSent(
+        ctx.core.db as NodePgDatabase<Record<string, never>>,
+        { bot_user_id: config.bot_user_id, chat_id: String(config.owner_tg_user_id) },
+        meta.sessionId, "notice", sentIds,
+      ).catch((err) => ctx.log.warn({ err: String(err), sessionId: meta.sessionId }, "Telegram message not recorded"));
     }
 
     // Persist the thread-claim row tied to the last chunk's message_id

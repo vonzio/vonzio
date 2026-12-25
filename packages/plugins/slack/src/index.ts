@@ -106,7 +106,6 @@ const plugin: VonzioPlugin<SlackPluginConfig> = {
       imageRewriterService: ctx.core.imageRewriter,
       modelListService: ctx.core.modelList,
       sessionEvents: ctx.sessionEvents,
-      http: ctx.http,
       runForPrincipal: ctx.core.runForPrincipal,
     });
 

@@ -26,6 +26,9 @@ All notable changes to vonzio OSS core are recorded here. Releases are cut as
 
 ### Changed
 
+- **Telegram shows the work as it happens.** "Working on it…" appears at once,
+  then the step the agent is on, until the first words of the answer. Answers
+  update twice as often, and wait when Telegram limits the rate.
 - **Attached pictures are part of the message.** The model sees them at once;
   before, it had to open each one with a tool call first. WebP, GIF, HEIC
   (iPhone), AVIF, BMP and TIFF are converted to PNG or JPEG, and very large
@@ -75,6 +78,22 @@ All notable changes to vonzio OSS core are recorded here. Releases are cut as
 
 ### Fixed
 
+- **Replying in Telegram continues the right chat.** A reply goes to the chat of
+  the message it quotes, and the agent reads the quote. A plain message answers
+  an agent's notification when your current Telegram chat has been quiet for an
+  hour; before, it could land in a chat from months ago.
+- **A chat more than a day old keeps its memory in Telegram.** The agent reads
+  what was said before, and the chat keeps its name and model.
+- **Provider keys no longer go to Anthropic for chat titles.** After a Telegram
+  or Slack chat, the agent's key was sent to `api.anthropic.com` whatever its
+  provider. If you use those integrations with a key from another provider,
+  consider replacing it. Chats renamed by hand also keep their name now.
+- Telegram answers are no longer posted twice or mixed with the next one when a
+  turn ends, fails or is cancelled while a message is being sent. A stopped turn
+  keeps what it wrote.
+- **A chat only opens for its own user.** Someone signed in who knew the id of
+  another user's chat could send it a message or follow its live output. The
+  same check now covers chats resumed on a shared Telegram bot.
 - **No more made-up descriptions of WebP pictures.** With providers behind the
   in-container gateway, formats other than PNG and JPEG were dropped with a
   short note, and the model guessed. Pictures the agent opens itself are

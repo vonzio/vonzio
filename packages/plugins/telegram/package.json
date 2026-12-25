@@ -55,8 +55,7 @@
       "http.outbound"
     ],
     "outboundHosts": [
-      "api.telegram.org",
-      "api.anthropic.com"
+      "api.telegram.org"
     ]
   },
   "exports": {

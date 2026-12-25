@@ -93,6 +93,7 @@ const METHOD_SURFACES: ReadonlyArray<{
     methods: [
       { method: "register", cap: "sessions.register" },
       { method: "extendExpiry", cap: "sessions.extend" },
+      { method: "resurrect", cap: "sessions.extend" },
       { method: "setStatus", cap: "sessions.setStatus" },
       { method: "getConnectedSessionIds", cap: "sessions.getConnectedIds" },
     ],

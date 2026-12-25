@@ -193,7 +193,7 @@ describe("REST API Routes", () => {
     const hook = userAuthHook(mockAuth, new DefaultTokenValidator(handle.db));
     app.register(async (scoped) => {
       scoped.addHook("onRequest", hook);
-      scoped.register(taskRoutes, { taskService, profileService });
+      scoped.register(taskRoutes, { taskService, profileService, sessionRegistry, eventLog: { exists: () => false } });
       scoped.register(workspaceRoutes, { workspaceService });
       scoped.register(profileRoutes, { profileService, apiKeyService, modelListService });
       scoped.register(poolRoutes, { pool, sessionRegistry, containerManager: manager });

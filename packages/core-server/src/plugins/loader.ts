@@ -234,6 +234,7 @@ export interface SessionRegistryLike {
     orgId?: string | null,
   ): Promise<{ session_id: string; user_id: string; profile_id: string }>;
   extendExpiry(sessionId: string, expiresAt: string): Promise<void>;
+  resurrect(sessionId: string, userId: string): Promise<import("@vonzio/shared").Workspace | null>;
   setStatus(sessionId: string, status: "active" | "resumable" | "idle" | "expired"): Promise<void>;
   getConnectedSessionIds(): Set<string>;
 }
@@ -870,6 +871,7 @@ export function buildPluginContext<TConfig>(args: {
         ),
       extendExpiry: (sessionId, expiresAtIso) =>
         opts.sessionRegistry.extendExpiry(sessionId, expiresAtIso),
+      resurrect: (sessionId, userId) => opts.sessionRegistry.resurrect(sessionId, userId),
       setStatus: (sessionId, status) =>
         opts.sessionRegistry.setStatus(sessionId, status),
       getConnectedSessionIds: () => opts.sessionRegistry.getConnectedSessionIds(),

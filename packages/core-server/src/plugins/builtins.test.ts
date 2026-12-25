@@ -81,17 +81,17 @@ describe("built-in plugins validate through the loader pipeline", () => {
     expect(r.source).toBe("builtin");
     expect(r.capabilities).toContain("db.access");
     expect(r.capabilities).toContain("http.outbound");
-    expect(r.outboundHosts).toEqual(expect.arrayContaining(["slack.com", "*.slack.com", "api.anthropic.com"]));
+    // Chat platforms only: no provider key has a reason to leave through a plugin.
+    expect(r.outboundHosts).toEqual(["slack.com", "*.slack.com"]);
     expect(r.frontend).toBe(true);
   });
 
-  it("@vonzio/plugin-telegram loads as a builtin (with api.anthropic.com host)", () => {
+  it("@vonzio/plugin-telegram loads as a builtin", () => {
     const r = dryRunValidate("@vonzio/plugin-telegram", repoRoot);
     expect(r.ok, JSON.stringify(r.refusal)).toBe(true);
     expect(r.source).toBe("builtin");
     expect(r.capabilities).toContain("images.rewrite");
-    // deviation #6: telegram also hits Anthropic for title generation
-    expect(r.outboundHosts).toEqual(expect.arrayContaining(["api.telegram.org", "api.anthropic.com"]));
+    expect(r.outboundHosts).toEqual(["api.telegram.org"]);
     expect(r.frontend).toBe(true);
   });
 });

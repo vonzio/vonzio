@@ -137,7 +137,6 @@ const plugin: VonzioPlugin<TelegramPluginConfig> = {
       platformBotService,
       modelListService: ctx.core.modelList,
       sessionEvents: ctx.sessionEvents,
-      http: ctx.http,
       runForPrincipal: ctx.core.runForPrincipal,
     });
 

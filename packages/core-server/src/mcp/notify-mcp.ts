@@ -65,7 +65,7 @@ export const TOOL_DEFINITIONS = [
         },
         claim_thread: {
           type: "boolean",
-          description: "Telegram-only. When true, attach [Reply here] / [Keep my chat] inline buttons so the user's next Telegram message can be routed back to this session for context-aware handling. Use for notifications that expect a reply (statement requests, follow-up nudges). Skip for purely informational messages.",
+          description: "Telegram-only. When true, attach [Reply here] / [Keep my chat] inline buttons so the user's next Telegram message can be routed back to this session for context-aware handling. Use for notifications that expect a reply (statement requests, follow-up nudges). Skip for purely informational messages: replying to one in Telegram reaches this session anyway.",
         },
         claim_thread_label: {
           type: "string",
@@ -168,6 +168,7 @@ async function handleToolCall(
         message: args.message as string,
         urgency: (args.urgency as "low" | "normal" | "high") ?? "normal",
         source: "agent",
+        sessionId,
         // Thread-claim params route only to Telegram delivery — other
         // channels ignore them. sessionId always comes from the MCP
         // token (server-side), never the agent's args, so an agent

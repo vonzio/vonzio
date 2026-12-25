@@ -56,8 +56,7 @@
     ],
     "outboundHosts": [
       "slack.com",
-      "*.slack.com",
-      "api.anthropic.com"
+      "*.slack.com"
     ]
   },
   "exports": {

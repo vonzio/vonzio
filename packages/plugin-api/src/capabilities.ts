@@ -239,8 +239,8 @@ export const CAPABILITY_SURFACE_MAP: Record<PluginCapability, CapabilitySurface>
   "sessions.extend": {
     surface: "core.sessionLifecycle",
     kind: "method",
-    methods: ["extendExpiry"],
-    description: "Push session expiry forward.",
+    methods: ["extendExpiry", "resurrect"],
+    description: "Push session expiry forward, or bring back an expired session.",
   },
   "sessions.setStatus": {
     surface: "core.sessionLifecycle",
