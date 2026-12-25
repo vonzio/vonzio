@@ -51,7 +51,7 @@ const CATEGORIES: { label: string; tools: ToolDef[] }[] = [
   {
     label: "Web",
     tools: [
-      { name: "WebFetch", description: "Fetch content from URLs" },
+      { name: "WebFetch", description: "Read web pages and online PDFs" },
       { name: "WebSearch", description: "Search the web" },
     ],
   },

@@ -3,6 +3,8 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 // Mock the Agent SDK before importing runner
 vi.mock("@anthropic-ai/claude-agent-sdk", () => ({
   query: vi.fn(),
+  tool: vi.fn((name: string) => ({ name })),
+  createSdkMcpServer: vi.fn((server: unknown) => server),
 }));
 
 import { runTask } from "./runner.js";
@@ -46,6 +48,25 @@ describe("runTask", () => {
     expect(options.tools).toEqual(["Read", "Agent", "Skill"]);
   });
 
+  it("offers the page reader in place of WebFetch", async () => {
+    mockMessages([]);
+    const agents = { a: { description: "d", prompt: "p", tools: ["Read", "WebFetch"] } };
+    await runTask({ prompt: "x", tools: ["Read", "WebFetch"], allowed_tools: ["WebFetch"], agents });
+    const options = (mockQuery.mock.lastCall![0] as { options: Record<string, unknown> }).options;
+    expect(options.tools).toEqual(["Read", "Agent"]);
+    expect(options.disallowedTools).toEqual(["WebFetch"]);
+    expect(options.allowedTools).toEqual(["mcp__vonzio-web__read_page", "Agent"]);
+    expect(options.mcpServers).toHaveProperty("vonzio-web");
+    expect(options.agents).toMatchObject({ a: { tools: ["Read", "mcp__vonzio-web__read_page"] } });
+  });
+
+  it.each([{ tools: ["Read"] }, { disallowed_tools: ["WebFetch"] }])("offers no page reader to an agent without WebFetch (%j)", async (payload) => {
+    mockMessages([]);
+    await runTask({ prompt: "x", ...payload });
+    const options = (mockQuery.mock.lastCall![0] as { options: Record<string, unknown> }).options;
+    expect(options.mcpServers).toBeUndefined();
+  });
+
   it("drops WebSearch when the provider has no search", async () => {
     vi.stubEnv("LLM_GATEWAY_MODE", "openai");
     vi.stubEnv("ANTHROPIC_BASE_URL", "http://127.0.0.1:1");
@@ -53,7 +74,7 @@ describe("runTask", () => {
     mockMessages([]);
     await runTask({ prompt: "x", tools: ["Read", "WebSearch"] });
     const options = (mockQuery.mock.lastCall![0] as { options: Record<string, unknown> }).options;
-    expect(options.disallowedTools).toEqual(["WebSearch"]);
+    expect(options.disallowedTools).toEqual(["WebSearch", "WebFetch"]);
     vi.unstubAllEnvs();
     vi.unstubAllGlobals();
   });

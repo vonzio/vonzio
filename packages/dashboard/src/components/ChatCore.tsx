@@ -1064,7 +1064,10 @@ function WebSearchRenderer({ input, output }: { input?: Record<string, unknown>;
         </div>
       ))}
       {links.length === 0 && text.length === 0 && (
-        <div className="px-3 py-2" style={{ color: "var(--vz-muted)", fontSize: 12 }}>No results.</div>
+        <div className="px-3 py-2" style={{ color: "var(--vz-muted)", fontSize: 12 }}>
+          {/* A page that could not be read says why. */}
+          {input?.url && output && !output.startsWith("{") ? output : "No results."}
+        </div>
       )}
     </div>
   );

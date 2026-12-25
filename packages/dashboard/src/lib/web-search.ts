@@ -14,6 +14,11 @@ export interface WebResults {
 /** What a WebSearch or WebFetch call returned, ready to show. */
 export function parseWebResults(output?: string): WebResults {
   if (!output) return { links: [], text: [] };
+  const page = output.match(/^Page: (.*)\nURL: (\S+)\n([\s\S]*)$/);
+  if (page) {
+    const text = page[3].replace(/^What follows comes from the web page\..*$/m, "").trim();
+    return { links: [{ title: page[1], url: page[2] }], text: text ? [text] : [] };
+  }
   let parsed: Record<string, unknown>;
   try {
     parsed = JSON.parse(output);
