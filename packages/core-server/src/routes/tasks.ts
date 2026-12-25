@@ -1,3 +1,5 @@
+import type { SessionRegistry } from "../container/session-registry.js";
+import type { EventLog } from "../events/event-log.js";
 import type { FastifyInstance } from "fastify";
 import fp from "fastify-plugin";
 import { TaskService, ForbiddenError } from "../services/task-service.js";
@@ -8,6 +10,8 @@ import { submitTaskSchema, sendValidationError } from "./validation.js";
 import { getActiveOrgId } from "../lib/active-org.js";
 
 export interface TaskRoutesOptions {
+  sessionRegistry: Pick<SessionRegistry, "get" | "register" | "resurrect">;
+  eventLog: Pick<EventLog, "exists">;
   taskService: TaskService;
   profileService: ProfileService;
   /**
@@ -56,8 +60,13 @@ export const taskRoutes = fp(
       }
 
       // The task runs in that session's container, with its files and history.
+      // A new id is anyone's to use, unless a deleted session left a log behind.
       const sessionId = parsed.data.session_id;
-      if (sessionId && !(await taskService.canUseSession(sessionId, request.user.id))) {
+      const userId = request.user.id;
+      const owner = sessionId
+        ? opts.sessionRegistry.get(sessionId)?.user_id ?? await taskService.sessionOwner(sessionId)
+        : undefined;
+      if (sessionId && (owner === undefined ? opts.eventLog.exists(sessionId) : owner !== userId)) {
         return reply.code(404).send(errorResponse(ErrorCodes.NOT_FOUND, `Session ${sessionId} not found`));
       }
 
@@ -67,6 +76,21 @@ export const taskRoutes = fp(
         // their own profiles (fall back to the full list).
         const allowedProfileIds = (await getUserProfileIds(request))
           ?? (await opts.profileService.list(request.user.id)).map((p) => p.id);
+        if (sessionId && parsed.data.mode === "session") {
+          if (owner) {
+            await opts.sessionRegistry.resurrect(sessionId, userId);
+          } else {
+            // The dispatcher gives a new session to the agent's owner. An agent
+            // without one is shared by all users: say here whose session it is.
+            const profileId = parsed.data.profile_id ?? (allowedProfileIds.length === 1 ? allowedProfileIds[0] : "");
+            const profile = allowedProfileIds.includes(profileId) ? await opts.profileService.get(profileId) : null;
+            if (profile && !profile.user_id) {
+              await opts.sessionRegistry.register(
+                sessionId, null, userId, profileId, profile.persistent_sessions, request.orgContext?.org_id ?? null,
+              );
+            }
+          }
+        }
         const result = await taskService.submit(parsed.data, allowedProfileIds);
         // Link the task to the caller's active org if a SaaS layer
         // has wired the hook. Awaits before sending the response so

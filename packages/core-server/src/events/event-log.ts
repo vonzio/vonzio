@@ -8,6 +8,9 @@ export interface SessionEvent {
   ts: number;
 }
 
+/** A session id names files and volumes, so it can't hold a path. */
+export const SESSION_ID_PATTERN = /^[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}$/;
+
 /**
  * Append-only JSONL event log per session.
  * One file per session: {dir}/{session_id}.jsonl
@@ -29,7 +32,13 @@ export class EventLog {
     return seq;
   }
 
+  /** Whether something was ever said in this session, even if it was deleted since. */
+  exists(sessionId: string): boolean {
+    return existsSync(this.filePath(sessionId));
+  }
+
   private filePath(sessionId: string): string {
+    if (!SESSION_ID_PATTERN.test(sessionId)) throw new Error("Invalid session id");
     return join(this.dir, `${sessionId}.jsonl`);
   }
 

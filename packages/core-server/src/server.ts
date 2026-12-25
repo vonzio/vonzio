@@ -733,6 +733,8 @@ export async function buildServer(deps: ServerDeps) {
     v1.register(eventRoutes, { tracker: eventTracker });
     v1.register(taskRoutes, {
       taskService,
+      sessionRegistry,
+      eventLog,
       profileService,
       // Late-bind for the same reason resolveOrgIdForTask is — cp-server
       // mounts AFTER v1 is registered. Reading at call time picks up

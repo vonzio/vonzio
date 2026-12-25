@@ -4,13 +4,14 @@ import { ErrorCodes } from "../errors.js";
 import { TASK_MODES, TASK_PRIORITIES } from "@vonzio/shared";
 import { PROFILE_PROVIDERS } from "@vonzio/shared";
 import { MEMORY_TYPES } from "@vonzio/shared";
+import { SESSION_ID_PATTERN } from "../events/event-log.js";
 import { SLUG_PATTERN, SLUG_MAX_LENGTH } from "../services/slug.js";
 
 export const submitTaskSchema = z.object({
   mode: z.enum(TASK_MODES).optional(),
   prompt: z.string().min(1, "prompt is required"),
   profile_id: z.string().min(1).optional(),
-  session_id: z.string().optional(),
+  session_id: z.string().regex(SESSION_ID_PATTERN, "session_id may hold letters, digits, dots, dashes and underscores (128 at most)").optional(),
   allowed_tools: z.array(z.string()).optional(),
   output_schema: z.record(z.unknown()).optional(),
   workspace: z
