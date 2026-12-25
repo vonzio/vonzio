@@ -86,22 +86,62 @@ function toolResultContent(content: unknown): string | UserPart[] {
   return "";
 }
 
+const isReminder = (b: Block | undefined) => b?.type === "text" && typeof b.text === "string" && b.text.startsWith("<system-reminder>");
+
 /** The SDK puts its notes about the environment in a system message after the
- *  user's own. Providers read them as said by the user, and a prompt cache stops
- *  at the first new word: put before it, they are reused in every chat. Notes
- *  after tool results stay, as those must follow the call they answer. */
+ *  user's own, and more of them in front of the user's words. Providers read
+ *  the former as said by the user, and a prompt cache stops at the first new
+ *  word: put before it, they are reused in every chat. All of them go in one
+ *  message that ends before the user's words, as model servers can go back to
+ *  where a message ended, but rarely to a point inside one. Notes after tool
+ *  results stay, as those must follow the call they answer. */
 function notesFirst(messages: Message[]): Message[] {
   const out: Message[] = [];
   let user = -1;
+  const moveReminders = () => {
+    const words = out[user];
+    if (user < 0 || !Array.isArray(words?.content)) return;
+    const blocks = words.content;
+    const first = blocks.findIndex((b) => !isReminder(b));
+    if (first < 1) return;
+    const reminders = blocks.slice(0, first);
+    out[user] = { ...words, content: blocks.slice(first) };
+    const notes = out[user - 1];
+    if (notes?.role !== "system") {
+      out.splice(user, 0, { role: "user", content: reminders });
+      return;
+    }
+    const text = typeof notes.content === "string" ? [{ type: "text", text: notes.content }] : (notes.content ?? []);
+    out[user - 1] = { ...notes, content: [...text, { type: "text", text: "\n\n" }, ...reminders] };
+  };
   for (const m of messages) {
     if (!m) continue;
     if (m.role === "system" && user >= 0) {
       out.splice(user++, 0, m);
       continue;
     }
+    moveReminders();
     const toolResults = Array.isArray(m.content) && m.content.some((b) => b?.type === "tool_result");
     user = m.role === "user" && !toolResults ? out.length : -1;
     out.push(m);
+  }
+  moveReminders();
+  return out;
+}
+
+/** For model servers that refuse two user messages in a row. */
+export function joinUserMessages(messages: ChatRequest["messages"]): ChatRequest["messages"] {
+  const out: ChatRequest["messages"] = [];
+  for (const m of messages) {
+    const last = out.at(-1);
+    if (m.role !== "user" || last?.role !== "user") {
+      out.push(m);
+    } else if (typeof last.content === "string" && typeof m.content === "string") {
+      out[out.length - 1] = { ...last, content: `${last.content}\n\n${m.content}` };
+    } else {
+      const parts = (c: string | UserPart[]) => (typeof c === "string" ? [{ type: "text", text: c } as UserPart] : c);
+      out[out.length - 1] = { ...last, content: [...parts(last.content), ...parts(m.content)] };
+    }
   }
   return out;
 }
