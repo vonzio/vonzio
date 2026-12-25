@@ -2343,7 +2343,7 @@ export class Orchestrator extends EventEmitter {
         this.emit("task:token", taskId, sessionId, msg.text);
         break;
       case "tool_use":
-        this.emit("task:tool_use", taskId, sessionId, msg.tool, msg.input);
+        this.emit("task:tool_use", taskId, sessionId, msg.tool, msg.input, msg.id);
         // Also emit ask_user so Slack relay can render interactive buttons
         // Only emit when input has the questions array (skip the streaming-start empty emit)
         if (msg.tool === "AskUserQuestion" && msg.input && (msg.input as Record<string, unknown>).questions) {
@@ -2351,7 +2351,7 @@ export class Orchestrator extends EventEmitter {
         }
         break;
       case "tool_result":
-        this.emit("task:tool_result", taskId, sessionId, msg.tool, msg.output);
+        this.emit("task:tool_result", taskId, sessionId, msg.tool, msg.output, msg.id, msg.is_error);
         break;
       case "ask_user":
         this.emit("task:ask_user", taskId, sessionId, msg.input);

@@ -206,6 +206,7 @@ export function useWorkspaceChat({ sessionId, profileId, onContainerIdChange, on
         setStreaming(false);
         setAgentStatus({ state: "tool", tool: (msg.tool as string) ?? "" });
         const toolName = msg.tool as string;
+        const toolId = msg.id as string | undefined;
         const toolInput = msg.input as Record<string, unknown>;
         const hasInput = toolInput && Object.keys(toolInput).length > 0;
 
@@ -236,13 +237,17 @@ export function useWorkspaceChat({ sessionId, profileId, onContainerIdChange, on
         }
 
         setMessages((prev) => {
+          // The call again, now with its full input.
+          if (toolId && prev.some((m) => m.role === "tool_use" && m.toolId === toolId)) {
+            return hasInput ? prev.map((m) => (m.role === "tool_use" && m.toolId === toolId ? { ...m, toolInput } : m)) : prev;
+          }
           const last = prev[prev.length - 1];
-          if (last?.role === "tool_use" && last.tool === toolName && !last.toolInput?._ && hasInput) {
+          if (last?.role === "tool_use" && !toolId && last.tool === toolName && !last.toolInput?._ && hasInput) {
             return [...prev.slice(0, -1), { ...last, toolInput }];
           }
           return [...prev, {
             id: nextId(), role: "tool_use" as const, content: "",
-            tool: toolName, toolInput: hasInput ? toolInput : undefined, timestamp: eventTime(),
+            tool: toolName, toolInput: hasInput ? toolInput : undefined, toolId, timestamp: eventTime(),
           }];
         });
         break;
@@ -264,7 +269,7 @@ export function useWorkspaceChat({ sessionId, profileId, onContainerIdChange, on
         const resultTool = msg.tool as string;
         setMessages((prev) => [...prev, {
           id: nextId(), role: "tool_result", content: toolOutput,
-          tool: resultTool, timestamp: eventTime(),
+          tool: resultTool, toolId: msg.id as string | undefined, toolFailed: msg.is_error === true, timestamp: eventTime(),
         }]);
         onToolResultRef.current?.(resultTool, toolOutput);
         const preview = toolOutput.replace(/\s+/g, " ").trim().slice(0, 120);

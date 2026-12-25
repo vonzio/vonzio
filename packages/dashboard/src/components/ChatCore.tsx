@@ -21,6 +21,10 @@ export interface ChatMessage {
   content: string;
   tool?: string;
   toolInput?: Record<string, unknown>;
+  /** Which tool call a tool_use / tool_result is about. Absent in older chats. */
+  toolId?: string;
+  /** tool_result: the call failed or was refused. */
+  toolFailed?: boolean;
   timestamp: Date;
   images?: string[]; // base64 data URLs for display
   files?: Array<{ name: string; type: "image" | "document" }>; // all attachment metadata
@@ -556,7 +560,7 @@ function WriteRenderer({ output, containerId }: { output: Record<string, unknown
 
 // ─── CSV Detection & Table View ──────────────────────────────────────
 
-type ParsedTable = { headers: string[]; rows: string[][]; delimiter: string };
+export type ParsedTable = { headers: string[]; rows: string[][]; delimiter: string };
 
 function parseCSV(text: string): ParsedTable | null {
   const lines = text.trim().replace(/\r\n?/g, "\n").split("\n").filter((l) => l.trim());
@@ -1457,19 +1461,55 @@ function toolIcon(tool: string): React.ComponentType<{ size?: number; className?
   }
 }
 
-export function ToolBlock({ tool, input, output, pending, containerId }: {
+const PILL_COLOR = { running: "var(--vz-sodium)", ok: "var(--vz-ok)", failed: "var(--vz-fail)" };
+
+/** State of a tool call, or of a group of them. */
+export function ToolPill({ status, children }: { status: keyof typeof PILL_COLOR; children: React.ReactNode }) {
+  const color = PILL_COLOR[status];
+  return (
+    <span
+      className="inline-flex items-center gap-1.5 shrink-0 whitespace-nowrap"
+      style={{
+        fontFamily: "var(--vz-font-mono)",
+        fontSize: 10.5,
+        fontWeight: 600,
+        letterSpacing: "0.08em",
+        textTransform: "uppercase",
+        color,
+        background: `color-mix(in srgb, ${color} 12%, transparent)`,
+        border: `1px solid color-mix(in srgb, ${color} 35%, transparent)`,
+        padding: "2px 8px",
+        borderRadius: 5,
+      }}
+    >
+      {children}
+    </span>
+  );
+}
+
+/** Tools the chat shows in another way, or not at all. */
+export const isHiddenTool = (tool: string): boolean => TOOL_RENDERERS[tool]?.hidden === true;
+
+/** Whether a call opens by itself, its result being something to look at. */
+export function opensItself(tool: string, input?: Record<string, unknown>, output?: string): boolean {
+  const auto = TOOL_RENDERERS[tool]?.autoExpand;
+  return typeof auto === "function" ? auto(input, output) : auto ?? false;
+}
+
+export function ToolBlock({ tool, input, output, pending, failed, nested, containerId }: {
   tool: string;
   input?: Record<string, unknown>;
   output?: string;
   pending?: boolean;
+  failed?: boolean;
+  /** Inside a group: no frame of its own, and closed until clicked. */
+  nested?: boolean;
   containerId: string | null;
 }) {
   const config = TOOL_RENDERERS[tool];
   if (config?.hidden) return null;
 
-  const shouldAutoExpand = typeof config?.autoExpand === "function"
-    ? config.autoExpand(input, output)
-    : config?.autoExpand ?? false;
+  const shouldAutoExpand = !nested && !failed && opensItself(tool, input, output);
   const [userExpanded, setUserExpanded] = useState<boolean | null>(null);
   const expanded = userExpanded ?? shouldAutoExpand;
   const hasDetails = (input && Object.keys(input).length > 0) || !!output;
@@ -1479,48 +1519,18 @@ export function ToolBlock({ tool, input, output, pending, containerId }: {
 
   // Status pill — RUNNING (sodium) while pending, OK (green) once output lands,
   // empty when there's nothing to report yet.
-  const statusPill = pending ? (
-    <span
-      className="inline-flex items-center gap-1.5"
-      style={{
-        fontFamily: "var(--vz-font-mono)",
-        fontSize: 10.5,
-        fontWeight: 600,
-        letterSpacing: "0.08em",
-        textTransform: "uppercase",
-        color: "var(--vz-sodium)",
-        background: "var(--vz-sodium-08)",
-        border: "1px solid var(--vz-sodium-25)",
-        padding: "2px 8px",
-        borderRadius: 5,
-      }}
-    >
-      <Loader2 className="w-2.5 h-2.5 animate-spin" />
-      Running
-    </span>
-  ) : output ? (
-    <span
-      style={{
-        fontFamily: "var(--vz-font-mono)",
-        fontSize: 10.5,
-        fontWeight: 600,
-        letterSpacing: "0.08em",
-        textTransform: "uppercase",
-        color: "var(--vz-ok)",
-        background: "color-mix(in srgb, var(--vz-ok) 12%, transparent)",
-        border: "1px solid color-mix(in srgb, var(--vz-ok) 35%, transparent)",
-        padding: "2px 8px",
-        borderRadius: 5,
-      }}
-    >
-      OK
-    </span>
+  const statusPill = failed ? (
+    <ToolPill status="failed">Failed</ToolPill>
+  ) : pending ? (
+    <ToolPill status="running"><Loader2 className="w-2.5 h-2.5 animate-spin" />Running</ToolPill>
+  ) : output !== undefined && (nested || output) ? (
+    <ToolPill status="ok">OK</ToolPill>
   ) : null;
 
   return (
-    <div className="my-1.5">
+    <div className={nested ? undefined : "my-1.5"}>
       <div
-        style={{
+        style={nested ? undefined : {
           background: "var(--vz-card)",
           border: "1px solid var(--vz-border)",
           borderRadius: "var(--vz-radius-md)",

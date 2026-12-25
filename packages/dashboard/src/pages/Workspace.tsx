@@ -17,8 +17,9 @@ import { RightPanel, type TabId } from "../components/RightPanel.js";
 import { Sheet, SheetContent, SheetTitle } from "../components/ui/sheet.js";
 import { UserMenu } from "../components/UserMenu.js";
 import { MessageList } from "../components/MessageList.js";
+import { isToolRunning } from "../lib/tool-groups.js";
 import { ThreadNavigator } from "../components/ThreadNavigator.js";
-import { QuestionPicker } from "../components/ChatCore.js";
+import { QuestionPicker, isHiddenTool } from "../components/ChatCore.js";
 import type { HomeHandoff } from "./Home.js";
 import { reopenOnboarding } from "../components/OnboardingHost.js";
 import { Button, Select } from "../brand/components.js";
@@ -1069,7 +1070,8 @@ export function Workspace() {
     : chat.agentStatus.state === "thinking"
       ? "Thinking..."
       : chat.agentStatus.state === "tool"
-        ? `Running ${chat.agentStatus.tool}...`
+        // The call says so itself. Its result in, the agent is reading it.
+        ? isToolRunning(chat.messages, isHiddenTool) ? null : "Thinking..."
         : chat.agentStatus.state === "judging"
           ? "Checking goal..."
           : null;
@@ -1345,6 +1347,7 @@ export function Workspace() {
                     messages={chat.messages}
                     showTools={true}
                     streaming={chat.streaming}
+                    working={chat.agentStatus.state !== "idle"}
                     containerId={chat.containerId}
                     profileId={activeWorkspace?.profile_id}
                     sessionId={activeWorkspaceId}

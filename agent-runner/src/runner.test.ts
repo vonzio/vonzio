@@ -41,6 +41,28 @@ describe("runTask", () => {
       .map((l) => JSON.parse(l));
   }
 
+  it("reports a failed tool call, which PostToolUse doesn't", async () => {
+    mockMessages([
+      { type: "assistant", message: { content: [
+        { type: "tool_use", id: "t1", name: "Bash", input: { command: "false" } },
+        { type: "tool_use", id: "t2", name: "mcp__vonzio-web__read_page", input: { url: "https://a.example" } },
+        { type: "tool_use", id: "t3", name: "Read", input: { file_path: "/a" } },
+      ] } },
+      { type: "user", message: { content: [
+        { type: "tool_result", tool_use_id: "t1", is_error: true, content: "Exit code 1" },
+        { type: "tool_result", tool_use_id: "t2", is_error: true, content: [{ type: "text", text: "404" }] },
+        { type: "tool_result", tool_use_id: "t3", content: "fine" },
+      ] } },
+    ]);
+    await runTask({ prompt: "x" });
+    const messages = parsedOutput();
+    expect(messages.filter((m) => m.type === "tool_use").map((m) => m.id)).toEqual(["t1", "t2", "t3"]);
+    expect(messages.filter((m) => m.type === "tool_result")).toEqual([
+      { type: "tool_result", id: "t1", tool: "Bash", output: "Exit code 1", is_error: true },
+      { type: "tool_result", id: "t2", tool: "WebFetch", output: "404", is_error: true },
+    ]);
+  });
+
   it("limits the tools sent to the ones the agent has", async () => {
     mockMessages([]);
     await runTask({ prompt: "x", tools: ["Read"], allowed_tools: ["Read"], has_skills: true, agents: { a: { description: "d", prompt: "p" } } });

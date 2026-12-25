@@ -294,6 +294,7 @@ export function ChatEmbed() {
         streamBufferRef.current = "";
         setStreaming(false);
         const toolName = msg.tool as string;
+        const toolId = msg.id as string | undefined;
         const toolInput = msg.input as Record<string, unknown>;
         const hasInput = toolInput && Object.keys(toolInput).length > 0;
 
@@ -304,13 +305,17 @@ export function ChatEmbed() {
         }
 
         setMessages((prev) => {
+          // The call again, now with its full input.
+          if (toolId && prev.some((m) => m.role === "tool_use" && m.toolId === toolId)) {
+            return hasInput ? prev.map((m) => (m.role === "tool_use" && m.toolId === toolId ? { ...m, toolInput } : m)) : prev;
+          }
           const last = prev[prev.length - 1];
-          if (last?.role === "tool_use" && last.tool === toolName && !last.toolInput?._ && hasInput) {
+          if (last?.role === "tool_use" && !toolId && last.tool === toolName && !last.toolInput?._ && hasInput) {
             return [...prev.slice(0, -1), { ...last, toolInput }];
           }
           return [...prev, {
             id: nextId(), role: "tool_use" as const, content: "",
-            tool: toolName, toolInput: hasInput ? toolInput : undefined, timestamp: new Date(),
+            tool: toolName, toolInput: hasInput ? toolInput : undefined, toolId, timestamp: new Date(),
           }];
         });
         break;
@@ -320,7 +325,7 @@ export function ChatEmbed() {
         setStreaming(false);
         setMessages((prev) => [...prev, {
           id: nextId(), role: "tool_result", content: (msg.output as string) ?? "",
-          tool: msg.tool as string, timestamp: new Date(),
+          tool: msg.tool as string, toolId: msg.id as string | undefined, toolFailed: msg.is_error === true, timestamp: new Date(),
         }]);
         break;
       case "token":

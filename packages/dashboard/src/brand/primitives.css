@@ -1330,3 +1330,9 @@
   border-color: color-mix(in srgb, var(--vz-brand-on-tile) 18%, transparent);
   color: color-mix(in srgb, var(--vz-brand-on-tile) 70%, transparent);
 }
+
+/* Header line of a group of tool calls */
+.vz-tool-row { background: transparent; transition: background var(--vz-fast) var(--vz-ease); }
+.vz-tool-row:active { background: var(--vz-mute); }
+.vz-tool-row:focus-visible { outline: 2px solid var(--vz-sodium); outline-offset: -2px; }
+@media (hover: hover) and (pointer: fine) { .vz-tool-row:hover { background: var(--vz-mute); } }
