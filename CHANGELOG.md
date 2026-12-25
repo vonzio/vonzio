@@ -26,6 +26,15 @@ All notable changes to vonzio OSS core are recorded here. Releases are cut as
 
 ### Changed
 
+- **A calmer chat screen.** The waiting chip counts the time since your message.
+  Tool calls can be hidden with the wrench button or ⌘. (Ctrl+.); the chip then
+  names the running step. Copy, export, restart and the chat's token total moved
+  into a ⋮ menu, and restarting asks first. The quick navigator sits at
+  mid-height, away from the message box.
+- **The Deck stays closed until there is something to see.** It opens by itself
+  only when the answer gives the address of a running app, once per port, and
+  never on a phone or after you closed it in that chat. Before, it opened on
+  almost any chat, old ones included. Its width is now remembered.
 - **Telegram shows the work as it happens.** "Working on it…" appears at once,
   then the step the agent is on, until the first words of the answer. Answers
   update twice as often, and wait when Telegram limits the rate.

@@ -171,11 +171,15 @@ export function elapsed(calls: ToolCall[]): string | null {
   const end = Math.max(...calls.map((c) => c.end?.getTime() ?? 0));
   const seconds = Math.round((end - Math.min(...calls.map((c) => c.start.getTime()))) / 1000);
   if (!(seconds >= 1)) return null;
+  return duration(seconds);
+}
+
+export function duration(seconds: number): string {
   return seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
 }
 
-/** Whether a tool call at the end of the chat is still waiting for its result. */
-export function isToolRunning(messages: ToolMessage[], hidden: (tool: string) => boolean): boolean {
+/** The calls at the end of the chat, if one of them still waits for its result. */
+export function runningCalls(messages: ToolMessage[], hidden: (tool: string) => boolean): ToolCall[] | null {
   const last = groupToolCalls(messages, { hidden, standsAlone: () => false }).at(-1);
-  return last?.kind === "tools" && last.calls.some((c) => c.output === undefined);
+  return last?.kind === "tools" && last.calls.some((c) => c.output === undefined) ? last.calls : null;
 }

@@ -313,10 +313,13 @@ function tableOf(call: ToolCall): { table: ParsedTable; name: string } | { path:
   return path ? { path, name: path.split("/").pop() ?? "data.csv" } : null;
 }
 
+/** The agent's plan, waiting for a yes: shown even when tool calls are hidden. */
+const isPlan = (call: ToolCall) => call.tool === "ExitPlanMode";
+
 /** Files, images, tables and diagrams are there to be seen. Edits fold: there
  *  can be dozens, and each is a click away. */
 const standsAlone = (call: ToolCall) =>
-  !!tableOf(call) || (!call.failed && call.tool !== "Edit" && opensItself(call.tool, call.input, call.output));
+  isPlan(call) || !!tableOf(call) || (!call.failed && call.tool !== "Edit" && opensItself(call.tool, call.input, call.output));
 
 export function MessageList({
   messages,
@@ -397,7 +400,7 @@ export function MessageList({
   // so arrival order IS chronological order. Don't reorder here.
   const orderedMessages = messages;
   const items = useMemo(
-    () => groupToolCalls(messages, { hidden: isHiddenTool, standsAlone }).filter((i) => showTools || i.kind === "message"),
+    () => groupToolCalls(messages, { hidden: isHiddenTool, standsAlone }).filter((i) => showTools || i.kind === "message" || i.calls.some(isPlan)),
     [messages, showTools],
   );
 

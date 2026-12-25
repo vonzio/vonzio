@@ -98,8 +98,9 @@ body {
    screen (viewport breakpoints can't see the narrow pane). The root sets
    container-type: inline-size inline. */
 @container (max-width: 520px) {
-  /* Keep the (tiny) status icon; drop the agent chip + the Deck label. */
+  /* Drop the agent chip, the tool-calls button (also in the menu) and the Deck label. */
   .vz-wsh-profile,
+  .vz-wsh-tools,
   .vz-wsh-label {
     display: none !important;
   }

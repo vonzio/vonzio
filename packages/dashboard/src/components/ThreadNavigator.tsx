@@ -18,10 +18,12 @@ export function ThreadNavigator({
   scrollRef,
   turns,
   onScrollToBottom,
+  narrow,
 }: {
   scrollRef: React.RefObject<HTMLElement | null>;
   turns: NavTurn[];
   onScrollToBottom: () => void;
+  narrow: boolean;
 }) {
   const [activeIndex, setActiveIndex] = useState(0);
   const [scrollable, setScrollable] = useState(false);
@@ -123,14 +125,16 @@ export function ThreadNavigator({
     <div
       ref={rootRef}
       className="absolute z-20"
-      style={{ right: 14, bottom: 96, pointerEvents: "auto" }}
+      // Halfway up what shows of the thread; on a phone, just above the message box.
+      style={{ right: 14, pointerEvents: "auto", ...(narrow ? { bottom: 192 } : { top: "calc(50% - 56px)", transform: "translateY(-50%)" }) }}
     >
       {outlineOpen && (
         <div
           className="absolute rounded-lg overflow-hidden"
           style={{
-            right: 0,
-            bottom: "calc(100% + 8px)",
+            ...(narrow
+              ? { right: 0, bottom: "calc(100% + 8px)" }
+              : { right: "calc(100% + 8px)", top: "50%", transform: "translateY(-50%)" }),
             width: 280,
             maxHeight: 320,
             background: "var(--vz-card)",
@@ -196,18 +200,22 @@ export function ThreadNavigator({
         <NavBtn label="Outline of questions" onClick={() => setOutlineOpen((o) => !o)} active={outlineOpen}>
           <List className="w-4 h-4" />
         </NavBtn>
-        <NavBtn label="Go to top" onClick={scrollToTop}>
-          <ChevronsUp className="w-4 h-4" />
-        </NavBtn>
+        {!narrow && (
+          <NavBtn label="Go to top" onClick={scrollToTop}>
+            <ChevronsUp className="w-4 h-4" />
+          </NavBtn>
+        )}
         <NavBtn label="Previous question" onClick={() => scrollToTurn(activeIndex - 1)} disabled={atFirst}>
           <ChevronUp className="w-4 h-4" />
         </NavBtn>
         <NavBtn label="Next question" onClick={() => scrollToTurn(activeIndex + 1)} disabled={atLast}>
           <ChevronDown className="w-4 h-4" />
         </NavBtn>
-        <NavBtn label="Go to bottom" onClick={onScrollToBottom}>
-          <ChevronsDown className="w-4 h-4" />
-        </NavBtn>
+        {!narrow && (
+          <NavBtn label="Go to bottom" onClick={onScrollToBottom}>
+            <ChevronsDown className="w-4 h-4" />
+          </NavBtn>
+        )}
       </div>
     </div>
   );
