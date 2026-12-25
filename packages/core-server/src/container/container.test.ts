@@ -718,7 +718,7 @@ describe("DockerManager copyToContainer", () => {
     const extract = tar.extract();
     extract.on("entry", (header, stream, next) => {
       const chunks: Buffer[] = [];
-      stream.on("data", (c: Buffer) => chunks.push(c));
+      stream.on("data", (c: unknown) => { chunks.push(c as Buffer); });
       stream.on("end", () => { files.push({ name: header.name, uid: header.uid, content: Buffer.concat(chunks) }); next(); });
     });
     await new Promise<void>((resolve, reject) => {

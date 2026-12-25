@@ -27,7 +27,9 @@ export type ClientMessage =
   // The user is about to start a chat with this agent: get a workspace ready so
   // the session.start that follows finds it running. No reply; safe to repeat.
   | { type: "session.prepare"; profile_id: string; model?: string | null; api_key_id?: string | null }
-  | { type: "session.resume"; session_id: string }
+  // capabilities and local_root as in session.start: a local chat stays local
+  // when it is continued, also after a server restart.
+  | { type: "session.resume"; session_id: string; capabilities?: string[]; local_root?: string }
   | { type: "session.turn"; session_id: string; message: string; model?: string }
   | { type: "session.turn.cancel"; session_id: string }
   | { type: "session.end"; session_id: string }
