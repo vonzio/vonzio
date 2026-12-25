@@ -46,38 +46,111 @@ const ANTHROPIC_REQ = {
 };
 
 describe("a read-ahead of the instructions", () => {
-  const request = { ...ANTHROPIC_REQ, messages: [{ role: "user", content: "Reply with OK." }] };
-  const answer = () => new Response(sse(['{"choices":[{"delta":{"content":"OK"}}]}', '{"choices":[{"delta":{},"finish_reason":"stop"}]}']), { status: 200, headers: { "content-type": "text/event-stream" } });
-  const asked = (call: unknown[]) => JSON.parse((call[1] as { body: string }).body).messages.at(-1).content;
+  const notes = { role: "system", content: "# Environment" };
+  const saying = (text: string) => ({ ...ANTHROPIC_REQ, messages: [{ role: "user", content: [{ type: "text", text: "<system-reminder>\nToday\n</system-reminder>\n" }, { type: "text", text }] }, notes] });
+  const ahead = (post: PostFn) => post("/v1/messages", saying("Reply with OK."), { "x-vonzio-preread": "1" });
+  const answer = () => new Response(sse(['{"choices":[{"delta":{"content":"Hi"}}]}', '{"choices":[{"delta":{},"finish_reason":"stop"}]}']), { status: 200, headers: { "content-type": "text/event-stream" } });
+  const sent = (call: unknown[]) => JSON.parse((call[1] as { body: string }).body) as { messages: Array<{ role: string; content: string }>; max_tokens: number };
+  type PostFn = typeof post;
 
-  it("is followed by one that differs only in the user's words", async () => {
-    const fetchSpy = vi.fn(async (..._args: unknown[]) => answer());
-    vi.stubGlobal("fetch", fetchSpy);
-    await post("/v1/messages", request, { "x-vonzio-preread": "1" });
-    await vi.waitFor(() => expect(fetchSpy).toHaveBeenCalledTimes(2));
-    expect(fetchSpy.mock.calls.map(asked)).toEqual(["Reply with OK.", "Hello"]);
+  // The gateway remembers whether the agent has asked something: a fresh one each.
+  let own: http.Server;
+  let ownPost: PostFn;
+  beforeEach(async () => {
+    vi.resetModules();
+    own = (await import("../src/server.js")).createServer({ mode: "openai", target: "https://llm.example/v1", raw: false, port: 0 });
+    await new Promise<void>((r) => own.listen(0, "127.0.0.1", r));
+    const ownPort = (own.address() as { port: number }).port;
+    ownPost = async (...args) => {
+      const shared = port;
+      port = ownPort;
+      try { return await post(...args); } finally { port = shared; }
+    };
+  });
+  afterEach(async () => { await new Promise<void>((r) => own.close(() => r())); });
+
+  /** Upstream that answers only when told to. */
+  const held = () => {
+    const calls: Array<{ call: unknown[]; signal: AbortSignal; answer: () => void }> = [];
+    vi.stubGlobal("fetch", vi.fn((...args: unknown[]) => new Promise<Response>((resolve, reject) => {
+      const signal = (args[1] as { signal: AbortSignal }).signal;
+      signal.addEventListener("abort", () => reject(new Error("aborted")));
+      calls.push({ call: args, signal, answer: () => resolve(answer()) });
+    })));
+    return calls;
+  };
+  const pause = () => new Promise((r) => setTimeout(r, 40));
+
+  it("ends before the user's words, so the message carries on from it", async () => {
+    const calls = held();
+    const first = ahead(ownPost);
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
+    const message = ownPost("/v1/messages", saying("Hello"));
+    await pause();
+    expect(calls).toHaveLength(1); // waits for the read-ahead
+    calls[0].answer();
+    expect((await first).text).toContain('"text":"OK"');
+    await vi.waitFor(() => expect(calls).toHaveLength(2));
+    calls[1].answer();
+    expect((await message).text).toContain('"text":"Hi"');
+
+    const [read, asked] = calls.map((c) => sent(c.call));
+    expect(asked.messages.slice(0, -1)).toEqual(read.messages);
+    expect(asked.messages.at(-1)).toEqual({ role: "user", content: "Hello" });
+    expect(read.messages.at(-1)!.content).toContain("Today");
+    expect(read.max_tokens).toBe(1);
   });
 
-  it("gives way to a real message", async () => {
-    let second: AbortSignal | undefined;
-    const fetchSpy = vi.fn((...args: unknown[]) => {
-      if (asked(args) !== "Hello") return Promise.resolve(answer());
-      second = (args[1] as { signal: AbortSignal }).signal;
-      return new Promise<Response>((_, reject) => second!.addEventListener("abort", () => reject(new Error("aborted"))));
-    });
-    vi.stubGlobal("fetch", fetchSpy);
-    await post("/v1/messages", request, { "x-vonzio-preread": "1" });
-    await vi.waitFor(() => expect(second).toBeDefined());
-    const res = await post("/v1/messages", ANTHROPIC_REQ);
-    expect(res.status).toBe(200);
-    expect(second!.aborted).toBe(true);
+  it("runs to its end when the agent hangs up", async () => {
+    const calls = held();
+    const body = JSON.stringify(saying("Reply with OK."));
+    const req = http.request({ host: "127.0.0.1", port: (own.address() as { port: number }).port, path: "/v1/messages", method: "POST", headers: { "x-vonzio-preread": "1" } });
+    req.on("error", () => {});
+    req.end(body);
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
+    req.destroy();
+    await pause();
+    expect(calls[0].signal.aborted).toBe(false);
+    calls[0].answer();
   });
 
-  it("does not happen for other requests", async () => {
+  it("gives way to a message for another model", async () => {
+    const calls = held();
+    const first = ahead(ownPost);
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
+    const message = ownPost("/v1/messages", { ...saying("Hello"), model: "other" });
+    await vi.waitFor(() => expect(calls).toHaveLength(2));
+    expect(calls[0].signal.aborted).toBe(true);
+    calls[1].answer();
+    expect((await message).status).toBe(200);
+    expect((await first).status).toBe(200);
+  });
+
+  it("does not hold the message back when it fails", async () => {
+    const fetchSpy = vi.fn(async () => answer()).mockImplementationOnce(async () => new Response("no", { status: 400 }));
+    vi.stubGlobal("fetch", fetchSpy);
+    const [first, message] = await Promise.all([ahead(ownPost), pause().then(() => ownPost("/v1/messages", saying("Hello")))]);
+    expect(first.status).toBe(200);
+    expect(message.text).toContain('"text":"Hi"');
+  });
+
+  it("joins the user's messages for a server that wants roles to alternate, and remembers", async () => {
+    const fetchSpy = vi.fn(async (...args: unknown[]) => sent(args).messages.filter((m) => m.role === "user").length > 1
+      ? new Response('{"error":{"message":"Conversation roles must alternate user/assistant/user/assistant/..."}}', { status: 400 })
+      : answer());
+    vi.stubGlobal("fetch", fetchSpy);
+    for (const calls of [2, 3]) {
+      expect((await ownPost("/v1/messages", saying("Hello"))).text).toContain('"text":"Hi"');
+      expect(fetchSpy).toHaveBeenCalledTimes(calls);
+    }
+    expect(sent(fetchSpy.mock.calls[2]).messages.at(-1)!.content).toMatch(/# Environment[^]*Today[^]*Hello$/);
+  });
+
+  it("is skipped once the agent has asked something", async () => {
     const fetchSpy = vi.fn(async () => answer());
     vi.stubGlobal("fetch", fetchSpy);
-    await post("/v1/messages", request);
-    await new Promise((r) => setTimeout(r, 30));
+    await ownPost("/v1/messages", saying("Hello"));
+    expect((await ahead(ownPost)).status).toBe(200);
     expect(fetchSpy).toHaveBeenCalledTimes(1);
   });
 });

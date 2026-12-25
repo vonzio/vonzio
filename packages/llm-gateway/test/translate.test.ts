@@ -79,6 +79,17 @@ describe("anthropicToChatRequest", () => {
     ]);
   });
 
+  it("ends the notes before the user's words", () => {
+    const reminder = { type: "text", text: "<system-reminder>\nToday\n</system-reminder>\n" };
+    const at = (messages: Parameters<typeof anthropicToChatRequest>[0]["messages"]) => anthropicToChatRequest({ messages }).messages.map((m) => m.content);
+    const notes = { role: "system", content: "# Environment" };
+    expect(at([{ role: "user", content: [reminder, { type: "text", text: "Hi" }] }, notes, { role: "assistant", content: "Hello" }]))
+      .toEqual([`# Environment\n\n${reminder.text}`, "Hi", "Hello"]);
+    expect(at([{ role: "user", content: [reminder, { type: "text", text: "Hi" }] }])).toEqual([reminder.text, "Hi"]);
+    // Nothing said besides: left as they are.
+    expect(at([{ role: "user", content: [reminder] }, notes])).toEqual(["# Environment", reminder.text]);
+  });
+
   it("systemToText tolerates every shape", () => {
     expect(systemToText(undefined)).toBe("");
     expect(systemToText("s")).toBe("s");
