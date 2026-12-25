@@ -210,7 +210,7 @@ function PortPicker({
 
           {publicPreview && (
             <div style={{ padding: "6px 6px 2px", fontSize: 10, color: "var(--vz-muted-2)", lineHeight: 1.4 }}>
-              This workspace exposes every port (container-wide). Per-port control is disabled.
+              This chat exposes every port (container-wide). Per-port control is disabled.
             </div>
           )}
         </div>

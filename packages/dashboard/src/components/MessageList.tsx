@@ -12,6 +12,7 @@ import {
 import { useOptionalUser } from "../contexts/UserContext.js";
 import { useTheme } from "../hooks/useTheme.js";
 import { WordmarkText } from "../brand/components.js";
+import { agentLabel, HOUSE_NAME } from "../lib/agent-name.js";
 
 /** Compact token count: 1234 → "1.2k", 980 → "980". */
 function formatTokens(n: number): string {
@@ -126,16 +127,16 @@ function MsgRow({
  * tool call (so the tool card visually sits *under* the agent's identity
  * instead of orphaned next to the page margin).
  */
-function AgentHeaderStrip({ time, copyText }: { time: Date; copyText?: string }) {
+function AgentHeaderStrip({ agent, time, copyText }: { agent: string; time: Date; copyText?: string }) {
   return (
     <div
       className="group/msg animate-[fadeIn_0.2s_ease-out]"
       style={{ padding: "14px 0 8px 0" }}
     >
       <div className="flex items-center gap-3">
-        <div className="shrink-0"><AgentAvatar /></div>
+        <div className="shrink-0"><AgentAvatar name={agent} /></div>
         <span style={{ fontSize: 13, fontWeight: 600, lineHeight: 1 }}>
-          <WordmarkText />
+          <AgentName name={agent} />
         </span>
         <span
           style={{
@@ -205,7 +206,12 @@ function UserAvatar({ letter }: { letter: string }) {
   );
 }
 
-function AgentAvatar() {
+/** The agent's own name; vonzio's is its wordmark. */
+function AgentName({ name }: { name: string }) {
+  return name === HOUSE_NAME ? <WordmarkText /> : <>{name}</>;
+}
+
+function AgentAvatar({ name }: { name: string }) {
   return (
     <div
       style={{
@@ -220,7 +226,7 @@ function AgentAvatar() {
       }}
       aria-hidden="true"
     >
-      v
+      {name === HOUSE_NAME ? "v" : initialOf(name)}
     </div>
   );
 }
@@ -328,6 +334,7 @@ export function MessageList({
   working = false,
   containerId,
   profileId,
+  agentName,
   sessionId,
 }: {
   messages: ChatMessage[];
@@ -337,9 +344,12 @@ export function MessageList({
   working?: boolean;
   containerId: string | null;
   profileId?: string;
+  /** Who is replying. Left out by the public embed, which shows vonzio. */
+  agentName?: string;
   /** Workspace session id — lets Source chips resolve to a doc + open it. */
   sessionId?: string | null;
 }) {
+  const agent = agentLabel(agentName);
   const [sourceViewer, setSourceViewer] = useState<DocViewerTarget | null>(null);
 
   // Sent images arrive as base64 data URLs. Rendering them (and re-opening
@@ -529,7 +539,7 @@ export function MessageList({
           const table = found && ("table" in found || containerId) ? found : null;
           return (
             <React.Fragment key={item.key}>
-              {started && <AgentHeaderStrip time={started} copyText={turnTextFrom(msgIdx) || undefined} />}
+              {started && <AgentHeaderStrip agent={agent} time={started} copyText={turnTextFrom(msgIdx) || undefined} />}
               <div style={{ paddingLeft: ROW_INDENT, paddingBottom: 14 }}>
                 {!table ? (
                   <ToolGroup calls={item.calls} live={working && itemIdx === items.length - 1} containerId={containerId} />
@@ -747,8 +757,8 @@ export function MessageList({
           return (
             <MsgRow
               key={msg.id}
-              avatar={<AgentAvatar />}
-              name={<WordmarkText />}
+              avatar={<AgentAvatar name={agent} />}
+              name={<AgentName name={agent} />}
               time={msg.timestamp}
               compact={compact}
               trailing={

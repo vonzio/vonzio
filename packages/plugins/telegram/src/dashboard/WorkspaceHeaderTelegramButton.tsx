@@ -74,7 +74,7 @@ export function WorkspaceHeaderTelegramButton({ workspace }: WorkspaceHeaderSlot
       {open && (
         <div
           role="dialog"
-          aria-label="Continue this workspace in Telegram"
+          aria-label="Continue this chat in Telegram"
           style={{
             position: "absolute",
             top: "calc(100% + 8px)",
@@ -93,7 +93,7 @@ export function WorkspaceHeaderTelegramButton({ workspace }: WorkspaceHeaderSlot
           }}
         >
           <div style={{ fontSize: 12, color: "var(--vz-ink)", textAlign: "center", fontWeight: 500 }}>
-            Continue this workspace in Telegram
+            Continue this chat in Telegram
           </div>
           <div style={{ fontSize: 11, color: "var(--vz-muted-2)", textAlign: "center", marginTop: -4 }}>
             Scan with your phone, or open below.

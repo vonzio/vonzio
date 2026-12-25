@@ -17,6 +17,8 @@ import { RightPanel, type TabId } from "../components/RightPanel.js";
 import { Sheet, SheetContent, SheetTitle } from "../components/ui/sheet.js";
 import { UserMenu } from "../components/UserMenu.js";
 import { MessageList } from "../components/MessageList.js";
+import { AgentPicker } from "../components/AgentPicker.js";
+import { agentLabel } from "../lib/agent-name.js";
 import { describeRunning, runningCalls } from "../lib/tool-groups.js";
 import { opensForPreview, readDeck, saveDeck, pageUrlIn } from "../lib/deck.js";
 import { WorkingChip } from "../components/WorkingChip.js";
@@ -24,7 +26,7 @@ import { ThreadNavigator } from "../components/ThreadNavigator.js";
 import { QuestionPicker, isHiddenTool } from "../components/ChatCore.js";
 import type { HomeHandoff } from "./Home.js";
 import { reopenOnboarding } from "../components/OnboardingHost.js";
-import { Button, Select } from "../brand/components.js";
+import { Button } from "../brand/components.js";
 import { authClient } from "../lib/auth-client.js";
 
 // Persistent composer history (shell-style ArrowUp recall), shared across all
@@ -367,6 +369,12 @@ export function Workspace() {
     profiles?.find((p) => p.is_default) ??
     profiles?.[0];
   const profileName = activeProfile?.name ?? "Default";
+  const manyAgents = (profiles?.length ?? 0) > 1;
+  // Who this chat is with. An open chat names its own agent or nobody: its
+  // agent may be deleted, or not known yet while the lists load.
+  const chatAgent = activeWorkspace
+    ? profiles?.find((p) => p.id === activeWorkspace.profile_id)
+    : activeWorkspaceId && !selectedProfileId ? undefined : activeProfile;
 
   // Effective goal-loop ("Run until done") state: explicit composer override
   // wins, else the profile's auto_continue default. Criteria are one per line.
@@ -1120,7 +1128,7 @@ export function Workspace() {
               onRename={(name) => update(activeWorkspace.session_id, { name })}
               messages={chat.messages}
               workspaceName={activeWorkspace.name ?? "workspace"}
-              profileName={profileName}
+              profileName={manyAgents && chatAgent ? agentLabel(chatAgent.name) : undefined}
               profileIdForSlot={activeWorkspace.profile_id}
               attachedTunnel={activeWorkspace.attached_tunnel ?? null}
             />
@@ -1145,13 +1153,13 @@ export function Workspace() {
                 onClick={() => (isNarrow ? setSidebarOpen(true) : toggleSidebarCollapsed())}
                 className="vz-action-btn"
                 style={{ marginLeft: -4 }}
-                aria-label="Open workspace list"
-                title="Show workspace list"
+                aria-label="Show chat list"
+                title="Show chat list"
               >
                 {isNarrow ? <Menu className="w-4 h-4" /> : <PanelLeftOpen className="w-4 h-4" />}
               </button>
               <span style={{ fontSize: 13, fontWeight: 600, color: "var(--vz-ink)" }}>
-                {!isNarrow && sidebarCollapsed ? "New task" : "Workspaces"}
+                New chat
               </span>
             </div>
           )}
@@ -1186,7 +1194,7 @@ export function Workspace() {
                         </h2>
                         <p className="text-sm text-muted-foreground">
                           {!keyMissing
-                            ? ((profiles?.length ?? 0) > 1 ? "Select an agent and start a conversation" : "Start a conversation")
+                            ? (manyAgents ? `Start a chat with ${agentLabel(activeProfile?.name)}` : "Start a chat")
                             : attachableKey
                               ? (attachableKeyOwned
                                   ? `“${attachableKey.name}” isn’t attached to this agent yet — attach it to start chatting.`
@@ -1207,45 +1215,20 @@ export function Workspace() {
                           </Button>
                         )
                       )}
-                      {/* Launcher: pick an agent to start with (cards), or start
-                          from a template. The composer below stays the fast path
-                          — clicking a card just selects + focuses it, it doesn't
-                          force a click before you can type. */}
-                      {!keyMissing && (
-                        <div className="w-full" style={{ maxWidth: 620, display: "flex", flexDirection: "column", gap: 14 }}>
-                          {(profiles?.length ?? 0) > 0 && (
-                            <div style={{ maxWidth: 360, width: "100%", margin: "0 auto" }}>
-                              <div style={{ fontFamily: "var(--vz-font-mono)", fontSize: 10.5, letterSpacing: "0.14em", textTransform: "uppercase", color: "var(--vz-muted-2)", marginBottom: 8, textAlign: "center" }}>
-                                Start with an agent
-                              </div>
-                              <Select
-                                value={selectedProfileId || defaultProfileId}
-                                onChange={(id) => {
-                                  // Mirror AgentPicker: switching profile discards
-                                  // any in-flight model/key pick.
-                                  setSelectedProfileId(id);
-                                  setPendingModelOverride(null);
-                                  setPendingKeyOverride(null);
-                                  inputRef.current?.focus();
-                                }}
-                                options={profiles!.map((p) => ({ value: p.id, label: p.name }))}
-                                searchable={(profiles?.length ?? 0) > 6}
-                              />
-                            </div>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => navigate("/agents/gallery")}
-                            style={{
-                              alignSelf: "center", display: "inline-flex", alignItems: "center", gap: 5,
-                              background: "none", border: 0, cursor: "pointer", padding: 0,
-                              fontFamily: "inherit", fontSize: 12.5, color: "var(--vz-muted)",
-                            }}
-                          >
-                            <Sparkles size={13} />
-                            Start from a template
-                          </button>
-                        </div>
+                      {/* With several agents, templates are in the message box's agent list. */}
+                      {!keyMissing && !manyAgents && (
+                        <button
+                          type="button"
+                          onClick={() => navigate("/agents/gallery")}
+                          style={{
+                            display: "inline-flex", alignItems: "center", gap: 5,
+                            background: "none", border: 0, cursor: "pointer", padding: 0,
+                            fontFamily: "inherit", fontSize: 12.5, color: "var(--vz-muted)",
+                          }}
+                        >
+                          <Sparkles size={13} />
+                          Start from a template
+                        </button>
                       )}
                       {/* Suggestion chips moved out of the hero — they now
                           live in a horizontal strip directly above the
@@ -1281,6 +1264,7 @@ export function Workspace() {
                     working={chat.agentStatus.state !== "idle"}
                     containerId={chat.containerId}
                     profileId={activeWorkspace?.profile_id}
+                    agentName={chatAgent?.name}
                     sessionId={activeWorkspaceId}
                   />
                   {/* Live status flows inline at the end of the transcript so it
@@ -1372,7 +1356,7 @@ export function Workspace() {
                           ? (attachableKeyOwned
                               ? `“${attachableKey.name}” isn’t attached to this agent — attach it to continue.`
                               : `“${attachableKey.name}” is shared with you — attach it to this agent to continue.`)
-                          : "No API key configured — add one to continue this conversation."}
+                          : "No API key configured — add one to continue this chat."}
                       </span>
                       <button
                         type="button"
@@ -1531,7 +1515,7 @@ export function Workspace() {
                       if (e.key === "ArrowDown" && navigateHistory("down", e.currentTarget)) { e.preventDefault(); return; }
                     }}
                     onPaste={handlePaste}
-                    placeholder="Message vonzio…"
+                    placeholder={chatAgent ? `Message ${agentLabel(chatAgent.name)}…` : "Message…"}
                     disabled={chat.streaming}
                     rows={1}
                     className="w-full resize-none border-0 bg-transparent text-sm focus:outline-none"
@@ -1676,6 +1660,21 @@ export function Workspace() {
                         line gets its own row (see .vz-composer in primitives.css)
                         so it can never sit on top of Send/Stop. */}
                     <div className="vz-composer__meta">
+                      {/* An agent is chosen before the first message only. */}
+                      {!activeWorkspaceId && manyAgents && (
+                        <AgentPicker
+                          profiles={profiles!}
+                          value={activeProfile?.id ?? ""}
+                          onChange={(id) => {
+                            // Another agent, another model: drop what was picked for this one.
+                            setSelectedProfileId(id);
+                            setPendingModelOverride(null);
+                            setPendingKeyOverride(null);
+                            inputRef.current?.focus();
+                          }}
+                          onBrowseTemplates={() => navigate("/agents/gallery")}
+                        />
+                      )}
                       {activeProfile?.id && (
                         <ModelPicker
                           profileApiKeyId={activeProfile.api_key_id ?? null}

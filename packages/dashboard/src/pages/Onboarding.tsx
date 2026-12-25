@@ -67,7 +67,7 @@ export function Onboarding({ onDone }: { onDone: () => void; ollamaEnabled?: boo
       await createProfile({ name: "default" });
       onDone();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Couldn't set up a workspace to explore.");
+      setError(err instanceof Error ? err.message : "Couldn't set up a chat to explore.");
       setSkipping(false);
     }
   }
@@ -229,7 +229,7 @@ function CredentialStep({
       <span className="vz-eyebrow">Step 1 of 2 — credential</span>
       <h1>Pick a <em>provider.</em></h1>
       <p className="lede">
-        We'll create a default agent so your workspace is ready to chat. You can add more credentials, agents, and integrations later in Settings.
+        We'll create a default agent so you can start chatting. You can add more credentials, agents, and integrations later in Settings.
       </p>
 
       <form className="login-form" onSubmit={onSubmit}>
@@ -448,7 +448,7 @@ function ModelStep({ profileId, onDone }: { profileId: string; onDone: () => voi
       <span className="vz-eyebrow">Step 2 of 2 — default model</span>
       <h1>Pick a <em>model.</em></h1>
       <p className="lede">
-        This is the model your default agent will use. You can switch per-workspace or per-task later.
+        This is the model your default agent will use. You can switch it for any chat later.
       </p>
 
       <form className="login-form" onSubmit={onModelSubmit}>

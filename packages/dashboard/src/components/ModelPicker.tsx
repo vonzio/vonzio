@@ -214,7 +214,7 @@ export function ModelPicker({ profileApiKeyId, profileDefaultModel, value, apiKe
           setOpen((o) => !o);
         }}
         disabled={disabled}
-        title={overridden ? `This conversation: ${chip.title}` : `Agent default: ${chip.title}`}
+        title={overridden ? `This chat: ${chip.title}` : `Agent default: ${chip.title}`}
         style={{
           display: "inline-flex",
           alignItems: "center",

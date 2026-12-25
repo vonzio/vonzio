@@ -158,7 +158,7 @@ function InfoTab({ containerId, containerName, profileName, profileId, modelOver
               onClick={() => window.open(`/preview/${containerId}/${(window as unknown as { __VONZIO_FILE_SERVER_PORT?: number }).__VONZIO_FILE_SERVER_PORT ?? FILE_SERVER_PORT}/`, "_blank", "noopener")}
               className="flex items-center gap-1.5 cursor-pointer"
               style={{ color: "var(--vz-sodium)" }}
-              title="Browse this workspace's files in a new tab"
+              title="Browse this chat's files in a new tab"
             >
               <ExternalLink className="w-3 h-3" />
               <span className="text-xs">Open in browser</span>
@@ -327,7 +327,7 @@ export function RightPanel({
                 className="mb-2"
                 style={{ fontSize: 11, fontFamily: "var(--vz-font-mono)", letterSpacing: "0.08em", textTransform: "uppercase", color: "var(--vz-muted-2)" }}
               >
-                This workspace
+                This chat
               </div>
               <KnowledgeSection scope="workspace" sessionId={workspaceId} />
             </div>

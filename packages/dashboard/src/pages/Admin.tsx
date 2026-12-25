@@ -496,7 +496,7 @@ function UsersTab() {
     const userName = users.find((u) => u.id === userId)?.name ?? "this user";
     setConfirmAction({
       title: "Delete user permanently?",
-      message: `${userName} and all their data (workspaces, profiles, keys) will be permanently deleted. This cannot be undone.`,
+      message: `${userName} and all their data (chats, agents, keys) will be permanently deleted. This cannot be undone.`,
       variant: "danger",
       label: "Delete User",
       action: async () => {

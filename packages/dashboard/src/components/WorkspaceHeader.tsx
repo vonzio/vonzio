@@ -169,8 +169,8 @@ export function WorkspaceHeader({
               onClick={onExpandSidebar}
               className="vz-action-btn"
               style={{ marginLeft: -4 }}
-              title="Show workspace list"
-              aria-label="Show workspace list"
+              title="Show chat list"
+              aria-label="Show chat list"
             >
               <PanelLeftOpen className="w-4 h-4" />
             </button>
@@ -178,11 +178,11 @@ export function WorkspaceHeader({
               type="button"
               onClick={onNewTask}
               className="vz-new-task vz-new-task--bar"
-              title={`New task (${MOD}K)`}
-              aria-label="New task"
+              title={`New chat (${MOD}K)`}
+              aria-label="New chat"
             >
               <span className="vz-new-task__plus"><Plus className="w-3 h-3" strokeWidth={2.5} /></span>
-              <span className="vz-wsh-label">New task</span>
+              <span className="vz-wsh-label">New chat</span>
               <span className="vz-kbd vz-new-task__kbd">{MOD}K</span>
             </button>
           </>
@@ -345,7 +345,7 @@ export function WorkspaceHeader({
             </DropdownMenuItem>
             <DropdownMenuSeparator />
             <DropdownMenuItem onSelect={() => void copyConversation()}>
-              <Copy /> Copy conversation
+              <Copy /> Copy chat
             </DropdownMenuItem>
             <DropdownMenuItem onSelect={() => exportAsMarkdown(messages, workspaceName)}>
               <Download /> Export as Markdown
@@ -382,7 +382,7 @@ export function WorkspaceHeader({
     <Confirm
       open={confirmRestart}
       title="Restart the container?"
-      body="Programs running in it stop. The conversation is kept, and network changes apply. It resumes on your next message."
+      body="Programs running in it stop. The chat is kept, and network changes apply. It resumes on your next message."
       confirmLabel="Restart"
       onConfirm={() => void restart()}
       onCancel={() => setConfirmRestart(false)}
