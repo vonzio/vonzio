@@ -26,6 +26,15 @@ All notable changes to vonzio OSS core are recorded here. Releases are cut as
 
 ### Changed
 
+- **Agents go by their own name.** Replies and the message box name the agent
+  you are talking to. The agent made for you on first use is called vonzio.
+- **Choosing an agent moved into the message box**, beside the model. With one
+  agent there is nothing to choose, so it is not shown.
+- **Environment tab on agents.** Container, network, git access and secrets are
+  together, in place of "Advanced". Limits moved to Overview, platform
+  capabilities to Tools & MCP, and memory to Knowledge.
+- **A conversation is called a chat everywhere.** "New task" is now "New chat",
+  and "workspace" means a chat's files. The API keeps its names.
 - **A calmer chat screen.** The waiting chip counts the time since your message.
   Tool calls can be hidden with the wrench button or ⌘. (Ctrl+.); the chip then
   names the running step. Copy, export, restart and the chat's token total moved
