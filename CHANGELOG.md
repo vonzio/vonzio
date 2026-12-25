@@ -71,6 +71,9 @@ All notable changes to vonzio OSS core are recorded here. Releases are cut as
 
 ### Fixed
 
+- **Files can be attached in agents with Docker access again.** Sending an image
+  in a chat, or uploading to its Files panel, failed with "no such container -
+  Could not find the file".
 - **Newer OpenAI models work with tools again.** OpenAI refuses tools on Chat
   Completions for them and had reworded the message vonzio recognized, so every
   chat failed with "function tools conflict with the default
