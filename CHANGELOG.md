@@ -51,6 +51,11 @@ All notable changes to vonzio OSS core are recorded here. Releases are cut as
 
 ### Fixed
 
+- **The composer works on a phone.** The model picker sat on top of the send
+  button on narrow screens, so tapping Send opened the picker. The model line
+  now has its own row whenever the composer is narrow, buttons are larger to
+  tap, focusing a field no longer zooms the page on iOS, and the start screen
+  no longer runs under the composer.
 - **Search results are shown as a list of links.** The card in the chat showed
   the raw data. It also said "No results" for long results that were cut off
   and for every page the agent fetched.
