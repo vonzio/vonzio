@@ -97,6 +97,9 @@ body {
    viewport — so it degrades cleanly when the Deck/Preview panel splits the
    screen (viewport breakpoints can't see the narrow pane). The root sets
    container-type: inline-size inline. */
+@container (max-width: 720px) {
+  .vz-new-task--bar .vz-new-task__kbd { display: none; }
+}
 @container (max-width: 520px) {
   /* Drop the agent chip, the tool-calls button (also in the menu) and the Deck label. */
   .vz-wsh-profile,

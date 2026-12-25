@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Pencil, PanelRightOpen, PanelRightClose, PanelLeftOpen, SquarePen, Download, EllipsisVertical, Menu, Shield, Copy, Check, RotateCw, WifiOff, Wrench } from "lucide-react";
+import { Pencil, PanelRightOpen, PanelRightClose, PanelLeftOpen, Plus, Download, EllipsisVertical, Menu, Shield, Copy, Check, RotateCw, WifiOff, Wrench } from "lucide-react";
 import { Confirm, Pill } from "@/brand/components.js";
 import { restartWorkspace } from "@/api/client.js";
 import { getWorkspaceHeaderSlots } from "@/registry/index.js";
@@ -177,13 +177,14 @@ export function WorkspaceHeader({
             <button
               type="button"
               onClick={onNewTask}
-              className="vz-action-btn"
+              className="vz-new-task vz-new-task--bar"
               title={`New task (${MOD}K)`}
               aria-label="New task"
             >
-              <SquarePen className="w-4 h-4" />
+              <span className="vz-new-task__plus"><Plus className="w-3 h-3" strokeWidth={2.5} /></span>
+              <span className="vz-wsh-label">New task</span>
+              <span className="vz-kbd vz-new-task__kbd">{MOD}K</span>
             </button>
-            <span aria-hidden="true" style={{ width: 1, height: 16, background: "var(--vz-border)", flexShrink: 0 }} />
           </>
         )}
 

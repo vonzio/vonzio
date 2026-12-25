@@ -31,7 +31,8 @@ All notable changes to vonzio OSS core are recorded here. Releases are cut as
   names the running step. Copy, export, restart and the chat's token total moved
   into a ⋮ menu, and restarting asks first. The quick navigator sits at
   mid-height, away from the message box, and lists your questions on hover.
-  The list of chats starts closed, and stays as you leave it.
+  The list of chats starts closed, with "New task" in the bar, and stays as you
+  leave it.
 - **The Deck stays closed until there is something to see.** It opens by itself
   only when the answer gives the address of a running app, once per port, and
   never on a phone or after you closed it in that chat. Before, it opened on
