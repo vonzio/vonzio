@@ -529,7 +529,6 @@ export function setupWsHandler(
       }
 
       case "session.resume": {
-        connectionManager.subscribeSession(connectionId, msg.session_id);
         // Expired sessions are evicted from the in-memory Map but the
         // DB row persists. Without resurrect here, `registry.get` returns
         // null, the entire `if (session)` block below is skipped, and the
@@ -550,7 +549,9 @@ export function setupWsHandler(
           });
           break;
         }
+        // Only now: a subscriber receives everything the session streams.
         if (session) {
+          connectionManager.subscribeSession(connectionId, msg.session_id);
           if (msg.capabilities?.includes("local-exec")) {
             opts.sessionRegistry.setLocalExec(msg.session_id, { root: msg.local_root ?? "" });
           }

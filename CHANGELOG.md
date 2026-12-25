@@ -91,7 +91,9 @@ All notable changes to vonzio OSS core are recorded here. Releases are cut as
 - Telegram answers are no longer posted twice or mixed with the next one when a
   turn ends, fails or is cancelled while a message is being sent. A stopped turn
   keeps what it wrote.
-- A chat on a shared Telegram bot can only be resumed by its own user.
+- **A chat only opens for its own user.** Someone signed in who knew the id of
+  another user's chat could send it a message or follow its live output. The
+  same check now covers chats resumed on a shared Telegram bot.
 - **No more made-up descriptions of WebP pictures.** With providers behind the
   in-container gateway, formats other than PNG and JPEG were dropped with a
   short note, and the model guessed. Pictures the agent opens itself are

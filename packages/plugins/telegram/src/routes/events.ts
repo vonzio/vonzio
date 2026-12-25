@@ -1913,7 +1913,7 @@ function registerWebhookRoute(server: FastifyInstance, opts: TelegramEventsRoute
     // Users of the platform bot share its bot_user_id, so ownership is checked
     // on the session itself. One that expired comes back.
     const workspace = await sessionRegistry.resurrect(sessionId, integration.user_id);
-    if (!workspace) return false;
+    if (workspace?.user_id !== integration.user_id) return false;
     const { profile_id: profileId, name: title } = workspace;
 
     // Absent when the session was started in the dashboard or in Slack and

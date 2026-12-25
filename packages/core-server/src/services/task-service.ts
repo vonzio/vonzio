@@ -159,6 +159,13 @@ export class TaskService {
     return { task_id: id, status: "queued", created_at: now };
   }
 
+  /** False when the session is another user's. A new id is anyone's to use. */
+  async canUseSession(sessionId: string, userId: string): Promise<boolean> {
+    const [row] = await this.db.select({ user_id: schema.workspaces.user_id }).from(schema.workspaces)
+      .where(eq(schema.workspaces.session_id, sessionId));
+    return !row || row.user_id === userId;
+  }
+
   async get(taskId: string): Promise<Task | null> {
     const rows = await this.db
       .select()

@@ -184,3 +184,12 @@ describe("SessionRegistry idle sweep (#333 pause-on-idle)", () => {
     expect(registry.get("sess_chat")).not.toBeNull(); // chat untouched
   });
 });
+
+describe("SessionRegistry.resurrect ownership", () => {
+  it("returns a live session to its owner only", async () => {
+    const { registry } = makeRegistry();
+    await registry.register("sess_1", "ctr_1", "user_1", "prof_1");
+    expect((await registry.resurrect("sess_1", "user_1"))?.session_id).toBe("sess_1");
+    expect(await registry.resurrect("sess_1", "user_2")).toBeNull();
+  });
+});

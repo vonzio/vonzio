@@ -55,6 +55,12 @@ export const taskRoutes = fp(
         return sendValidationError(reply, parsed.error);
       }
 
+      // The task runs in that session's container, with its files and history.
+      const sessionId = parsed.data.session_id;
+      if (sessionId && !(await taskService.canUseSession(sessionId, request.user.id))) {
+        return reply.code(404).send(errorResponse(ErrorCodes.NOT_FOUND, `Session ${sessionId} not found`));
+      }
+
       try {
         // Same scoping as read/cancel: respects an API token's allow-list AND
         // the active-org filter. undefined = admin in OSS → may use any of

@@ -425,13 +425,16 @@ export class SessionRegistry {
    */
   async resurrect(sessionId: string, userId: string): Promise<Workspace | null> {
     const live = this.sessions.get(sessionId);
-    if (live) return live;
+    if (live) return live.user_id === userId ? live : null;
 
     const rows = await this.db.select().from(schema.workspaces).where(
       and(eq(schema.workspaces.session_id, sessionId), eq(schema.workspaces.user_id, userId)),
     );
     if (rows.length === 0) return null;
     const row = rows[0];
+    // An expiry in the past would let the next sweep drop it again at once.
+    const dayAhead = new Date(Date.now() + 86_400_000).toISOString();
+    const expiresAt = row.expires_at > dayAhead ? row.expires_at : dayAhead;
 
     const session: Workspace = {
       session_id: row.session_id,
@@ -457,7 +460,7 @@ export class SessionRegistry {
       status: "resumable",
       last_active_at: new Date().toISOString(),
       created_at: row.created_at,
-      expires_at: row.expires_at,
+      expires_at: expiresAt,
       // The container will be created fresh by the orchestrator on the
       // first task. The SDK's session storage is on disk inside the
       // container — that's gone with the reaped container. Flag the
@@ -469,7 +472,7 @@ export class SessionRegistry {
     this.sessions.set(sessionId, session);
     await this.db
       .update(schema.workspaces)
-      .set({ status: "resumable", container_id: null, last_active_at: session.last_active_at })
+      .set({ status: "resumable", container_id: null, last_active_at: session.last_active_at, expires_at: expiresAt })
       .where(eq(schema.workspaces.session_id, sessionId));
     this.log.info({ sessionId, userId }, "Expired session resurrected (will replay EventLog on next task)");
     return session;
