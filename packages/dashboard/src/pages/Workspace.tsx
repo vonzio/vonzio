@@ -73,7 +73,7 @@ export function Workspace() {
   const currentUser = useUser();
   const isAdmin = currentUser.role === "admin";
   const { id: routeId } = useParams<{ id: string }>();
-  const { data: profiles, refetch: refetchProfiles } = useApi<ProfileSummary[]>(() => fetchProfiles());
+  const { data: profiles, loading: profilesLoading, refetch: refetchProfiles } = useApi<ProfileSummary[]>(() => fetchProfiles());
 
   // Drop the no-key gating live when a key/profile is added (e.g. via the
   // welcome modal) — without this, profiles stay stale until a full reload.
@@ -410,19 +410,21 @@ export function Workspace() {
 
   const hasApiKey = activeProfile?.api_key_id ? true : false;
   // Only treat "no key" as actionable once profiles have actually loaded —
-  // `profiles` is undefined mid-fetch, which would otherwise flash the
+  // `profiles` is null mid-fetch, which would otherwise flash the
   // add-key CTA + disable the composer for users who DO have a key.
-  const keyMissing = profiles !== undefined && !hasApiKey;
+  const keyMissing = !!profiles && !hasApiKey;
 
   // Keys the user can actually use (own + shared/admin-granted). When the
   // active agent has no key but the user HAS an accessible one (e.g. an admin
   // shared a key with them), we offer a one-click "use this key" instead of
   // forcing them to add their own — the shared key is already usable.
-  const { data: availableApiKeys } = useApi<UserAnthropicKey[]>(() => fetchUserAnthropicKeys());
+  const { data: availableApiKeys, loading: keysLoading } = useApi<UserAnthropicKey[]>(() => fetchUserAnthropicKeys());
   const attachableKey: UserAnthropicKey | undefined =
     keyMissing && activeProfile && !activeProfile.team_owned
       ? (availableApiKeys ?? [])[0]
       : undefined;
+  // Too early to say what a new chat needs: say nothing rather than guess.
+  const settling = profilesLoading || (keyMissing && keysLoading);
   // Distinguish a key the user OWNS from one merely shared with them, so the
   // empty-state copy doesn't tell an owner their own key is "shared with you".
   const attachableKeyOwned = !!attachableKey && attachableKey.user_id === currentUser.id;
@@ -883,7 +885,7 @@ export function Workspace() {
     if (activeWorkspaceId) { setAutoSendText(null); return; }
     // Wait for an agent to resolve: the profile list can read as loaded but
     // empty for a render or two on mount, which used to drop the send.
-    if (profiles === undefined || !autoSendProfileId) return;
+    if (!profiles || !autoSendProfileId) return;
     if (keyMissing) { setAutoSendText(null); return; }
     if (!chat.connected || chat.streaming) return;
     autoSendFiredRef.current = true;
@@ -1167,7 +1169,7 @@ export function Workspace() {
               onDrop={handleDrop}
             >
               {chat.messages.length === 0 ? (
-                <div className="flex flex-col items-center justify-center min-h-full gap-6 px-4">
+                <div className="flex flex-col items-center justify-center min-h-full gap-6 px-4" style={{ visibility: settling ? "hidden" : undefined }}>
                   {!activeWorkspaceId || pendingNew ? (
                     <>
                       {/* Empty state — ready to start */}
@@ -1353,7 +1355,7 @@ export function Workspace() {
                 here); in an existing conversation we show a compact CTA banner
                 in the composer's place. */}
             {keyMissing ? (
-              (!activeWorkspaceId || pendingNew) ? null : (
+              (settling || !activeWorkspaceId || pendingNew) ? null : (
                 <div className="pt-2" style={{ pointerEvents: "auto" }}>
                   <div className="max-w-3xl mx-auto">
                     <div
