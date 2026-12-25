@@ -54,7 +54,7 @@ export class SessionRegistry {
   private pausedAtMs = new Map<string, number>();
   /** Ephemeral, connection-scoped local-exec state (CLI `--local-exec`). NOT
    *  persisted — it's a property of the live WS connection, not the workspace
-   *  row. Set on session.start when the client advertised the capability;
+   *  row. Set on session.start and session.resume when the client advertised the capability;
    *  cleared on session end. `root` is the CLI's cwd label (display only). */
   private localExec = new Map<string, { root: string }>();
 

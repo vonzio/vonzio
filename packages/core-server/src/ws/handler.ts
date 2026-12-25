@@ -551,6 +551,9 @@ export function setupWsHandler(
           break;
         }
         if (session) {
+          if (msg.capabilities?.includes("local-exec")) {
+            opts.sessionRegistry.setLocalExec(msg.session_id, { root: msg.local_root ?? "" });
+          }
           // Wake container if needed (wait for it so we can rewrite URLs in replay)
           let newContainerName: string | null = null;
           if (session.status === "resumable" || !session.container_id) {

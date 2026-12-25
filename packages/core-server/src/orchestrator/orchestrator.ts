@@ -1821,8 +1821,9 @@ export class Orchestrator extends EventEmitter {
     // capability, the agent's file/shell tools run on the USER'S machine via
     // the local-fs MCP, not the container. Inject the server-hosted local-fs
     // MCP (its handlers fan calls out over the session WS) and disable the
-    // built-in Bash/Edit/Write/Read so the agent can't silently touch the
-    // container FS instead. See docs/LOCAL_EXEC.md.
+    // built-in Bash/Edit/Write so the agent can't silently touch the
+    // container FS instead. Read stays: files attached to a message are in the
+    // container, and only Read shows the model an image. See docs/LOCAL_EXEC.md.
     const localExec = task.session_id ? this.deps.sessionRegistry.getLocalExec(task.session_id) : null;
     let disallowedTools: string[] | undefined;
     if (localExec && this.deps.config.internalServerUrl && userId) {
@@ -1838,7 +1839,7 @@ export class Orchestrator extends EventEmitter {
       // Built-ins the local-fs MCP replaces. Disallowing (vs an allowlist) keeps
       // every other tool — Glob/Grep/WebFetch/TodoWrite/MCP — available without
       // enumerating them.
-      disallowedTools = ["Bash", "Edit", "Write", "Read", "MultiEdit", "NotebookEdit"];
+      disallowedTools = ["Bash", "Edit", "Write", "MultiEdit", "NotebookEdit"];
     }
 
     // Plugin-contributed MCP servers (ctx.mcpRegistry). Unlike the built-in
@@ -1899,8 +1900,9 @@ export class Orchestrator extends EventEmitter {
         `\n\n## Local-exec mode\n` +
         `Your file and shell tools run on the USER'S machine` +
         (localExec.root ? ` at \`${localExec.root}\`` : "") +
-        `, OUTSIDE this container's sandbox. The built-in Bash/Read/Edit/Write tools are disabled; ` +
+        `, OUTSIDE this container's sandbox. The built-in Bash/Edit/Write tools are disabled; ` +
         `use \`local_bash\`, \`local_read\`, \`local_write\`, \`local_edit\` instead — they execute on the user's filesystem. ` +
+        `The built-in Read can't see the user's files: use it only for files attached to a message, under \`/workspace/uploads\`. ` +
         `All paths are confined to the project root; the user sees a preview and may reject any call, so explain destructive actions and prefer the smallest change that works.`);
     }
     if (!ahead) this.emit("task:system_prompt", task.id, task.session_id, finishPrompt(systemPrompt));
