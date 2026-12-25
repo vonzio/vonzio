@@ -26,6 +26,10 @@ All notable changes to vonzio OSS core are recorded here. Releases are cut as
 
 ### Changed
 
+- **Attached pictures are part of the message.** The model sees them at once;
+  before, it had to open each one with a tool call first. WebP, GIF, HEIC
+  (iPhone), AVIF, BMP and TIFF are converted to PNG or JPEG, and very large
+  pictures are made smaller. The original stays in `/workspace/uploads`.
 - **The model picker opens on the models you use.** The current model and the
   ones your latest chats ran on come first, each with its key's name. Below,
   each key is one line that unfolds, with dated versions tucked away. Search
@@ -71,6 +75,12 @@ All notable changes to vonzio OSS core are recorded here. Releases are cut as
 
 ### Fixed
 
+- **No more made-up descriptions of WebP pictures.** With providers behind the
+  in-container gateway, formats other than PNG and JPEG were dropped with a
+  short note, and the model guessed. Pictures the agent opens itself are
+  converted too, and a dropped one now says that it can't be seen.
+- **A picture no longer breaks a chat on a text-only model.** Where the provider
+  refuses pictures, the gateway leaves them out and the model is told so.
 - **Agents see the images attached in a `vonzio chat --local` chat.** The tool
   that opens them was off there.
 - **A chat started with `vonzio chat --local` stays local when it is continued**,

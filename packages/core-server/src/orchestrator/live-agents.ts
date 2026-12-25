@@ -79,14 +79,14 @@ class LiveAgent {
 
   /** Relay one turn. With a prompt it is sent first; without, the process was
    *  started with it. Ends at the end of the turn or of the process. */
-  async *turn(prompt?: string): AsyncIterable<AgentMessage> {
+  async *turn(prompt?: string, images?: string[]): AsyncIterable<AgentMessage> {
     this.busy = true;
     let ended = false;
     let answered = false;
     try {
       if (prompt !== undefined) {
         this.inbox = [];
-        this.process.writeLine(JSON.stringify({ prompt }));
+        this.process.writeLine(JSON.stringify({ prompt, images }));
       }
       for (;;) {
         const msg = this.inbox.shift();
@@ -182,7 +182,7 @@ export class LiveAgents {
         const changed = differences(current.spec.fingerprint, spec.fingerprint);
         if (changed.length === 0 && current.holds(payload)) {
           let started = false;
-          for await (const msg of current.turn(payload.prompt)) {
+          for await (const msg of current.turn(payload.prompt, payload.images)) {
             // Refused (project settings changed) or gone before it began: the
             // message was not run, so a new process can take it.
             if (!started && (msg.type === "restart" || msg.type === "exit")) break;
@@ -295,7 +295,7 @@ export function agentFingerprint(
   secrets: string[],
   extra: Record<string, unknown> = {},
 ): Record<string, string> {
-  const { prompt: _p, session_id: _s, resume: _r, attachments: _a, preread: _w, ...fixed } = payload;
+  const { prompt: _p, session_id: _s, resume: _r, attachments: _a, images: _i, preread: _w, ...fixed } = payload;
   const sortedEnv = Object.entries(env ?? {}).sort(([a], [b]) => (a < b ? -1 : 1));
   const parts: Record<string, unknown> = { ...fixed, ...extra, env: sortedEnv };
   const result: Record<string, string> = {};

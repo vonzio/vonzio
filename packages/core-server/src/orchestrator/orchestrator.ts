@@ -2089,6 +2089,7 @@ export class Orchestrator extends EventEmitter {
     // Apply the cross-model replay prefix here (rather than mutating task.prompt
     // upstream) so attachment-handling sees the original user message intact.
     let taskPrompt = crossModelReplay + task.prompt;
+    const images: string[] = [];
     if (task.attachments?.length) {
       const ts = Date.now();
       const uploadDir = `/workspace/uploads/${ts}`;
@@ -2118,6 +2119,8 @@ export class Orchestrator extends EventEmitter {
         // and blocked the turn the whole time).
         archiveFiles.push({ name: baseName, content: Buffer.from(att.data, "base64"), uid: AGENT_UID, gid: AGENT_GID });
         savedFiles.push(`${uploadDir}/${baseName}`);
+        // Browsers other than Safari give iPhone pictures (HEIC) no type.
+        if (supportsImages && (att.media_type.startsWith("image/") || /\.(hei[cf]|avif)$/i.test(baseName))) images.push(`${uploadDir}/${baseName}`);
       }
       await this.deps.containerManager.copyToContainer(containerId, uploadDir, archiveFiles);
 
@@ -2126,9 +2129,14 @@ export class Orchestrator extends EventEmitter {
       const readGuidance = hasPdf
         ? 'Use the Read tool to examine these files. For PDF files, always use the pages parameter (e.g. pages: "1-5") to read a few pages at a time — never read an entire PDF at once.'
         : 'Use the Read tool to examine these files.';
+      // Said this way for containers started on an older agent image too, which
+      // don't put the pictures in the message.
+      const guidance = images.length
+        ? `Pictures are shown in this message: no need to open those you can see.${images.length < savedFiles.length ? ` For the other files: ${readGuidance}` : " Use the Read tool for any you can't see."}`
+        : readGuidance;
       // Append attachments note to the (possibly replay-prefixed) prompt so
       // both branches preserve the cross-model replay block when present.
-      taskPrompt = `${taskPrompt}\n\n[The user attached ${savedFiles.length} file(s) to the workspace:\n  - ${fileList}\n${readGuidance}]`;
+      taskPrompt = `${taskPrompt}\n\n[The user attached ${savedFiles.length} file(s) to the workspace:\n  - ${fileList}\n${guidance}]`;
     }
 
     // On a cross-model switch, force a fresh SDK session — the prior session
@@ -2137,6 +2145,7 @@ export class Orchestrator extends EventEmitter {
     const effectiveSdkSessionId = forceFreshSession ? undefined : sdkSessionId;
     const payload: TaskPayload = {
       prompt: taskPrompt,
+      images: images.length > 0 ? images : undefined,
       allowed_tools: task.allowed_tools,
       disallowed_tools: disallowedTools,
       tools: builtinToolsFor(task.allowed_tools, sdkToolNames),

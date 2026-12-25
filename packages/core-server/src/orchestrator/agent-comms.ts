@@ -88,6 +88,8 @@ export interface TaskPayload {
   model?: string;
   effort?: string;
   attachments?: TaskAttachment[];
+  /** Attached pictures (container paths) the runner shows in the message. */
+  images?: string[];
   /** Started before its first message: have the provider read (and cache) the
    *  fixed part of the prompt meanwhile. */
   preread?: boolean;

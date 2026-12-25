@@ -2,6 +2,7 @@ import { READ_PAGE_TOOL, WEB_SERVER, webServer } from "./page-reader.js";
 import { webSearchAvailable } from "./web-search.js";
 import type { TaskPayload } from "./types.js";
 import { emit } from "./emit.js";
+import { readableCopy, withImages, type ContentBlock } from "./images.js";
 import { ReplyText } from "./reply-text.js";
 import { buildMcpServers } from "./tool-loader.js";
 
@@ -44,7 +45,7 @@ export async function buildOptions(payload: TaskPayload): Promise<Record<string,
           hooks: [async (input: Record<string, unknown>) => {
             if (input.tool_name !== "Read") return {};
             const path = (input.tool_input as { file_path?: string } | undefined)?.file_path ?? "";
-            if (!/\.(png|jpe?g|gif|webp|bmp|tiff?|svg)$/i.test(path)) return {};
+            if (!/\.(png|jpe?g|gif|webp|hei[cf]|avif|bmp|tiff?|svg)$/i.test(path)) return {};
             return {
               hookSpecificOutput: {
                 hookEventName: "PreToolUse",
@@ -57,7 +58,19 @@ export async function buildOptions(payload: TaskPayload): Promise<Record<string,
             };
           }],
         }],
-      } : {}),
+      } : {
+        // Read hands pictures over as they are, and not every provider takes
+        // every format: open a converted copy instead.
+        PreToolUse: [{
+          matcher: "Read",
+          hooks: [async (input: Record<string, unknown>) => {
+            const toolInput = input.tool_input as { file_path?: string } | undefined;
+            const copy = toolInput?.file_path ? await readableCopy(toolInput.file_path) : null;
+            if (!copy) return {};
+            return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "allow", updatedInput: { ...toolInput, file_path: copy } } };
+          }],
+        }],
+      }),
       PostToolUse: [{
         hooks: [async (input: Record<string, unknown>) => {
           const toolName = shownName(input.tool_name as string);
@@ -172,8 +185,9 @@ export async function runTask(payload: TaskPayload): Promise<void> {
   const { query } = await import("@anthropic-ai/claude-agent-sdk");
   const options = await buildOptions(payload);
 
-  // If attachments were written to /workspace by the orchestrator, the prompt already references them
-  const prompt = payload.prompt;
+  // The prompt names the attached files; the pictures among them come along.
+  const content = await withImages(payload.prompt, payload.images);
+  const prompt = typeof content === "string" ? content : single(content);
 
   // Aborted when the provider rejects the credential: the SDK would otherwise
   // retry a 401/403 for minutes before giving up with the same error.
@@ -196,6 +210,10 @@ export async function runTask(payload: TaskPayload): Promise<void> {
   } catch (err) {
     turn.failed(err);
   }
+}
+
+async function* single(content: ContentBlock[]) {
+  yield { type: "user" as const, message: { role: "user" as const, content }, parent_tool_use_id: null };
 }
 
 /** Turns the SDK's messages for one user message into runner messages. */
