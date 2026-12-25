@@ -1,6 +1,6 @@
 import { useState, useCallback, useRef, useEffect, useMemo } from "react";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
-import { Send, Loader2, Paperclip, X, FileText, ChevronDown, Sparkles, Code, MessageSquare, Menu, Key, Square, Target, Bot, Gamepad2, BarChart3, Search, Rocket, Globe, Plus, PanelLeftOpen, Mic, MicOff } from "lucide-react";
+import { Send, Loader2, Paperclip, X, FileText, ChevronDown, Sparkles, Code, MessageSquare, Menu, Key, Square, Target, Bot, Gamepad2, BarChart3, Search, Rocket, Globe, PanelLeftOpen, Mic, MicOff } from "lucide-react";
 import { useUser } from "../contexts/UserContext.js";
 import { useWorkspaces } from "../hooks/useWorkspaces.js";
 import { useWorkspaceChat } from "../hooks/useWorkspaceChat.js";
@@ -201,11 +201,12 @@ export function Workspace() {
     return SIDEBAR_DEFAULT;
   });
 
-  // Whether the workspace-list rail is collapsed (desktop only). When
+  // Whether the workspace-list rail is collapsed (desktop only): it is until
+  // the user opens it, and then stays as they left it. When
   // collapsed the rail (and its resize handle) is removed entirely and the
   // "New task" + expand controls relocate into the workspace header.
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
-    try { return localStorage.getItem("vonzio_sidebar_collapsed") === "1"; } catch { return false; }
+    try { return localStorage.getItem("vonzio_sidebar_collapsed") !== "0"; } catch { return true; }
   });
   const toggleSidebarCollapsed = useCallback(() => {
     setSidebarCollapsed((c) => {
@@ -1147,20 +1148,8 @@ export function Workspace() {
               >
                 {isNarrow ? <Menu className="w-4 h-4" /> : <PanelLeftOpen className="w-4 h-4" />}
               </button>
-              {!isNarrow && sidebarCollapsed && (
-                <button
-                  type="button"
-                  onClick={handleNewTask}
-                  className="vz-action-btn"
-                  aria-label="New task"
-                  title="New task"
-                  style={{ background: "var(--vz-sodium)", color: "#fff" }}
-                >
-                  <Plus className="w-4 h-4" />
-                </button>
-              )}
               <span style={{ fontSize: 13, fontWeight: 600, color: "var(--vz-ink)" }}>
-                {!isNarrow && sidebarCollapsed ? "New" : "Workspaces"}
+                {!isNarrow && sidebarCollapsed ? "New task" : "Workspaces"}
               </span>
             </div>
           )}
