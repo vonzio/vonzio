@@ -1,5 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { Duplex } from "node:stream";
 import type Docker from "dockerode";
+import tar from "tar-stream";
 import type { ContainerManager, ContainerCreateOptions } from "@vonzio/shared";
 import { ContainerPool } from "./pool.js";
 import { DockerManager } from "./docker-manager.js";
@@ -682,3 +684,54 @@ describe("DockerManager createContainer HostConfig (feature 0001)", () => {
   });
 });
 
+describe("DockerManager copyToContainer", () => {
+  function mockExec(exitCode: number, output = "") {
+    const received: Buffer[] = [];
+    const exec = vi.fn(async (_opts: Record<string, any>) => ({
+      start: async () => new Duplex({
+        write(chunk, _enc, done) { received.push(chunk); done(); },
+        final(done) {
+          if (output) {
+            const header = Buffer.alloc(8);
+            header[0] = 2;
+            header.writeUInt32BE(Buffer.byteLength(output), 4);
+            this.push(Buffer.concat([header, Buffer.from(output)]));
+          }
+          this.push(null);
+          done();
+        },
+        read() {},
+      }),
+      inspect: async () => ({ ExitCode: exitCode }),
+    }));
+    const docker = { getContainer: () => ({ exec }) } as unknown as Docker;
+    return { manager: new DockerManager(docker, "img"), exec, received };
+  }
+
+  it("pipes the files into tar inside the container, owned by the given user", async () => {
+    const { manager, exec, received } = mockExec(0);
+    const content = Buffer.alloc(300_000, 7);
+    await manager.copyToContainer("c", "/workspace/uploads/1", [{ name: "a.png", content, uid: 1001, gid: 1001 }]);
+
+    expect(exec.mock.calls[0][0]).toMatchObject({ Cmd: ["tar", "-xf", "-", "-C", "/workspace/uploads/1"], User: "root" });
+    const files: { name: string; uid?: number; content: Buffer }[] = [];
+    const extract = tar.extract();
+    extract.on("entry", (header, stream, next) => {
+      const chunks: Buffer[] = [];
+      stream.on("data", (c: Buffer) => chunks.push(c));
+      stream.on("end", () => { files.push({ name: header.name, uid: header.uid, content: Buffer.concat(chunks) }); next(); });
+    });
+    await new Promise<void>((resolve, reject) => {
+      extract.on("finish", resolve).on("error", reject);
+      extract.end(Buffer.concat(received));
+    });
+    expect(files).toHaveLength(1);
+    expect(files[0]).toMatchObject({ name: "a.png", uid: 1001 });
+    expect(files[0].content.equals(content)).toBe(true);
+  });
+
+  it("fails with tar's own message", async () => {
+    const { manager } = mockExec(2, "tar: /nope: Cannot open: No such file or directory\n");
+    await expect(manager.copyToContainer("c", "/nope", [{ name: "a", content: Buffer.from("x") }])).rejects.toThrow(/Could not copy files to \/nope: tar: \/nope: Cannot open/);
+  });
+});

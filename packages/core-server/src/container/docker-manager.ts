@@ -490,12 +490,11 @@ export class DockerManager implements ContainerManager {
     destDir: string,
     files: { name: string; content: Buffer; mode?: number; uid?: number; gid?: number }[],
   ): Promise<void> {
-    // Build a tar in memory and push it through Docker's archive endpoint
-    // (PUT /containers/{id}/archive). This is a binary bulk transfer — no
-    // base64 inflation, no per-byte exec-stdin overhead — so it's dramatically
-    // faster than `base64 -d > file` for large uploads. uid/gid default to the
-    // caller's value so files land owned by the agent user, not root (Docker
-    // extracts the archive as root).
+    // Pipe a tar into the container: a binary bulk transfer, without base64.
+    // Not Docker's archive endpoint (PUT /containers/{id}/archive): it answers
+    // 404 for every path of a container with a volume on /var/lib/docker, which
+    // is what agents with Docker access have. As root, so that files keep the
+    // uid/gid given here (the agent's, or it couldn't change them).
     const pack = tar.pack();
     for (const f of files) {
       pack.entry(
@@ -504,8 +503,25 @@ export class DockerManager implements ContainerManager {
       );
     }
     pack.finalize();
-    const container = this.docker.getContainer(id);
-    await container.putArchive(pack as unknown as NodeJS.ReadableStream, { path: destDir });
+    const exec = await this.docker.getContainer(id).exec({
+      Cmd: ["tar", "-xf", "-", "-C", destDir],
+      AttachStdin: true,
+      AttachStdout: true,
+      AttachStderr: true,
+      User: "root",
+    });
+    const stream = await exec.start({ hijack: true, stdin: true });
+    // tar exiting early breaks the pipe on both sides, which must not crash us:
+    // its exit code says what happened.
+    stream.on("error", () => { /* handled below */ });
+    pack.on("error", () => { /* handled below */ });
+    pack.pipe(stream);
+    const output: string[] = [];
+    for await (const line of demuxLines(stream)) output.push(line);
+    const { ExitCode } = await exec.inspect();
+    if (ExitCode !== 0) {
+      throw new Error(`Could not copy files to ${destDir}: ${output.join(" ") || `tar exited with ${ExitCode}`}`);
+    }
   }
 
   async resolveContainerId(identifier: string): Promise<string | null> {
