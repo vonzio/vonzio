@@ -31,6 +31,8 @@ describe.skipIf(!url)("Telegram chat, end to end", () => {
   let submitted: Array<{ task_id: string; session_id: string; prompt: string }>;
   let submitError: Error | null;
   let dashboards: Set<string>;
+  /** Sessions the server forgot, as it does a day after they start. */
+  let expired: Map<string, { user_id: string; profile_id: string; name: string; status: string }>;
   let sessions: Map<string, { user_id: string; profile_id: string; name: string; status: string }>;
 
   beforeAll(async () => {
@@ -59,6 +61,7 @@ describe.skipIf(!url)("Telegram chat, end to end", () => {
     submitError = null;
     dashboards = new Set();
     sessions = new Map();
+    expired = new Map();
     events = new EventEmitter();
 
     const http = {
@@ -105,6 +108,12 @@ describe.skipIf(!url)("Telegram chat, end to end", () => {
         register: async (id: string, user_id: string, profile_id: string) => { sessions.set(id, { user_id, profile_id, name: "", status: "active" }); },
         getConnectedSessionIds: () => dashboards,
         extendExpiry: () => {}, setStatus: () => {},
+        resurrect: async (id: string, user_id: string) => {
+          const s = sessions.get(id) ?? expired.get(id);
+          if (s?.user_id !== user_id) return null;
+          sessions.set(id, s);
+          return s;
+        },
       },
       workspaceService: {
         get: (id: string) => sessions.get(id) ?? null,
@@ -216,11 +225,26 @@ describe.skipIf(!url)("Telegram chat, end to end", () => {
     expect((await turn(() => replyTo(500, "Thanks"))).session_id).toBe("dash");
   });
 
+  it("brings back a chat that expired, for a reply and for a notice", async () => {
+    const old = await turn(() => say("/new two days ago"));
+    await done(old, "Old answer");
+    const mine = await turn(() => say("/new now"));
+    await done(mine, "New answer");
+    expired.set(old.session_id, sessions.get(old.session_id)!);
+    sessions.delete(old.session_id);
+    expect((await turn(() => replyTo(idOf("Old answer"), "and?"))).session_id).toBe(old.session_id);
+    await quietSince(600);
+    expired.set("dash", { user_id: "amen", profile_id: "p1", name: "Dash", status: "expired" });
+    await notice("dash", 500);
+    expect((await turn(() => say("Thanks"))).session_id).toBe("dash");
+  });
+
   it("stays in the chat the user chose to keep", async () => {
     const mine = await turn(() => say("/new mine"));
     await done(mine, "Yes");
     await quietSince(600);
     dashboardChat("dash");
+    await notice("dash", 499);
     await notice("dash", 500);
     await pool.query("INSERT INTO telegram_playbook_threads (bot_user_id, chat_id, message_id, session_id, sent_at) VALUES ($1,$2,'500','dash',$3)", [BOT, String(CHAT), new Date().toISOString()]);
     await post({ callback_query: { id: "c", from, message: { message_id: 500, chat, date: 0, text: "Notice" }, data: encodeThreadDismiss("dash") } });
@@ -236,6 +260,7 @@ describe.skipIf(!url)("Telegram chat, end to end", () => {
     await notice("deleted", 501);
     expect((await turn(() => replyTo(500, "hi"))).session_id).toBe(mine.session_id);
     expect((await turn(() => replyTo(501, "hi"))).session_id).toBe(mine.session_id);
+    expect(texts().filter((t) => t.includes("no longer exists")).length).toBe(2);
   });
 
   it("answers in Telegram a turn started there, even with the dashboard open; not the others", async () => {
@@ -253,8 +278,10 @@ describe.skipIf(!url)("Telegram chat, end to end", () => {
     const task = await turn(() => say("/new hello"));
     events.emit("task:token", task.task_id, task.session_id, "Half");
     await vi.waitFor(() => expect(texts()).toContain("Half"), { timeout: 4000 });
+    // In the order the server sends them.
+    events.emit("task:cancelling", task.task_id);
+    events.emit("task:done", task.task_id, task.session_id, { text: "" });
     events.emit("task:cancelled", task.task_id);
-    events.emit("task:done", task.task_id, task.session_id, { text: "Half and more" });
     await vi.waitFor(() => expect(texts()).toContain("Stopped."));
     const next = await turn(() => say("again"));
     await done(next, "Fresh");

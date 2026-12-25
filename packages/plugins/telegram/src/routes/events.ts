@@ -1025,7 +1025,7 @@ function registerWebhookRoute(server: FastifyInstance, opts: TelegramEventsRoute
         ).catch(() => {});
         await telegramService.answerCallbackQuery(cfg.bot_token, cq.id, { text: "Threaded." });
       } else {
-        await keepChat(db, { bot_user_id: cfg.bot_user_id, chat_id: String(chatId) }, messageId);
+        await keepChat(db, { bot_user_id: cfg.bot_user_id, chat_id: String(chatId) }, sessionId);
         await telegramService.editMessageText(
           cfg.bot_token, chatId, messageId,
           (cq.message?.text ?? "") + "\n\n✓ FYI noted.",
@@ -1424,8 +1424,11 @@ function registerWebhookRoute(server: FastifyInstance, opts: TelegramEventsRoute
     if (rows.length === 0) return null;
 
     const sessionId = rows[0].session_id;
-    // For the user-facing 'Ended <title>' message.
-    const priorTitle = workspaceService.get(sessionId)?.name ?? sessionId.slice(0, 8);
+    // For the user-facing 'Ended <title>' message. An expired session is no
+    // longer in memory: use the title it had when it started.
+    const [started] = await db.select({ title: schema.telegramSessions.title }).from(schema.telegramSessions)
+      .where(eq(schema.telegramSessions.session_id, sessionId));
+    const priorTitle = workspaceService.get(sessionId)?.name ?? started?.title ?? sessionId.slice(0, 8);
 
     await db.delete(schema.telegramActiveSessions)
       .where(and(
@@ -1470,11 +1473,9 @@ function registerWebhookRoute(server: FastifyInstance, opts: TelegramEventsRoute
         eq(schema.telegramActiveSessions.chat_id, chatIdStr),
         eq(schema.telegramActiveSessions.tg_user_id, tgUserId),
       )))[0] ?? null;
-    // Null when the session is gone or isn't this user's.
-    const switchTo = async (sessionId: string) => {
-      if (workspaceService.get(sessionId)?.user_id !== integration.user_id) return null;
-      return await resumeSession(integration, cfg, msg.chat.id, tgUserId, sessionId) ? findActive() : null;
-    };
+    // Null when the session was deleted or isn't this user's.
+    const switchTo = async (sessionId: string) =>
+      await resumeSession(integration, cfg, msg.chat.id, tgUserId, sessionId) ? findActive() : null;
 
     // 0) A reply goes to the session of the message it quotes.
     if (msg.reply_to_message) {
@@ -1492,6 +1493,16 @@ function registerWebhookRoute(server: FastifyInstance, opts: TelegramEventsRoute
             isNull(schema.telegramPlaybookThreads.claimed_at),
           ));
         return target;
+      }
+      if (quoted) {
+        await telegramService.sendMessage(cfg.bot_token, {
+          chat_id: chatIdStr,
+          text: active
+            ? "The chat that message came from no longer exists, so this goes to your current one."
+            : "The chat that message came from no longer exists.",
+          disable_notification: true,
+        }).catch(() => {});
+        return active;
       }
     }
 
@@ -1795,8 +1806,9 @@ function registerWebhookRoute(server: FastifyInstance, opts: TelegramEventsRoute
     publishUserMessage(sessionId, text, attachments);
     rememberMessages(cfg, msg.chat.id, sessionId, "user", [msg.message_id]);
     await runTurn(cfg, msg.chat.id, sessionId, async () => {
-      // Wake the container if it's resumable.
-      const session = workspaceService.get(sessionId);
+      // Wake the container if it's resumable. A session that expired comes back
+      // with its name, its settings and what was said.
+      const session = await sessionRegistry.resurrect(sessionId, integration.user_id);
       if (session && session.status === "resumable") {
         sessionRegistry.extendExpiry(sessionId, new Date(Date.now() + 86400 * 1000).toISOString());
         sessionRegistry.setStatus(sessionId, "active");
@@ -1898,37 +1910,19 @@ function registerWebhookRoute(server: FastifyInstance, opts: TelegramEventsRoute
     tgUserId: string,
     sessionId: string,
   ): Promise<boolean> {
-    // First try the telegram_sessions cache (sessions that have already
-    // touched this bot). If absent, fall back to the workspace registry —
-    // the user might be resuming a web/Slack-started session for the
-    // first time through Telegram.
-    // The (bot_user_id, session_id) filter implicitly scopes to the bot's
-    // owner — one Vonzio bot is owned by exactly one user, so a leaked
-    // session_id can't be claimed by a different user's bot. Don't drop
-    // either part of the WHERE without rethinking that invariant.
-    const rows = await db.select().from(schema.telegramSessions)
+    // Users of the platform bot share its bot_user_id, so ownership is checked
+    // on the session itself. One that expired comes back.
+    const workspace = await sessionRegistry.resurrect(sessionId, integration.user_id);
+    if (!workspace) return false;
+    const { profile_id: profileId, name: title } = workspace;
+
+    // Absent when the session was started in the dashboard or in Slack and
+    // comes to Telegram for the first time.
+    const [target] = await db.select().from(schema.telegramSessions)
       .where(and(
         eq(schema.telegramSessions.bot_user_id, cfg.bot_user_id),
         eq(schema.telegramSessions.session_id, sessionId),
       ));
-    let target = rows[0];
-    let profileId: string;
-    let title: string | null = null;
-
-    if (target) {
-      // Users of the platform bot share its bot_user_id.
-      if (target.user_id !== integration.user_id) return false;
-      profileId = target.profile_id;
-      title = target.title;
-    } else {
-      // Cross-source resume: validate ownership against the workspace
-      // registry and lazily create a telegram_sessions row so future
-      // task:done events know which chat to broadcast to.
-      const workspace = workspaceService.get(sessionId);
-      if (!workspace || workspace.user_id !== integration.user_id) return false;
-      profileId = workspace.profile_id;
-      title = workspace.name;
-    }
 
     const now = new Date().toISOString();
     await db.insert(schema.telegramActiveSessions).values({
@@ -2166,11 +2160,14 @@ function setupTelegramRelay(opts: TelegramEventsRoutesOptions, server: FastifyIn
     if (ctx) await createLiveAnswer(opts, server, ctx, sessionId).stop(note);
   });
 
-  sessionEvents.on("task:cancelled", async (taskId) => {
+  // A running task says "cancelling" first, a queued one only "cancelled".
+  const stopped = async (taskId: string) => {
     const answer = endTask(taskId);
     askedTasks.delete(taskId);
     await answer?.stop("Stopped.");
-  });
+  };
+  sessionEvents.on("task:cancelling", stopped);
+  sessionEvents.on("task:cancelled", stopped);
 
   const forget = () => forgetOldMessages(db)
     .catch((err) => server.log.warn({ err }, "Old Telegram messages not removed"));

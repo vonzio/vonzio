@@ -199,6 +199,34 @@ describe("LiveAnswer", () => {
     expect(chat.shown()).toEqual(["<html>Half an ans", "Stopped."]);
   });
 
+  it("keeps what was written when the turn is cut short and returns no text", async () => {
+    const chat = fakeChat();
+    const { answer } = live(chat);
+    answer.push("A long partial answer");
+    await vi.advanceTimersByTimeAsync(3000);
+    await settle(answer.finish(""));
+    expect(chat.shown()).toEqual(["<html>A long partial answer"]);
+  });
+
+  it("still says why it failed after it asked a question", async () => {
+    const chat = fakeChat();
+    const { answer } = live(chat);
+    await settle(answer.stop());
+    await settle(answer.stop("It failed"));
+    expect(chat.shown()).toEqual(["It failed"]);
+  });
+
+  it("does not edit for spaces at the end", async () => {
+    const chat = fakeChat();
+    const { answer } = live(chat);
+    answer.push("Hello");
+    await vi.advanceTimersByTimeAsync(3000);
+    answer.push("\n\n");
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(chat.calls).toEqual(["send: Hello"]);
+    await settle(answer.finish());
+  });
+
   it("leaves nothing behind when it stops before any text", async () => {
     const chat = fakeChat();
     const { answer } = live(chat);

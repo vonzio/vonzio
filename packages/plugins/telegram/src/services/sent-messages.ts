@@ -41,12 +41,13 @@ export async function latestSent(db: Db, chat: TelegramChat, sessionId?: string)
   return rows[0] ?? null;
 }
 
-/** The user turned down answering this notice: only a reply to it goes there now. */
-export async function keepChat(db: Db, chat: TelegramChat, messageId: number): Promise<void> {
+/** The user turned down this session's notices: only a reply to one goes there now. */
+export async function keepChat(db: Db, chat: TelegramChat, sessionId: string): Promise<void> {
   await db.update(sent).set({ kind: "answer" }).where(and(
     eq(sent.bot_user_id, chat.bot_user_id),
     eq(sent.chat_id, chat.chat_id),
-    eq(sent.message_id, String(messageId)),
+    eq(sent.session_id, sessionId),
+    eq(sent.kind, "notice"),
   ));
 }
 

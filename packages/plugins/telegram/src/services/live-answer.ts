@@ -131,7 +131,8 @@ export class LiveAnswer {
   finish(text?: string): Promise<void> {
     if (this.#closed) return this.#queue;
     const last = this.#close();
-    const body = (text ?? last.text).trim();
+    // A turn that was cut short returns no text: keep what it wrote.
+    const body = text?.trim() || last.text.trim();
     // A turn that ends on a tool call returns the block already shown.
     return this.#enqueue("answer", () =>
       !last.text.trim() && body && body === this.#lastLanded
@@ -144,7 +145,10 @@ export class LiveAnswer {
    * What was written stays, followed by `note` if there is one.
    */
   stop(note?: string): Promise<void> {
-    if (this.#closed) return this.#queue;
+    if (this.#closed) {
+      // It asked a question, then failed: that still has to be said.
+      return note ? this.#enqueue("end", () => this.#patiently(() => this.api.send(note))) : this.#queue;
+    }
     const last = this.#close();
     if (last.text.trim()) this.#enqueue("block", () => this.#land(last, last.text));
     return this.#enqueue("end", async () => {
@@ -281,6 +285,8 @@ export class LiveAnswer {
   }
 }
 
-function visible(text: string): string {
+function visible(raw: string): string {
+  // Telegram drops the spaces at the end, and refuses an edit that changes nothing.
+  const text = raw.trimEnd();
   return text.length > VISIBLE_TAIL ? "…" + text.slice(-VISIBLE_TAIL) : text;
 }

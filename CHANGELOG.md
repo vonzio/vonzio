@@ -82,12 +82,15 @@ All notable changes to vonzio OSS core are recorded here. Releases are cut as
   the message it quotes, and the agent reads the quote. A plain message answers
   an agent's notification when your current Telegram chat has been quiet for an
   hour; before, it could land in a chat from months ago.
+- **A chat more than a day old keeps its memory in Telegram.** The agent reads
+  what was said before, and the chat keeps its name and model.
 - **Provider keys no longer go to Anthropic for chat titles.** After a Telegram
   or Slack chat, the agent's key was sent to `api.anthropic.com` whatever its
   provider. If you use those integrations with a key from another provider,
   consider replacing it. Chats renamed by hand also keep their name now.
 - Telegram answers are no longer posted twice or mixed with the next one when a
-  turn ends, fails or is cancelled while a message is being sent.
+  turn ends, fails or is cancelled while a message is being sent. A stopped turn
+  keeps what it wrote.
 - A chat on a shared Telegram bot can only be resumed by its own user.
 - **No more made-up descriptions of WebP pictures.** With providers behind the
   in-container gateway, formats other than PNG and JPEG were dropped with a

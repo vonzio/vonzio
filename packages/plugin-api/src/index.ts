@@ -398,7 +398,9 @@ export interface SessionEvents {
   on(event: "task:ask_user", handler: (taskId: string, sessionId: string | undefined, input: unknown) => void | Promise<void>): void;
   on(event: "task:done", handler: (taskId: string, sessionId: string | undefined, result?: { text?: string }) => void | Promise<void>): void;
   on(event: "task:failed", handler: (taskId: string, sessionId: string | undefined, error?: string) => void | Promise<void>): void;
-  /** The task was cancelled, running or queued. No other terminal event is expected. */
+  /** A running task is about to be stopped. Its own task:done or task:failed may still follow. */
+  on(event: "task:cancelling", handler: (taskId: string) => void | Promise<void>): void;
+  /** The task was cancelled, running or queued. */
   on(event: "task:cancelled", handler: (taskId: string) => void | Promise<void>): void;
   /**
    * Bulk unsubscribe -- called by core during plugin teardown so a
@@ -414,6 +416,7 @@ export type SessionEventName =
   | "task:ask_user"
   | "task:done"
   | "task:failed"
+  | "task:cancelling"
   | "task:cancelled";
 
 /**
@@ -552,6 +555,12 @@ export interface PluginSessionLifecycle {
   ): Promise<{ session_id: string; user_id: string; profile_id: string }>;
   /** Push expiry forward (ISO-8601 timestamp). */
   extendExpiry(sessionId: string, expiresAtIso: string): Promise<void>;
+  /**
+   * Bring back a session that expired, with its settings; the next task
+   * replays the conversation to the agent. Returns the session as it is when
+   * it never expired, and null when it doesn't exist or belongs to someone else.
+   */
+  resurrect(sessionId: string, userId: string): Promise<import("@vonzio/shared").Workspace | null>;
   /** Move the session between status states (e.g. "idle" -> "active"). */
   setStatus(sessionId: string, status: "active" | "resumable" | "idle" | "expired"): Promise<void>;
   /** Set of session_ids the dashboard currently has WS-connected. */
