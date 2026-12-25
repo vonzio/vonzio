@@ -144,6 +144,32 @@ describe("openai mode", () => {
   });
 });
 
+describe("a small model that refuses a request", () => {
+  const modelOf = (call: unknown[]) => JSON.parse((call[1] as { body: string }).body).model;
+  const refuse = (refused: string[]) => vi.fn(async (...args: unknown[]) => refused.includes(modelOf(args))
+    ? new Response('{"error":{"message":"the prompt is longer than the context length"}}', { status: 400 })
+    : new Response(sse(['{"choices":[{"delta":{"content":"Hi"}}]}', '{"choices":[{"delta":{},"finish_reason":"stop"}]}']), { status: 200, headers: { "content-type": "text/event-stream" } }));
+
+  beforeEach(() => { process.env.LLM_GATEWAY_DEFAULT_MODEL = "main"; });
+  afterEach(() => { delete process.env.LLM_GATEWAY_DEFAULT_MODEL; });
+
+  it.each([true, false])("is replaced by the main model (stream: %s)", async (stream) => {
+    const fetchSpy = refuse(["small"]);
+    vi.stubGlobal("fetch", fetchSpy);
+    const res = await post("/v1/messages", { ...ANTHROPIC_REQ, model: "small", stream });
+    expect(res.status).toBe(200);
+    expect(res.text).toContain("Hi");
+    expect(fetchSpy.mock.calls.map(modelOf)).toEqual(["small", "main"]);
+  });
+
+  it("leaves the main model's own errors alone", async () => {
+    const fetchSpy = refuse(["main"]);
+    vi.stubGlobal("fetch", fetchSpy);
+    expect((await post("/v1/messages", { ...ANTHROPIC_REQ, model: "main" })).status).toBe(400);
+    expect(fetchSpy).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("config", () => {
   it("reads the mode, target and raw flag from env with per-mode defaults", () => {
     expect(configFromEnv({ LLM_GATEWAY_MODE: "ollama" })).toMatchObject({ mode: "ollama", target: "https://ollama.com", raw: false });

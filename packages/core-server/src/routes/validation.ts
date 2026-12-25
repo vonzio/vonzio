@@ -95,6 +95,7 @@ export const createProfileSchema = z.object({
   git_provider_id: z.string().optional(),
   git_provider_ids: z.array(z.string()).optional(),
   model: z.string().optional(),
+  small_model: z.string().max(200).nullable().optional(),
   effort: z.enum(["low", "medium", "high", "max"]).optional(),
   container_image: z.string().min(1).optional(),
   container_registry: z.object({

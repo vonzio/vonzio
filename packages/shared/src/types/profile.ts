@@ -219,6 +219,9 @@ export interface Profile {
   git_provider_id?: string; // deprecated
   git_provider_ids: string[];
   model?: string;
+  /** Model for side work such as web page summaries, on the agent's own key.
+   *  Unset = the main model (Haiku on Anthropic keys). */
+  small_model?: string;
   effort?: "low" | "medium" | "high" | "max";
   container_image?: string;
   container_registry?: RegistryConfig;

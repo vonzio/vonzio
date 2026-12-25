@@ -10,9 +10,11 @@ interface Props {
   apiKeyId: string;
   value: string;
   onChange: (value: string) => void;
+  /** Offers an empty choice with this label. */
+  emptyLabel?: string;
 }
 
-export function OllamaModelPicker({ apiKeyId, value, onChange }: Props) {
+export function OllamaModelPicker({ apiKeyId, value, onChange, emptyLabel }: Props) {
   const [models, setModels] = useState<Array<{ id: string; name: string }>>([]);
   const [loading, setLoading] = useState(false);
 
@@ -30,7 +32,7 @@ export function OllamaModelPicker({ apiKeyId, value, onChange }: Props) {
         // Only when the list actually loaded (non-empty) so a transient
         // empty/errored fetch never clobbers a valid selection.
         if (value && res.models.length > 0 && !res.models.some((m) => m.id === value)) {
-          onChange(res.models[0].id);
+          onChange(emptyLabel ? "" : res.models[0].id);
         }
       })
       .catch(() => { if (!cancelled) setModels([]); })
@@ -51,6 +53,7 @@ export function OllamaModelPicker({ apiKeyId, value, onChange }: Props) {
       onChange={onChange}
       placeholder={loading ? "Loading models…" : "Select model"}
       options={[
+        ...(emptyLabel ? [{ value: "", label: emptyLabel }] : []),
         ...orphan,
         ...sortedModels.map((m) => ({ value: m.id, label: m.name })),
       ]}

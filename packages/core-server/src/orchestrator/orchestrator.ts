@@ -20,7 +20,7 @@ import { eq } from "drizzle-orm";
 import { buildPresenceSection, type Presence } from "./presence.js";
 import { builtinToolsFor } from "./agent-tools.js";
 import type { SessionPresenceRegistry } from "../lib/session-presence.js";
-import { resolveTaskModel } from "../lib/model-resolution.js";
+import { resolveSmallModel, resolveTaskModel } from "../lib/model-resolution.js";
 import { NoModelError, isAnthropicProvider, pickDefaultModel } from "../lib/default-model.js";
 import { humanizeProviderError, isAuthFailure, stripSdkErrorPrefix } from "../lib/provider-error.js";
 import { ContainerPool } from "../container/pool.js";
@@ -1635,6 +1635,9 @@ export class Orchestrator extends EventEmitter {
       env.ANTHROPIC_DEFAULT_OPUS_MODEL = model;
       env.LLM_GATEWAY_DEFAULT_MODEL = model;
     }
+    // The SDK does its side work (summarizing fetched pages) on the "haiku" alias.
+    const smallModel = resolveSmallModel(profile);
+    if (smallModel && env) env.ANTHROPIC_DEFAULT_HAIKU_MODEL = smallModel;
     // Per-turn model file for the long-running gateway daemons: their process
     // env is frozen at daemon start, so a mid-session model switch (workspace
     // model_override) would leave the claude-*-substitution stale without it.

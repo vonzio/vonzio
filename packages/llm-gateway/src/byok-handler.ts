@@ -9,7 +9,7 @@ import { chat, type Connection } from "@amenophis1er/byok/core";
 import { accountIdFromJwt, OPENCODE_BASE } from "@amenophis1er/byok/core/auth";
 import { anthropicToChatRequest, type AnthropicRequest } from "./translate.js";
 import { AnthropicStream, errorStatus, foldResult, frame } from "./sse.js";
-import { substituteClaudeModel } from "./model.js";
+import { currentDefaultModel, substituteClaudeModel } from "./model.js";
 import { answerSearch, searchQueryOf, type SearchBackend } from "./web-search.js";
 
 export interface ByokModeOptions {
@@ -140,7 +140,7 @@ export async function handleByok(req: http.IncomingMessage, res: http.ServerResp
     return;
   }
 
-  const model = substituteClaudeModel(body.model);
+  let model = substituteClaudeModel(body.model);
   const request = anthropicToChatRequest(body);
   if (body.tool_choice && body.tool_choice.type !== "auto" && !warnedToolChoice) {
     warnedToolChoice = true;
@@ -154,8 +154,20 @@ export async function handleByok(req: http.IncomingMessage, res: http.ServerResp
   const controller = new AbortController();
   res.on("close", () => { if (!res.writableEnded) controller.abort(); });
 
+  // A side request on the agent's small model that this model can't take (page
+  // too long for it, model removed) goes to the main model instead.
+  const mainModel = currentDefaultModel();
+  const retryOnMain = (error: string | undefined) => {
+    if (!mainModel || model === mainModel || controller.signal.aborted) return false;
+    console.log(`[llm-gateway] '${model}' failed (${turnError(opts, error)}); using '${mainModel}'`);
+    model = mainModel;
+    return true;
+  };
+
   if (!body.stream) {
-    const result = await chat(conn, credential, { ...request, model }, { signal: controller.signal, timeoutMs: TURN_TIMEOUT_MS });
+    const run = () => chat(conn, credential, { ...request, model }, { signal: controller.signal, timeoutMs: TURN_TIMEOUT_MS });
+    let result = await run();
+    if (!result.ok && retryOnMain(result.error)) result = await run();
     if (!result.ok) {
       const message = turnError(opts, result.error);
       const { status, type } = errorStatus(message);
@@ -167,13 +179,14 @@ export async function handleByok(req: http.IncomingMessage, res: http.ServerResp
     return;
   }
 
-  const stream = new AnthropicStream(model, (chunk) => {
+  const newStream = () => new AnthropicStream(model, (chunk) => {
     if (!res.headersSent) {
       res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
     }
     res.write(chunk);
   });
-  const result = await chat(conn, credential, { ...request, model }, {
+  let stream = newStream();
+  const run = () => chat(conn, credential, { ...request, model }, {
     signal: controller.signal,
     timeoutMs: TURN_TIMEOUT_MS,
     onEvent: (event) => {
@@ -181,6 +194,11 @@ export async function handleByok(req: http.IncomingMessage, res: http.ServerResp
       stream.push(event);
     },
   });
+  let result = await run();
+  if (!result.ok && !stream.hasStarted && retryOnMain(result.error)) {
+    stream = newStream();
+    result = await run();
+  }
   if (req.headers[PREREAD_HEADER] && stream.hasStarted && turn === requests) branchCache(conn, credential, { ...request, model });
   if (res.destroyed) return;
   if (!result.ok) {

@@ -32,6 +32,7 @@ export interface CreateProfileInput {
   git_provider_id?: string; // deprecated — single provider
   git_provider_ids?: string[];
   model?: string;
+  small_model?: string | null;
   effort?: "low" | "medium" | "high" | "max";
   container_image?: string;
   container_registry?: RegistryConfig;
@@ -325,6 +326,7 @@ export class ProfileService {
       git_provider_id: input.git_provider_id ?? (input.git_provider_ids?.[0] ?? null),
       git_provider_ids: input.git_provider_ids ?? (input.git_provider_id ? [input.git_provider_id] : []),
       model,
+      small_model: input.small_model || null,
       effort: input.effort ?? null,
       container_image: input.container_image ?? null,
       container_registry: input.container_registry ? this.encryptRegistry(input.container_registry) : null,
@@ -522,6 +524,7 @@ export class ProfileService {
       updates.git_provider_ids = input.git_provider_id ? [input.git_provider_id] : [];
     }
     if (input.model !== undefined) updates.model = input.model || null;
+    if (input.small_model !== undefined) updates.small_model = input.small_model || null;
     if (input.effort !== undefined) updates.effort = input.effort || null;
     if (input.container_image !== undefined) updates.container_image = input.container_image || null;
     if (input.container_registry !== undefined) {
@@ -644,6 +647,7 @@ export class ProfileService {
       git_provider_id: row.git_provider_id ?? undefined,
       git_provider_ids: row.git_provider_ids ?? [],
       model: row.model ?? undefined,
+      small_model: row.small_model ?? undefined,
       effort: (row.effort as Profile["effort"]) ?? undefined,
       container_image: row.container_image ?? undefined,
       container_registry: row.container_registry
