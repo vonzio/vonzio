@@ -89,6 +89,8 @@ All notable changes to vonzio OSS core are recorded here. Releases are cut as
 
 ### Fixed
 
+- **No more "Add an API key" flash.** Opening a chat no longer shows the key
+  screen for a moment while your agents load.
 - **Replying in Telegram continues the right chat.** A reply goes to the chat of
   the message it quotes, and the agent reads the quote. A plain message answers
   an agent's notification when your current Telegram chat has been quiet for an
