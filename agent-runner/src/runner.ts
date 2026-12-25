@@ -1,3 +1,4 @@
+import { READ_PAGE_TOOL, WEB_SERVER, webServer } from "./page-reader.js";
 import { webSearchAvailable } from "./web-search.js";
 import type { TaskPayload } from "./types.js";
 import { emit } from "./emit.js";
@@ -17,9 +18,14 @@ export async function buildOptions(payload: TaskPayload): Promise<Record<string,
   const disallowedTools = [...(payload.disallowed_tools ?? [])];
   if ((!tools || tools.includes("WebSearch")) && !(await webSearchAvailable())) disallowedTools.push("WebSearch");
 
+  // Our page reader stands in for WebFetch wherever an agent may use it.
+  const readsPages = (!tools || tools.includes("WebFetch")) && !disallowedTools.includes("WebFetch");
+  if (!disallowedTools.includes("WebFetch")) disallowedTools.push("WebFetch");
+  const withPageReader = (names: string[]) => names.map((t) => (t === "WebFetch" ? READ_PAGE_TOOL : t));
+
   const options: Record<string, unknown> = {
-    allowedTools: payload.allowed_tools,
-    ...(tools ? { tools } : {}),
+    allowedTools: payload.allowed_tools && withPageReader(payload.allowed_tools),
+    ...(tools ? { tools: tools.filter((t) => t !== "WebFetch") } : {}),
     ...(disallowedTools.length ? { disallowedTools } : {}),
     maxTurns: payload.max_turns ?? 200,
     // Containers are sandboxed in Docker — bypass interactive permission prompts
@@ -54,7 +60,7 @@ export async function buildOptions(payload: TaskPayload): Promise<Record<string,
       } : {}),
       PostToolUse: [{
         hooks: [async (input: Record<string, unknown>) => {
-          const toolName = input.tool_name as string;
+          const toolName = shownName(input.tool_name as string);
           const toolInput = input.tool_input;
           const toolResponse = input.tool_response;
 
@@ -131,12 +137,13 @@ export async function buildOptions(payload: TaskPayload): Promise<Record<string,
     };
   }
 
-  if (mcpServers) {
-    options.mcpServers = mcpServers;
+  if (mcpServers || readsPages) {
+    options.mcpServers = { ...mcpServers, ...(readsPages ? { [WEB_SERVER]: await webServer() } : {}) };
   }
 
   if (payload.agents && Object.keys(payload.agents).length > 0) {
-    options.agents = payload.agents;
+    options.agents = Object.fromEntries(Object.entries(payload.agents).map(([name, a]) =>
+      [name, a.tools ? { ...a, tools: withPageReader(a.tools) } : a]));
     // Ensure Agent tool is allowed when subagents are configured
     if (Array.isArray(options.allowedTools) && !options.allowedTools.includes("Agent")) {
       options.allowedTools = [...options.allowedTools, "Agent"];
@@ -259,7 +266,7 @@ export class TurnReader {
             if (!m.parent_tool_use_id) this.reply.settled();
             emit({
               type: "tool_use",
-              tool: block.name as string,
+              tool: shownName(block.name as string),
               input: (block.input as Record<string, unknown>) ?? {},
             });
           }
@@ -336,6 +343,12 @@ export class TurnReader {
     const total = (m.total_cost_usd as number) ?? 0;
     return Math.max(0, total - this.priorCostUsd);
   }
+}
+
+/** The page reader goes by the name of the tool it replaces, which every chat
+ *  surface already knows how to show. */
+function shownName(tool: string): string {
+  return tool === READ_PAGE_TOOL ? "WebFetch" : tool;
 }
 
 /** Text of an assistant message's text blocks. */

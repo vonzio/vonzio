@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-vi.mock("@anthropic-ai/claude-agent-sdk", () => ({ query: vi.fn() }));
+vi.mock("@anthropic-ai/claude-agent-sdk", () => ({ query: vi.fn(), tool: vi.fn(), createSdkMcpServer: vi.fn(() => ({})) }));
 
 import { query } from "@anthropic-ai/claude-agent-sdk";
 import { projectSettings, runLive } from "./live.js";

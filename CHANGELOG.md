@@ -26,6 +26,14 @@ All notable changes to vonzio OSS core are recorded here. Releases are cut as
 
 ### Changed
 
+- **Agents read web pages with vonzio's own reader.** It takes the place of the
+  SDK's WebFetch, with every provider. It keeps a page's readable text and drops
+  scripts and menus, opens pages built by JavaScript in the container's browser,
+  and reads online PDFs. Pages up to 20,000 characters go to the agent as they
+  are, with no extra model call; that took most of a minute on self-hosted
+  models. For longer ones the agent's small model answers the question, or the
+  agent gets the start, and the whole text is saved to a file it can search.
+  With egress enforcement on, pages are read without the browser.
 - **New chats start faster.** A chat's container may use 2 CPU cores instead of
   half of one (`CONTAINER_CPU_LIMIT_SESSION`), so its agent starts in a fraction
   of the time. With providers behind the in-container gateway, the SDK's notes
