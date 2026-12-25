@@ -71,6 +71,8 @@ All notable changes to vonzio OSS core are recorded here. Releases are cut as
 
 ### Fixed
 
+- **Agents see the images attached in a `vonzio chat --local` chat.** The tool
+  that opens them was off there.
 - **A chat started with `vonzio chat --local` stays local when it is continued**,
   also after the server restarted. Its tools used to move to the workspace's
   container without notice.
