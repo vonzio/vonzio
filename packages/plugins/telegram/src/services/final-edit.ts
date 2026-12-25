@@ -3,7 +3,7 @@ import { stripTelegramHtml } from "./telegram-service.js";
 const MAX_WAIT_S = 30;
 
 /** Seconds Telegram asks us to wait, from "Too Many Requests: retry after 7". */
-function retryAfter(err: unknown): number | null {
+export function retryAfter(err: unknown): number | null {
   const m = /retry after (\d+)/i.exec(err instanceof Error ? err.message : String(err));
   return m ? Number(m[1]) : null;
 }

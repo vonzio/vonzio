@@ -96,3 +96,26 @@ export const telegramSessions = pgTable(
     index("telegram_sessions_chat_idx").on(table.bot_user_id, table.chat_id, table.started_at),
   ],
 );
+
+/**
+ * Which chat (vonzio session) each Telegram message belongs to, so a reply to
+ * a message continues that chat. Kept for 30 days.
+ *
+ * `kind`: "answer" (the agent's reply to a turn), "notice" (sent by the agent
+ * with notify_user) or "user" (the user's own message).
+ */
+export const telegramSentMessages = pgTable(
+  "telegram_sent_messages",
+  {
+    bot_user_id: text("bot_user_id").notNull(),
+    chat_id: text("chat_id").notNull(),
+    message_id: text("message_id").notNull(),
+    session_id: text("session_id").notNull(),
+    kind: text("kind").notNull(),
+    sent_at: text("sent_at").notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.bot_user_id, table.chat_id, table.message_id] }),
+    index("telegram_sent_messages_chat_idx").on(table.bot_user_id, table.chat_id, table.sent_at),
+  ],
+);

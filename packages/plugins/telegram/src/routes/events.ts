@@ -24,7 +24,6 @@ import {
   parseThreadCallback,
   switchedThreadDisclaimer,
   THREAD_CLAIM_WINDOW_MS,
-  anthropicAuthHeaders,
 } from "@vonzio/shared";
 import type { TaskAttachment, Workspace } from "@vonzio/shared";
 import type {
@@ -39,12 +38,20 @@ import type {
   PluginConnectionManager,
   PluginImageRewriter,
   PluginModelList,
-  PluginHttp,
   SessionEvents,
 } from "@vonzio/plugin-api";
 import type { TelegramService } from "../services/telegram-service.js";
 import { toTelegramHtml, chunkMarkdown, stripTelegramHtml } from "../services/telegram-service.js";
-import { editFinal } from "../services/final-edit.js";
+import { LiveAnswer, type RenderedBlock } from "../services/live-answer.js";
+import {
+  forgetOldMessages,
+  keepChat,
+  latestSent,
+  noticeToAnswer,
+  quoteLine,
+  recordSent,
+  sessionOfMessage,
+} from "../services/sent-messages.js";
 import { PlatformBotService } from "../services/platform-bot-service.js";
 import type { TelegramConfig } from "../types.js";
 import { createStrangerCtaGate } from "./stranger-cta.js";
@@ -111,9 +118,6 @@ export interface TelegramEventsRoutesOptions {
   platformBotService: PlatformBotService;
   // Shared cached provider lookup for the /model picker.
   modelListService: PluginModelList;
-  // Audited outbound HTTP (ctx.http). Used for the best-effort
-  // Anthropic title-generation call in setupTelegramRelay.
-  http: PluginHttp;
   // Typed facade over orchestrator's EventEmitter. Backs the 5
   // task:* subscriptions inside setupTelegramRelay; replaces the
   // direct orchestrator.on(...) calls the file used to do.
@@ -168,6 +172,9 @@ interface TelegramMessage {
   // Documents include images sent with "Send as file" mode + PDFs etc.
   document?: TelegramDocument;
   entities?: Array<{ type: string; offset: number; length: number }>;
+  // The message this one replies to, and the part of it the user picked.
+  reply_to_message?: TelegramMessage;
+  quote?: { text: string };
 }
 
 // Telegram caps Bot API getFile downloads at 20 MB. Trying anything bigger
@@ -202,15 +209,18 @@ interface TelegramCallbackQuery {
   data?: string;
 }
 
-// Per-session token + tool buffers, mirroring the Slack relay model.
-const sessionBuffers = new Map<string, { tokens: string[]; toolCalls: string[] }>();
+// The answers being written in Telegram, by task. Only turns the user started
+// from Telegram have one: they reply there even when the dashboard is open on
+// the same session. Every other turn is relayed once, when it is done, and
+// only when no dashboard is open on it.
+const liveAnswers = new Map<string, LiveAnswer>();
 
-// Task ids for turns that were initiated FROM Telegram. The relay normally
-// suppresses outbound when a dashboard WS is live on the session (dedup), but a
-// turn the user typed in Telegram must reply on Telegram regardless of whether
-// they also have the dashboard open. Membership bypasses that gate; the
-// terminal handlers (task:done / task:failed) delete the entry.
-const telegramOriginTasks = new Set<string>();
+// Tasks that are over, so a late event or a slow submit doesn't bring one back.
+const endedTasks = new Set<string>();
+function rememberEnded(taskId: string) {
+  endedTasks.add(taskId);
+  setTimeout(() => endedTasks.delete(taskId), 60 * 60 * 1000).unref?.();
+}
 
 // AskUserQuestion message_id → option labels (to recover label from callback index).
 // Process-local — survives only until restart, which is acceptable for an in-flight question.
@@ -233,8 +243,8 @@ function rememberModelPicker(messageId: number, entry: { sessionId: string; mode
   setTimeout(() => modelPickerMessages.delete(messageId), MODEL_PICKER_TTL_MS).unref?.();
 }
 
-// Sessions awaiting a button click — same pattern as Slack: swallow the fallback text turn.
-const pendingAskSessions = new Set<string>();
+// Tasks that asked the user a question — same pattern as Slack: swallow the fallback text turn.
+const askedTasks = new Set<string>();
 
 // Process-local dedup of recently-seen Telegram update_ids. Telegram
 // retries the same webhook payload every ~60s when we don't 200 ACK,
@@ -284,77 +294,10 @@ function rememberUpdateId(updateId: number) {
   setTimeout(() => seenUpdateIds.delete(updateId), UPDATE_DEDUP_TTL_MS).unref?.();
 }
 
-// Repeated typing-indicator timers per session. Telegram's typing action
-// decays after ~5s, so we re-emit it every 4s while a task is in flight.
-// Cleared on task:done / task:failed / task:ask_user.
-const typingTimers = new Map<string, NodeJS.Timeout>();
-const TYPING_REFRESH_MS = 4000;
-
-// Edit-in-place streaming state per session. On first token we send a
-// placeholder message and remember its id; subsequent tokens accumulate
-// into `rawText` and trigger a throttled editMessageText so one message
-// grows in place rather than a wall of new messages. On task:done the
-// placeholder is edited to the final formatted output (or used as a
-// teaser if the output is too long — see commit 5 for the document path).
-interface StreamingState {
-  messageId: number;
-  rawText: string;
-  lastEditAt: number;
-  pendingEdit: NodeJS.Timeout | null;
-  /** The preview edit being sent, if any; the final edit must come after it. */
-  editing?: Promise<unknown>;
-  botToken: string;
-  chatId: number | string;
-}
-const streamingState = new Map<string, StreamingState>();
-// Trimmed text of the most recently FINALIZED assistant block per session.
-// Used to dedupe the task:done final message when the last block was already
-// finalized by a trailing tool boundary (so result_text == that block).
-const lastFinalizedBlock = new Map<string, string>();
-// Guards a race where two rapid token events both try to create the
-// placeholder message simultaneously and we end up with duplicates.
-const streamInitInFlight = new Set<string>();
-// Text that arrived while that placeholder was being sent.
-const streamInitPending = new Map<string, string>();
-// Telegram allows about 20 messages a minute in a group; edits count too.
-const EDIT_THROTTLE_MS = 3000;
-const STREAM_PLACEHOLDER = "…";
-// Live-stream window — Telegram caps a single message at 4096 chars. We
-// trim from the head when raw text exceeds this so the latest output
-// is always visible. The polished final formatted message replaces it.
-const STREAM_VISIBLE_TAIL = 3500;
 // Threshold above which we ship the body as a .md attachment instead of
 // splitting it into walls of MarkdownV2 messages.
 const LONG_OUTPUT_THRESHOLD = 8000;
 const LONG_OUTPUT_PREVIEW = 1500;
-
-function clearStreamingState(sessionId: string) {
-  const state = streamingState.get(sessionId);
-  if (state?.pendingEdit) clearTimeout(state.pendingEdit);
-  streamingState.delete(sessionId);
-}
-
-function startTypingRefresh(
-  sessionId: string,
-  telegramService: TelegramService,
-  botToken: string,
-  chatId: number | string,
-) {
-  stopTypingRefresh(sessionId);
-  const handle = setInterval(() => {
-    telegramService.sendChatAction(botToken, chatId, "typing").catch(() => {});
-  }, TYPING_REFRESH_MS);
-  handle.unref?.();
-  typingTimers.set(sessionId, handle);
-}
-
-function stopTypingRefresh(sessionId: string) {
-  const handle = typingTimers.get(sessionId);
-  if (handle) {
-    clearInterval(handle);
-    typingTimers.delete(sessionId);
-  }
-}
 
 // Case-insensitive: users naturally type `@DeepResearch` for a slug stored as
 // `deep-research`. We match loosely here and resolve the profile by a
@@ -989,9 +932,11 @@ function registerWebhookRoute(server: FastifyInstance, opts: TelegramEventsRoute
     // auto-claimed by this reply, prefix a one-liner disclaimer so the
     // agent (and the user, when they see the agent's response) know the
     // session switched contexts.
-    const promptText = active.autoClaimedLabel
-      ? `${switchedThreadDisclaimer(active.autoClaimedLabel)}\n\n${promptBody}`
-      : promptBody;
+    const promptText = [
+      active.autoClaimedLabel && switchedThreadDisclaimer(active.autoClaimedLabel),
+      quoteLine(msg),
+      promptBody,
+    ].filter(Boolean).join("\n\n");
     await continueSession(integration, cfg, msg, active, promptText, collected.attachments);
   }
 
@@ -1080,6 +1025,7 @@ function registerWebhookRoute(server: FastifyInstance, opts: TelegramEventsRoute
         ).catch(() => {});
         await telegramService.answerCallbackQuery(cfg.bot_token, cq.id, { text: "Threaded." });
       } else {
+        await keepChat(db, { bot_user_id: cfg.bot_user_id, chat_id: String(chatId) }, messageId);
         await telegramService.editMessageText(
           cfg.bot_token, chatId, messageId,
           (cq.message?.text ?? "") + "\n\n✓ FYI noted.",
@@ -1218,7 +1164,6 @@ function registerWebhookRoute(server: FastifyInstance, opts: TelegramEventsRoute
         answer = cached.options[idx] ?? "skip";
       }
       askMessages.delete(messageId);
-      pendingAskSessions.delete(sessionId);
 
       // Replace the keyboard with the chosen value.
       await telegramService.editMessageText(
@@ -1254,13 +1199,10 @@ function registerWebhookRoute(server: FastifyInstance, opts: TelegramEventsRoute
       }
 
       publishUserMessage(sessionId, answer);
-      sessionBuffers.set(sessionId, { tokens: [], toolCalls: [] });
-      await telegramService.sendChatAction(cfg.bot_token, chatId, "typing");
-      startTypingRefresh(sessionId, telegramService, cfg.bot_token, chatId);
-      await taskService.submit(
+      await runTurn(cfg, chatId, sessionId, () => taskService.submit(
         { mode: "session", prompt: answer, profile_id: profileId, session_id: sessionId },
         [profileId],
-      );
+      ));
       return;
     }
 
@@ -1482,16 +1424,8 @@ function registerWebhookRoute(server: FastifyInstance, opts: TelegramEventsRoute
     if (rows.length === 0) return null;
 
     const sessionId = rows[0].session_id;
-    // Grab the title for the user-facing 'Ended <title>' message before
-    // we mutate. Fall back to a short session id when the workspace
-    // never got named.
-    const titleRows = await db.select({ title: schema.telegramSessions.title })
-      .from(schema.telegramSessions)
-      .where(and(
-        eq(schema.telegramSessions.bot_user_id, cfg.bot_user_id),
-        eq(schema.telegramSessions.session_id, sessionId),
-      ));
-    const priorTitle = titleRows[0]?.title ?? sessionId.slice(0, 8);
+    // For the user-facing 'Ended <title>' message.
+    const priorTitle = workspaceService.get(sessionId)?.name ?? sessionId.slice(0, 8);
 
     await db.delete(schema.telegramActiveSessions)
       .where(and(
@@ -1509,13 +1443,16 @@ function registerWebhookRoute(server: FastifyInstance, opts: TelegramEventsRoute
   }
 
   /**
-   * Resolve which session a plain text message routes to. Order:
+   * Resolve which session a message routes to. Order:
+   *   0. The session of the message it replies to, when it is a reply.
    *   1. Most recent unclaimed + undismissed playbook thread for this
    *      chat within the last 24h (feature #18 default-claim path).
    *      When matched, we claim it server-side and signal to the
    *      caller via `autoClaimedLabel` so the prompt gets a
    *      "[Switched to <label> thread]" disclaimer prefix.
-   *   2. Existing telegram_active_sessions row (the long-standing
+   *   2. The session of an agent's notice, when it is the last thing said here
+   *      and the user has no conversation going (see noticeToAnswer).
+   *   3. Existing telegram_active_sessions row (the long-standing
    *      "whatever you were last talking to" routing).
    */
   async function getActiveSession(
@@ -1525,6 +1462,38 @@ function registerWebhookRoute(server: FastifyInstance, opts: TelegramEventsRoute
   ): Promise<{ session_id: string; profile_id: string; autoClaimedLabel?: string } | null> {
     const tgUserId = String(msg.from?.id ?? msg.chat.id);
     const chatIdStr = String(msg.chat.id);
+
+    const chat = { bot_user_id: cfg.bot_user_id, chat_id: chatIdStr };
+    const findActive = async () => (await db.select().from(schema.telegramActiveSessions)
+      .where(and(
+        eq(schema.telegramActiveSessions.bot_user_id, cfg.bot_user_id),
+        eq(schema.telegramActiveSessions.chat_id, chatIdStr),
+        eq(schema.telegramActiveSessions.tg_user_id, tgUserId),
+      )))[0] ?? null;
+    // Null when the session is gone or isn't this user's.
+    const switchTo = async (sessionId: string) => {
+      if (workspaceService.get(sessionId)?.user_id !== integration.user_id) return null;
+      return await resumeSession(integration, cfg, msg.chat.id, tgUserId, sessionId) ? findActive() : null;
+    };
+
+    // 0) A reply goes to the session of the message it quotes.
+    if (msg.reply_to_message) {
+      const quoted = await sessionOfMessage(db, chat, msg.reply_to_message.message_id);
+      const active = await findActive();
+      const target = quoted && (quoted === active?.session_id ? active : await switchTo(quoted));
+      if (target) {
+        // Its [Reply here] offer is taken: the next message mustn't claim it again.
+        await db.update(schema.telegramPlaybookThreads)
+          .set({ claimed_at: new Date().toISOString() })
+          .where(and(
+            eq(schema.telegramPlaybookThreads.bot_user_id, cfg.bot_user_id),
+            eq(schema.telegramPlaybookThreads.chat_id, chatIdStr),
+            eq(schema.telegramPlaybookThreads.session_id, target.session_id),
+            isNull(schema.telegramPlaybookThreads.claimed_at),
+          ));
+        return target;
+      }
+    }
 
     // 1) Look for a fresh playbook nudge whose thread is still up for grabs.
     // Use a single race-safe UPDATE-RETURNING so two concurrent replies
@@ -1588,14 +1557,29 @@ function registerWebhookRoute(server: FastifyInstance, opts: TelegramEventsRoute
       }
     }
 
-    // 2) Existing routing.
-    const rows = await db.select().from(schema.telegramActiveSessions)
-      .where(and(
-        eq(schema.telegramActiveSessions.bot_user_id, cfg.bot_user_id),
-        eq(schema.telegramActiveSessions.chat_id, chatIdStr),
-        eq(schema.telegramActiveSessions.tg_user_id, tgUserId),
-      ));
-    return rows[0] ?? null;
+    // 2) An agent's notice the user is answering.
+    const active = await findActive();
+    const latest = await latestSent(db, chat);
+    if (latest?.kind === "notice") {
+      const answered = active && await latestSent(db, chat, active.session_id);
+      const noticed = noticeToAnswer(active && {
+        session_id: active.session_id,
+        last_active_at: answered && answered.sent_at > active.last_used_at ? answered.sent_at : active.last_used_at,
+      }, latest);
+      const target = noticed && await switchTo(noticed);
+      if (target) {
+        const name = workspaceService.get(target.session_id)?.name;
+        await telegramService.sendMessage(cfg.bot_token, {
+          chat_id: chatIdStr,
+          text: `Continuing ${name ? `“${name}”` : "the chat that sent the last message"}. /sessions to pick another.`,
+          disable_notification: true,
+        }).catch(() => {});
+        return target;
+      }
+    }
+
+    // 3) Existing routing.
+    return active;
   }
 
   interface StartNewSessionOptions {
@@ -1775,11 +1759,8 @@ function registerWebhookRoute(server: FastifyInstance, opts: TelegramEventsRoute
     if (!prompt) return;
 
     publishUserMessage(sessionId, prompt, attachments);
-    sessionBuffers.set(sessionId, { tokens: [], toolCalls: [] });
-
-    await telegramService.sendChatAction(cfg.bot_token, msg.chat.id, "typing");
-    startTypingRefresh(sessionId, telegramService, cfg.bot_token, msg.chat.id);
-    const submitted = await taskService.submit(
+    rememberMessages(cfg, msg.chat.id, sessionId, "user", [msg.message_id]);
+    await runTurn(cfg, msg.chat.id, sessionId, () => taskService.submit(
       {
         mode: "session",
         prompt,
@@ -1788,8 +1769,7 @@ function registerWebhookRoute(server: FastifyInstance, opts: TelegramEventsRoute
         attachments: attachments.length > 0 ? attachments : undefined,
       },
       [profile.id],
-    );
-    telegramOriginTasks.add(submitted.task_id);
+    ));
   }
 
   async function continueSession(
@@ -1803,17 +1783,6 @@ function registerWebhookRoute(server: FastifyInstance, opts: TelegramEventsRoute
     const sessionId = active.session_id;
     const profileId = active.profile_id;
 
-    // Wake the container if it's resumable.
-    const session = workspaceService.get(sessionId);
-    if (session && session.status === "resumable") {
-      sessionRegistry.extendExpiry(sessionId, new Date(Date.now() + 86400 * 1000).toISOString());
-      sessionRegistry.setStatus(sessionId, "active");
-      const profile = await profileService.getResolved(profileId);
-      if (profile) {
-        await orchestrator.wakeWorkspaceContainer(sessionId, profile);
-      }
-    }
-
     // Bump last_used_at so /sessions shows recency.
     await db.update(schema.telegramActiveSessions)
       .set({ last_used_at: new Date().toISOString() })
@@ -1824,21 +1793,57 @@ function registerWebhookRoute(server: FastifyInstance, opts: TelegramEventsRoute
       ));
 
     publishUserMessage(sessionId, text, attachments);
-    sessionBuffers.set(sessionId, { tokens: [], toolCalls: [] });
+    rememberMessages(cfg, msg.chat.id, sessionId, "user", [msg.message_id]);
+    await runTurn(cfg, msg.chat.id, sessionId, async () => {
+      // Wake the container if it's resumable.
+      const session = workspaceService.get(sessionId);
+      if (session && session.status === "resumable") {
+        sessionRegistry.extendExpiry(sessionId, new Date(Date.now() + 86400 * 1000).toISOString());
+        sessionRegistry.setStatus(sessionId, "active");
+        const profile = await profileService.getResolved(profileId);
+        if (profile) {
+          await orchestrator.wakeWorkspaceContainer(sessionId, profile);
+        }
+      }
+      return taskService.submit(
+        {
+          mode: "session",
+          prompt: text,
+          profile_id: profileId,
+          session_id: sessionId,
+          attachments: attachments.length > 0 ? attachments : undefined,
+        },
+        [profileId],
+      );
+    });
+  }
 
-    await telegramService.sendChatAction(cfg.bot_token, msg.chat.id, "typing");
-    startTypingRefresh(sessionId, telegramService, cfg.bot_token, msg.chat.id);
-    const submitted = await taskService.submit(
-      {
-        mode: "session",
-        prompt: text,
-        profile_id: profileId,
-        session_id: sessionId,
-        attachments: attachments.length > 0 ? attachments : undefined,
-      },
-      [profileId],
-    );
-    telegramOriginTasks.add(submitted.task_id);
+  /** Submit a turn started from Telegram, and show its answer as it comes. */
+  async function runTurn(
+    cfg: TelegramConfig,
+    chatId: number,
+    sessionId: string,
+    submit: () => Promise<{ task_id: string }>,
+  ) {
+    const answer = createLiveAnswer(opts, server, {
+      botToken: cfg.bot_token, botUserId: cfg.bot_user_id, chatId: String(chatId),
+    }, sessionId);
+    answer.start();
+    try {
+      const { task_id } = await submit();
+      // It may be over already: a missing key fails at once.
+      if (endedTasks.has(task_id)) await answer.stop();
+      else liveAnswers.set(task_id, answer);
+    } catch (err) {
+      server.log.error({ err, sessionId }, "Telegram turn could not start");
+      await answer.stop(`⚠️ ${sanitizeTaskErrorForChat(err instanceof Error ? err.message : undefined)}`);
+    }
+  }
+
+  /** Best effort: a lost row only means a reply goes to the active session. */
+  function rememberMessages(cfg: TelegramConfig, chatId: number, sessionId: string, kind: "answer" | "user", ids: number[]) {
+    recordSent(db, { bot_user_id: cfg.bot_user_id, chat_id: String(chatId) }, sessionId, kind, ids)
+      .catch((err) => server.log.warn({ err, sessionId }, "Telegram message not recorded"));
   }
 
   // On resume, replay the last user→assistant exchange so a fresh Telegram chat
@@ -1911,6 +1916,8 @@ function registerWebhookRoute(server: FastifyInstance, opts: TelegramEventsRoute
     let title: string | null = null;
 
     if (target) {
+      // Users of the platform bot share its bot_user_id.
+      if (target.user_id !== integration.user_id) return false;
       profileId = target.profile_id;
       title = target.title;
     } else {
@@ -1980,7 +1987,7 @@ function registerWebhookRoute(server: FastifyInstance, opts: TelegramEventsRoute
 
 // ---- Orchestrator → Telegram relay ----
 function setupTelegramRelay(opts: TelegramEventsRoutesOptions, server: FastifyInstance) {
-  const { orchestrator, db, integrationService, telegramService, profileService, workspaceService, eventLog, imageRewriterService, platformBotService, sessionEvents, http } = opts;
+  const { db, integrationService, telegramService, workspaceService, platformBotService, sessionEvents } = opts;
 
   async function getTelegramContext(sessionId: string) {
     const rows = await db.select().from(schema.telegramSessions)
@@ -2004,6 +2011,7 @@ function setupTelegramRelay(opts: TelegramEventsRoutesOptions, server: FastifyIn
     if (!botToken) return null;
     return {
       botToken,
+      botUserId: mapping.bot_user_id,
       chatId: mapping.chat_id,
       profileId: mapping.profile_id,
       userId: mapping.user_id,
@@ -2054,6 +2062,7 @@ function setupTelegramRelay(opts: TelegramEventsRoutesOptions, server: FastifyIn
     // mint the question straight into the owner's DM with the bot.
     return {
       botToken,
+      botUserId: cfg.bot_user_id,
       chatId: cfg.owner_tg_user_id,
       profileId: workspace.profile_id,
       userId: workspace.user_id,
@@ -2074,162 +2083,34 @@ function setupTelegramRelay(opts: TelegramEventsRoutesOptions, server: FastifyIn
     return opts.sessionRegistry.getConnectedSessionIds().has(sessionId);
   }
 
-  // The dedup gate, but origin-aware: a turn the user initiated FROM Telegram
-  // must always reply on Telegram, even when the dashboard is also open on the
-  // same session. Only dashboard-origin turns get suppressed while a dashboard
-  // WS is live.
-  function suppressForDashboard(sessionId: string, taskId: string): boolean {
-    return dashboardIsLive(sessionId) && !telegramOriginTasks.has(taskId);
+  /** The live answer of a task that just ended, if it has one. */
+  function endTask(taskId: string): LiveAnswer | undefined {
+    const answer = liveAnswers.get(taskId);
+    liveAnswers.delete(taskId);
+    rememberEnded(taskId);
+    return answer;
   }
 
-  sessionEvents.on("task:token", (taskId: string, sessionId: string | undefined, text: string) => {
-    if (!sessionId) return;
-    if (suppressForDashboard(sessionId, taskId)) return; // dashboard-origin turn read in-app, don't echo
-    const buffer = sessionBuffers.get(sessionId);
-    if (!buffer) return;
-    buffer.tokens.push(text);
-    // Drive edit-in-place streaming. Async, fire-and-forget — handler stays
-    // synchronous so the orchestrator's emit isn't blocked.
-    pumpStream(sessionId, text).catch((err) => {
-      server.log.warn({ err, sessionId }, "Telegram stream pump failed");
-    });
-  });
-
-  async function pumpStream(sessionId: string, chunk: string) {
-    // Don't stream while we're awaiting an inline-keyboard answer — that
-    // message is the question and editing it would replace the buttons.
-    if (pendingAskSessions.has(sessionId)) return;
-
-    let state = streamingState.get(sessionId);
-    if (!state) {
-      if (streamInitInFlight.has(sessionId)) {
-        // The placeholder is still being sent: keep this text for when it is.
-        streamInitPending.set(sessionId, (streamInitPending.get(sessionId) ?? "") + chunk);
-        return;
-      }
-      streamInitInFlight.add(sessionId);
-      try {
-        const ctx = await getTelegramContext(sessionId);
-        if (!ctx) return;
-        // Re-check after async — another pump may have lost the race.
-        if (streamingState.has(sessionId)) {
-          streamingState.get(sessionId)!.rawText += chunk + (streamInitPending.get(sessionId) ?? "");
-          scheduleStreamFlush(sessionId);
-          return;
-        }
-        const sent = await telegramService.sendMessage(ctx.botToken, {
-          chat_id: ctx.chatId,
-          text: STREAM_PLACEHOLDER,
-        });
-        state = {
-          messageId: sent.message_id,
-          rawText: chunk + (streamInitPending.get(sessionId) ?? ""),
-          lastEditAt: Date.now(),
-          pendingEdit: null,
-          botToken: ctx.botToken,
-          chatId: ctx.chatId,
-        };
-        streamingState.set(sessionId, state);
-        scheduleStreamFlush(sessionId);
-      } finally {
-        streamInitInFlight.delete(sessionId);
-        streamInitPending.delete(sessionId);
-      }
-      return;
-    }
-
-    state.rawText += chunk;
-    scheduleStreamFlush(sessionId);
-  }
-
-  function scheduleStreamFlush(sessionId: string) {
-    const state = streamingState.get(sessionId);
-    if (!state || state.pendingEdit) return;
-    const elapsed = Date.now() - state.lastEditAt;
-    const delay = Math.max(0, EDIT_THROTTLE_MS - elapsed);
-    state.pendingEdit = setTimeout(() => {
-      flushStream(sessionId).catch(() => {});
-    }, delay);
-    state.pendingEdit.unref?.();
-  }
-
-  async function flushStream(sessionId: string) {
-    const state = streamingState.get(sessionId);
-    if (!state) return;
-    state.pendingEdit = null;
-    state.lastEditAt = Date.now();
-    // Trim to the tail so the latest output is always visible.
-    const display = state.rawText.length > STREAM_VISIBLE_TAIL
-      ? "…" + state.rawText.slice(-STREAM_VISIBLE_TAIL)
-      : state.rawText || STREAM_PLACEHOLDER;
-    // Plain text only — partial tokens are unsafe to apply MarkdownV2 to.
-    state.editing = telegramService.editMessageText(
-      state.botToken, state.chatId, state.messageId, display,
-    ).catch(() => {});
-    await state.editing;
-  }
-
-  // Finalize the current assistant text block: re-render its FULL accumulated
-  // text as formatted HTML into the streaming message (it becomes a permanent,
-  // formatted message) and clear the streaming state so the next tokens start a
-  // fresh message. Called on tool-call boundaries so each assistant block
-  // between tools persists on its own — instead of one ever-edited message that
-  // task:done overwrites with just the final block.
-  async function finalizeStreamBlock(sessionId: string) {
-    const state = streamingState.get(sessionId);
-    if (!state) return;
-    if (state.pendingEdit) clearTimeout(state.pendingEdit);
-    streamingState.delete(sessionId);
-    const rawText = state.rawText.trim();
-    if (!rawText) return; // nothing streamed into this block; leave placeholder as-is
-    lastFinalizedBlock.set(sessionId, rawText);
-    // Strip inline images + sign preview links (cookieless _pvt) for this block.
-    const rewritten = await imageRewriterService.forSession(sessionId, rawText).catch(() => null);
-    const text = rewritten?.textWithoutImages || rawText;
-    const chunks = chunkMarkdown(text, 3800).map((c) => toTelegramHtml(c));
-    await state.editing;
-    const edited = await editFinal(
-      (t, o) => telegramService.editMessageText(state.botToken, state.chatId, state.messageId, t, o),
-      chunks[0],
-    );
-    for (const chunk of edited ? chunks.slice(1) : chunks) {
-      try {
-        await telegramService.sendMessage(state.botToken, {
-          chat_id: state.chatId, text: chunk, parse_mode: "HTML", disable_web_page_preview: true,
-        });
-      } catch {
-        await telegramService.sendMessage(state.botToken, {
-          chat_id: state.chatId, text: stripTelegramHtml(chunk),
-        }).catch(() => {});
-      }
-    }
-  }
-
-  sessionEvents.on("task:tool_use", (taskId: string, sessionId: string | undefined, tool: string) => {
-    if (!sessionId) return;
-    if (suppressForDashboard(sessionId, taskId)) return;
-    const buffer = sessionBuffers.get(sessionId);
-    if (buffer) buffer.toolCalls.push(tool);
-    // A tool call ends the assistant text block before it. Finalize that block
-    // as its own formatted message so it persists; the next tokens open a new
-    // message. Fire-and-forget — the handler stays synchronous.
-    finalizeStreamBlock(sessionId).catch((err) => {
-      server.log.warn({ err, sessionId }, "Telegram block finalize failed");
-    });
-  });
+  sessionEvents.on("task:token", (taskId, _sessionId, text) => liveAnswers.get(taskId)?.push(text));
+  sessionEvents.on("task:tool_use", (taskId, _sessionId, tool) => liveAnswers.get(taskId)?.step(tool));
 
   sessionEvents.on("task:ask_user", async (taskId: string, sessionId: string | undefined, input: unknown) => {
     if (!sessionId) return;
-    if (suppressForDashboard(sessionId, taskId)) return; // dashboard renders its own QuestionPicker
+    const answer = liveAnswers.get(taskId);
+    if (!answer && dashboardIsLive(sessionId)) return; // dashboard renders its own QuestionPicker
+    askedTasks.add(taskId);
     // findAskUserTelegramContext widens beyond getTelegramContext: it
     // also catches dashboard-origin sessions whose owner has a linked
     // Telegram bot. The fallback notification (ask-user-fallback.ts)
     // is a plain text "tap on the shoulder"; THIS path delivers the
     // actual interactive inline-keyboard question.
     const ctx = await findAskUserTelegramContext(sessionId);
-    if (!ctx) return;
-    stopTypingRefresh(sessionId);
-    pendingAskSessions.add(sessionId);
+    if (!ctx) {
+      askedTasks.delete(taskId);
+      return;
+    }
+    // The question comes after what the agent wrote before it.
+    await answer?.stop();
 
     try {
       const inputData = input as Record<string, unknown>;
@@ -2256,245 +2137,111 @@ function setupTelegramRelay(opts: TelegramEventsRoutesOptions, server: FastifyIn
       });
 
       rememberAskMessage(sent.message_id, { sessionId, options: labels });
+      await recordSent(db, { bot_user_id: ctx.botUserId, chat_id: ctx.chatId }, sessionId, "answer", [sent.message_id]);
     } catch (err) {
       server.log.error({ err, sessionId }, "Failed to send AskUser to Telegram");
     }
   });
 
-  sessionEvents.on("task:done", async (taskId: string, sessionId: string | undefined, result?: { text?: string }) => {
-    if (!sessionId) return;
-    stopTypingRefresh(sessionId);
-    const wasTelegramOrigin = telegramOriginTasks.delete(taskId);
-    if (dashboardIsLive(sessionId) && !wasTelegramOrigin) {
-      // Dashboard is reading this session right now. Suppress the
-      // Telegram broadcast — the user is already seeing the result
-      // in-app. Clean up any in-flight streaming state so the next
-      // task (which may fire after they disconnect) starts clean.
-      clearStreamingState(sessionId);
-      sessionBuffers.delete(sessionId);
-      lastFinalizedBlock.delete(sessionId);
-      return;
-    }
+  sessionEvents.on("task:done", async (taskId, sessionId, result) => {
+    if (!sessionId || endedTasks.has(taskId)) return;
+    const answer = endTask(taskId);
+    if (askedTasks.delete(taskId)) return;
+    if (answer) return answer.finish(result?.text);
+    // Someone is reading this session in the dashboard: they have the answer.
+    if (dashboardIsLive(sessionId)) return;
     const ctx = await getTelegramContext(sessionId);
-    if (!ctx) {
-      clearStreamingState(sessionId);
-      lastFinalizedBlock.delete(sessionId);
-      return;
-    }
-
-    const buffer = sessionBuffers.get(sessionId);
-    sessionBuffers.delete(sessionId);
-
-    // Drain any pending stream edit so the polished final output is the
-    // last thing the user sees rather than a half-formatted preview.
-    const stream = streamingState.get(sessionId);
-    if (stream?.pendingEdit) clearTimeout(stream.pendingEdit);
-    streamingState.delete(sessionId);
-    await stream?.editing;
-
-    if (pendingAskSessions.has(sessionId)) {
-      pendingAskSessions.delete(sessionId);
-      return;
-    }
-
-    try {
-      let body = result?.text ?? buffer?.tokens.join("") ?? "";
-      if (!body.trim()) body = "_Agent completed with no text output._";
-
-      // Dedup: if the last assistant block was already finalized by a trailing
-      // tool boundary (so no active stream remains) and the final result_text is
-      // that same block, it's already on screen — don't repost it.
-      const alreadyShown = lastFinalizedBlock.get(sessionId);
-      lastFinalizedBlock.delete(sessionId);
-      if (!stream && alreadyShown && alreadyShown === body.trim()) {
-        generateWorkspaceTitle(sessionId, result?.text).catch(() => {});
-        return;
-      }
-
-      // Tool calls aren't surfaced as their own messages; with per-block
-      // finalization a "Used: …" prefix would also be misattributed to the
-      // final block. Keep the final message clean.
-      const prefix = "";
-
-      // Rewrite agent output: strip inline `![]()` images (queued for sendPhoto
-      // follow-ups) AND sign clickable preview links with the cookieless _pvt
-      // token so the user can open them from Telegram. Always adopt the
-      // rewritten text (not just when images exist) so link-signing applies.
-      const rewriter = await imageRewriterService.forSession(sessionId, body).catch(() => null);
-      const agentImages = rewriter?.images ?? [];
-      if (rewriter) {
-        body = rewriter.textWithoutImages || (agentImages.length > 0 ? "_(image attached)_" : body);
-      }
-
-      // Long-output path: send a short preview + the full text as a .md
-      // attachment. Reading 30 KB diffs as eight MarkdownV2 walls is
-      // unreadable; one document is a click away.
-      if (body.length > LONG_OUTPUT_THRESHOLD) {
-        const preview = body.slice(0, LONG_OUTPUT_PREVIEW).replace(/\s+\S*$/, "");
-        const formattedPreview = toTelegramHtml(prefix + preview + "\n\n…");
-        const filename = `response-${sessionId.slice(0, 8)}.md`;
-        if (stream) {
-          await telegramService.editMessageText(
-            stream.botToken, stream.chatId, stream.messageId, formattedPreview,
-            { parse_mode: "HTML" },
-          ).catch(async () => {
-            await telegramService.editMessageText(
-              stream.botToken, stream.chatId, stream.messageId,
-              stripTelegramHtml(formattedPreview),
-            ).catch(() => {});
-          });
-        } else {
-          await telegramService.sendMessage(ctx.botToken, {
-            chat_id: ctx.chatId,
-            text: formattedPreview,
-            parse_mode: "HTML",
-            disable_web_page_preview: true,
-          }).catch(async () => {
-            await telegramService.sendMessage(ctx.botToken, {
-              chat_id: ctx.chatId,
-              text: stripTelegramHtml(formattedPreview),
-            }).catch(() => {});
-          });
-        }
-        await telegramService.sendDocument(
-          ctx.botToken, ctx.chatId, filename, prefix.replace(/[_*]/g, "") + body,
-          { caption: "Full response" },
-        ).catch((err) => {
-          server.log.error({ err, sessionId }, "Failed to upload response document");
-        });
-        generateWorkspaceTitle(sessionId, result?.text).catch(() => {});
-        return;
-      }
-
-      // Chunk the SOURCE markdown at block boundaries, then render each chunk
-      // to standalone HTML — so a split never cuts inside a tag or code fence.
-      const chunks = chunkMarkdown(prefix + body, 3800).map((c) => toTelegramHtml(c));
-
-      // If a streaming placeholder exists AND the final message fits in
-      // one chunk, edit it in place — the user just sees their growing
-      // message finalize. Otherwise edit the placeholder to the first
-      // chunk and send the rest as new messages.
-      const firstChunk = chunks[0];
-      const restChunks = chunks.slice(1);
-      let editedInPlace = false;
-      if (stream && firstChunk) {
-        editedInPlace = await editFinal(
-          (t, o) => telegramService.editMessageText(stream.botToken, stream.chatId, stream.messageId, t, o),
-          firstChunk,
-        );
-        if (!editedInPlace) server.log.warn({ sessionId }, "Telegram final edit failed, sending a new message");
-      }
-
-      const chunksToSend = editedInPlace ? restChunks : chunks;
-      for (const chunk of chunksToSend) {
-        try {
-          await telegramService.sendMessage(ctx.botToken, {
-            chat_id: ctx.chatId,
-            text: chunk,
-            parse_mode: "HTML",
-            disable_web_page_preview: true,
-          });
-        } catch (err) {
-          // Fallback: if HTML parse fails (bad entities), send as plain text.
-          server.log.warn({ err, sessionId }, "Telegram HTML send failed, retrying as plain text");
-          await telegramService.sendMessage(ctx.botToken, {
-            chat_id: ctx.chatId,
-            text: stripTelegramHtml(chunk),
-          }).catch(() => {});
-        }
-      }
-
-      // Inline images the agent referenced in markdown — Telegram doesn't
-      // render those, so we sendPhoto with the signed URL. Telegram's
-      // servers fetch the URL using the _pvt query param for auth (no
-      // cookie sharing needed).
-      for (const img of agentImages) {
-        try {
-          await telegramService.sendPhoto(ctx.botToken, ctx.chatId, img.url, {
-            caption: img.alt && img.alt !== "image" ? img.alt : undefined,
-          });
-        } catch (err) {
-          server.log.warn({ err, sessionId, url: img.url }, "Telegram sendPhoto failed");
-        }
-      }
-
-      generateWorkspaceTitle(sessionId, result?.text).catch(() => {});
-    } catch (err) {
-      server.log.error({ err, sessionId }, "Failed to send response to Telegram");
-    }
+    if (ctx) await createLiveAnswer(opts, server, ctx, sessionId).finish(result?.text);
   });
 
-  sessionEvents.on("task:failed", async (taskId: string, sessionId: string | undefined, error?: string) => {
-    if (!sessionId) return;
-    stopTypingRefresh(sessionId);
-    clearStreamingState(sessionId);
-    lastFinalizedBlock.delete(sessionId);
-    const wasTelegramOrigin = telegramOriginTasks.delete(taskId);
-    if (dashboardIsLive(sessionId) && !wasTelegramOrigin) {
-      sessionBuffers.delete(sessionId);
-      return;
-    }
-    const ctx = await getTelegramContext(sessionId);
-    if (!ctx) return;
-    sessionBuffers.delete(sessionId);
+  sessionEvents.on("task:failed", async (taskId, sessionId, error) => {
+    if (!sessionId || endedTasks.has(taskId)) return;
+    const answer = endTask(taskId);
+    askedTasks.delete(taskId);
     server.log.error({ taskId, sessionId, error }, "task failed (telegram surface)");
-    try {
-      await telegramService.sendMessage(ctx.botToken, {
-        chat_id: ctx.chatId,
-        text: `⚠️ ${sanitizeTaskErrorForChat(error)}`,
-      });
-    } catch (err) {
-      server.log.error({ err, sessionId }, "Failed to send error to Telegram");
-    }
+    const note = `⚠️ ${sanitizeTaskErrorForChat(error)}`;
+    if (answer) return answer.stop(note);
+    if (dashboardIsLive(sessionId)) return;
+    const ctx = await getTelegramContext(sessionId);
+    if (ctx) await createLiveAnswer(opts, server, ctx, sessionId).stop(note);
   });
 
-  async function generateWorkspaceTitle(sessionId: string, responseText?: string) {
-    if (!responseText) return;
-    const rows = await db.select().from(schema.telegramSessions)
-      .where(eq(schema.telegramSessions.session_id, sessionId));
-    const mapping = rows[0];
-    if (!mapping) return;
+  sessionEvents.on("task:cancelled", async (taskId) => {
+    const answer = endTask(taskId);
+    askedTasks.delete(taskId);
+    await answer?.stop("Stopped.");
+  });
 
-    const events = eventLog.read(sessionId);
-    const userMsg = events.find((e) => e.type === "user_message");
-    if (!userMsg) return;
-    const prompt = (userMsg.data.text as string) ?? "";
+  const forget = () => forgetOldMessages(db)
+    .catch((err) => server.log.warn({ err }, "Old Telegram messages not removed"));
+  void forget();
+  const timer = setInterval(forget, 24 * 60 * 60 * 1000);
+  timer.unref();
+  server.addHook("onClose", async () => clearInterval(timer));
+}
 
-    const resolved = await profileService.getResolved(mapping.profile_id);
-    const apiKey = resolved?.resolved_api_key;
-    if (!apiKey) return;
+/** An answer in one Telegram chat, for one session. */
+function createLiveAnswer(
+  opts: TelegramEventsRoutesOptions,
+  server: FastifyInstance,
+  chat: { botToken: string; botUserId: string; chatId: string },
+  sessionId: string,
+): LiveAnswer {
+  const { telegramService: tg, imageRewriterService } = opts;
+  const { botToken, chatId } = chat;
 
-    try {
-      const res = await http.fetch("https://api.anthropic.com/v1/messages", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          ...anthropicAuthHeaders(resolved?.resolved_provider, apiKey),
-        },
-        body: JSON.stringify({
-          model: "claude-haiku-4-5-20251001",
-          max_tokens: 20,
-          messages: [{
-            role: "user",
-            content: `Generate a very short title (3-6 words, no quotes) for this conversation:\n\nUser: ${prompt.slice(0, 200)}\nAssistant: ${responseText.slice(0, 200)}`,
-          }],
-        }),
-      });
-      if (res.ok) {
-        const data = await res.json() as { content: Array<{ text: string }> };
-        const title = data.content?.[0]?.text?.trim().replace(/^["']|["']$/g, "");
-        if (title && title.length > 0 && title.length < 60) {
-          await workspaceService.update(sessionId, { name: title });
-          await db.update(schema.telegramSessions)
-            .set({ title })
-            .where(and(
-              eq(schema.telegramSessions.bot_user_id, mapping.bot_user_id),
-              eq(schema.telegramSessions.session_id, sessionId),
-            ));
+  async function render(markdown: string): Promise<RenderedBlock> {
+    // Strip inline `![]()` images (sent as photos below) AND sign clickable
+    // preview links with the cookieless _pvt token so the user can open them
+    // from Telegram.
+    const rewritten = await imageRewriterService.forSession(sessionId, markdown).catch(() => null);
+    const images = rewritten?.images ?? [];
+    const body = rewritten?.textWithoutImages || (images.length > 0 ? "_(image attached)_" : markdown);
+
+    // Long output: a short preview + the full text as a .md attachment.
+    // Reading 30 KB diffs as eight walls of messages is unreadable; one
+    // document is a click away.
+    const long = body.length > LONG_OUTPUT_THRESHOLD;
+    // Chunk the SOURCE markdown at block boundaries, then render each chunk
+    // to standalone HTML — so a split never cuts inside a tag or code fence.
+    const chunks = long
+      ? [toTelegramHtml(body.slice(0, LONG_OUTPUT_PREVIEW).replace(/\s+\S*$/, "") + "\n\n…")]
+      : chunkMarkdown(body, 3800).map((c) => toTelegramHtml(c));
+
+    return {
+      chunks,
+      after: async () => {
+        if (long) {
+          await tg.sendDocument(botToken, chatId, `response-${sessionId.slice(0, 8)}.md`, body, { caption: "Full response" })
+            .catch((err) => server.log.error({ err, sessionId }, "Failed to upload response document"));
         }
-      }
-    } catch { /* best-effort */ }
+        // Telegram's servers fetch the signed URL (the _pvt query param is
+        // the auth; no cookie sharing needed).
+        for (const img of images) {
+          await tg.sendPhoto(botToken, chatId, img.url, { caption: img.alt && img.alt !== "image" ? img.alt : undefined })
+            .catch((err) => server.log.warn({ err, sessionId, url: img.url }, "Telegram sendPhoto failed"));
+        }
+      },
+    };
   }
+
+  return new LiveAnswer({
+    send: async (text, o) => (await tg.sendMessage(botToken, {
+      chat_id: chatId,
+      text,
+      disable_web_page_preview: true,
+      ...(o?.html ? { parse_mode: "HTML" as const } : {}),
+      ...(o?.silent ? { disable_notification: true } : {}),
+    })).message_id,
+    edit: (id, text, o) => tg.editMessageText(botToken, chatId, id, text, o?.html ? { parse_mode: "HTML" } : undefined),
+    remove: (id) => tg.deleteMessage(botToken, chatId, id),
+    typing: () => void tg.sendChatAction(botToken, chatId, "typing").catch(() => {}),
+  }, {
+    render,
+    onSent: (ids) => void recordSent(opts.db, { bot_user_id: chat.botUserId, chat_id: chatId }, sessionId, "answer", ids)
+      .catch((err) => server.log.warn({ err, sessionId }, "Telegram message not recorded")),
+    onError: (err, what) => server.log.warn({ err, sessionId, what }, "Telegram answer: a call failed"),
+  });
 }
 
 // ---- Module-level helper ----

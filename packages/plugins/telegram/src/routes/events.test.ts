@@ -1,0 +1,289 @@
+// The whole plugin route file against a real Postgres and a fake Bot API: what
+// a user sees in Telegram, and which chat gets their message.
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import Fastify, { type FastifyInstance } from "fastify";
+import { randomUUID } from "node:crypto";
+import { EventEmitter } from "node:events";
+import { sql } from "drizzle-orm";
+import { drizzle, type NodePgDatabase } from "drizzle-orm/node-postgres";
+import pg from "pg";
+import { encodeThreadDismiss } from "@vonzio/shared";
+import { telegramMigrations } from "../db/migrations.js";
+import { recordSent } from "../services/sent-messages.js";
+import { TelegramService } from "../services/telegram-service.js";
+import { telegramEventsRoutes, type TelegramEventsRoutesOptions } from "./events.js";
+
+const url = process.env.TEST_DATABASE_URL;
+const BOT = "42";
+const CHAT = 7;
+
+describe.skipIf(!url)("Telegram chat, end to end", () => {
+  const schemaName = `tg_test_${process.pid}`;
+  let pool: pg.Pool;
+  let db: NodePgDatabase<Record<string, never>>;
+  let server: FastifyInstance;
+  let events: EventEmitter;
+  let updateId = Date.now();
+  let messageId: number;
+  let messages: Map<number, { text: string; keyboard?: unknown }>;
+  let sent: string[];
+  let hosts: Set<string>;
+  let submitted: Array<{ task_id: string; session_id: string; prompt: string }>;
+  let submitError: Error | null;
+  let dashboards: Set<string>;
+  let sessions: Map<string, { user_id: string; profile_id: string; name: string; status: string }>;
+
+  beforeAll(async () => {
+    const admin = new pg.Client(url);
+    await admin.connect();
+    await admin.query(`CREATE SCHEMA ${schemaName}`);
+    await admin.end();
+    pool = new pg.Pool({ connectionString: url, options: `-c search_path=${schemaName}` });
+    db = drizzle(pool) as unknown as NodePgDatabase<Record<string, never>>;
+    for (const m of telegramMigrations) await db.execute(sql.raw(m.up as string));
+  });
+  afterAll(async () => {
+    await server?.close();
+    await pool.query(`DROP SCHEMA ${schemaName} CASCADE`);
+    await pool.end();
+  });
+
+  beforeEach(async () => {
+    await server?.close();
+    await pool.query("TRUNCATE telegram_active_sessions, telegram_sessions, telegram_playbook_threads, telegram_sent_messages");
+    messageId = 1000;
+    messages = new Map();
+    sent = [];
+    hosts = new Set();
+    submitted = [];
+    submitError = null;
+    dashboards = new Set();
+    sessions = new Map();
+    events = new EventEmitter();
+
+    const http = {
+      fetch: async (target: string, init: { body: string }) => {
+        const u = new URL(target);
+        hosts.add(u.host);
+        const method = u.pathname.split("/").pop()!;
+        const body = JSON.parse(init.body);
+        let result: unknown = true;
+        if (method === "sendMessage") {
+          messages.set(++messageId, { text: body.text, keyboard: body.reply_markup });
+          sent.push(body.text);
+          result = { message_id: messageId };
+        } else if (method === "editMessageText") messages.set(body.message_id, { text: body.text });
+        else if (method === "deleteMessage") messages.delete(body.message_id);
+        return { ok: true, json: async () => ({ ok: true, result }) };
+      },
+    };
+    const integration = {
+      id: "int_1", user_id: "amen", type: "telegram",
+      config: { bot_token: "t", bot_user_id: BOT, webhook_secret: "s", owner_tg_user_id: String(CHAT) },
+    };
+    const profile = { id: "p1", slug: "default", name: "Default", is_default: true };
+    server = Fastify();
+    await server.register(telegramEventsRoutes, {
+      config: { BETTER_AUTH_URL: "https://app.example" },
+      db,
+      integrationService: {
+        findByTypeAndExternalId: async () => structuredClone(integration),
+        listByTypeAndExternalId: async () => [structuredClone(integration)],
+        listByUserAndType: async () => [structuredClone(integration)],
+      },
+      telegramService: new TelegramService(http as never),
+      taskService: {
+        submit: async (t: { session_id: string; prompt: string }) => {
+          if (submitError) throw submitError;
+          const task = { task_id: randomUUID(), session_id: t.session_id, prompt: t.prompt };
+          submitted.push(task);
+          return task;
+        },
+      },
+      profileService: { list: async () => [profile], get: async () => profile, getResolved: async () => profile },
+      sessionRegistry: {
+        register: async (id: string, user_id: string, profile_id: string) => { sessions.set(id, { user_id, profile_id, name: "", status: "active" }); },
+        getConnectedSessionIds: () => dashboards,
+        extendExpiry: () => {}, setStatus: () => {},
+      },
+      workspaceService: {
+        get: (id: string) => sessions.get(id) ?? null,
+        update: async (id: string, u: object) => { Object.assign(sessions.get(id)!, u); },
+      },
+      orchestrator: { wakeWorkspaceContainer: async () => null },
+      eventLog: { append: () => {}, read: () => [] },
+      connectionManager: { sendToSession: () => {} },
+      imageRewriterService: { forSession: async () => null },
+      platformBotService: { getMetadata: () => null, getToken: () => null, getWebhookSecret: () => null },
+      modelListService: {},
+      sessionEvents: events,
+      runForPrincipal: (_p: unknown, fn: () => Promise<unknown>) => fn(),
+    } as unknown as TelegramEventsRoutesOptions);
+  });
+
+  async function post(update: object) {
+    const res = await server.inject({
+      method: "POST", url: `/api/telegram/webhook/${BOT}`,
+      headers: { "x-telegram-bot-api-secret-token": "s" },
+      payload: { update_id: ++updateId, ...update },
+    });
+    expect(res.statusCode).toBe(200);
+  }
+  const from = { id: CHAT };
+  const chat = { id: CHAT, type: "private" };
+  const say = (text: string, extra: object = {}) =>
+    post({ message: { message_id: ++messageId, from, chat, date: 0, text, ...extra } });
+  const replyTo = (id: number, text: string) =>
+    say(text, { reply_to_message: { message_id: id, chat, date: 0, from: { id: 42, is_bot: true }, text: messages.get(id)?.text ?? "old message" } });
+  const nextTask = async () => {
+    const n = submitted.length;
+    return async () => {
+      await vi.waitFor(() => expect(submitted.length).toBe(n + 1), { timeout: 3000 });
+      // The live answer is attached right after the submit.
+      await new Promise((r) => setTimeout(r, 20));
+      return submitted[n];
+    };
+  };
+  async function turn(run: () => Promise<unknown>) {
+    const wait = await nextTask();
+    await run();
+    return wait();
+  }
+  const texts = () => [...messages.values()].map((m) => m.text);
+  const idOf = (text: string) => [...messages].find(([, m]) => m.text === text)![0];
+  const done = async (task: { task_id: string; session_id: string }, text: string) => {
+    events.emit("task:done", task.task_id, task.session_id, { text });
+    await vi.waitFor(() => expect(texts()).toContain(text), { timeout: 3000 });
+    await new Promise((r) => setTimeout(r, 30));
+  };
+  const dashboardChat = (id: string, user_id = "amen") => sessions.set(id, { user_id, profile_id: "p1", name: `Chat ${id}`, status: "active" });
+  const notice = async (session: string, id: number, minutesAgo = 0) => {
+    messages.set(id, { text: `Notice from ${session}` });
+    await recordSent(db, { bot_user_id: BOT, chat_id: String(CHAT) }, session, "notice", [id]);
+    await pool.query("UPDATE telegram_sent_messages SET sent_at = $1 WHERE message_id = $2", [new Date(Date.now() - minutesAgo * 60_000).toISOString(), String(id)]);
+  };
+  const quietSince = async (minutes: number) => {
+    const at = new Date(Date.now() - minutes * 60_000).toISOString();
+    await pool.query("UPDATE telegram_active_sessions SET last_used_at = $1", [at]);
+    await pool.query("UPDATE telegram_sent_messages SET sent_at = $1 WHERE kind <> 'notice'", [at]);
+  };
+
+  it("shows the work at once, then only the answer, and calls nobody but Telegram", async () => {
+    const task = await turn(() => say("/new hello"));
+    await vi.waitFor(() => expect(texts()).toContain("Working on it…"));
+    await done(task, "Hi Amen");
+    expect(texts()).not.toContain("Working on it…");
+    expect([...hosts]).toEqual(["api.telegram.org"]);
+  });
+
+  it("continues the chat of the message a reply quotes, and passes the quote on", async () => {
+    const a = await turn(() => say("/new first"));
+    await done(a, "Answer A");
+    const b = await turn(() => say("/new second"));
+    await done(b, "Answer B");
+    const reply = await turn(() => replyTo(idOf("Answer A"), "fix this"));
+    expect(reply.session_id).toBe(a.session_id);
+    expect(reply.prompt).toBe('[The user is replying to your message: "Answer A"]\n\nfix this');
+    // The chat they moved to is now the active one.
+    await done(reply, "Fixed");
+    expect((await turn(() => say("thanks"))).session_id).toBe(a.session_id);
+  });
+
+  it("sends a plain answer to the chat behind a notice, when the active chat went quiet", async () => {
+    const old = await turn(() => say("/new weeks ago"));
+    await done(old, "Old answer");
+    await quietSince(60 * 24 * 80);
+    dashboardChat("dash");
+    await notice("dash", 500);
+    const task = await turn(() => say("Thanks"));
+    expect(task.session_id).toBe("dash");
+    expect(texts().some((t) => t.startsWith("Continuing “Chat dash”"))).toBe(true);
+    await done(task, "You're welcome");
+  });
+
+  it("does the same with no active chat", async () => {
+    dashboardChat("dash");
+    await notice("dash", 500);
+    expect((await turn(() => say("Thanks"))).session_id).toBe("dash");
+  });
+
+  it("does not take over a conversation under way, but a reply still reaches the notice's chat", async () => {
+    const mine = await turn(() => say("/new working on something"));
+    await done(mine, "Sure");
+    dashboardChat("dash");
+    await notice("dash", 500);
+    expect((await turn(() => say("go on"))).session_id).toBe(mine.session_id);
+    expect((await turn(() => replyTo(500, "Thanks"))).session_id).toBe("dash");
+  });
+
+  it("stays in the chat the user chose to keep", async () => {
+    const mine = await turn(() => say("/new mine"));
+    await done(mine, "Yes");
+    await quietSince(600);
+    dashboardChat("dash");
+    await notice("dash", 500);
+    await pool.query("INSERT INTO telegram_playbook_threads (bot_user_id, chat_id, message_id, session_id, sent_at) VALUES ($1,$2,'500','dash',$3)", [BOT, String(CHAT), new Date().toISOString()]);
+    await post({ callback_query: { id: "c", from, message: { message_id: 500, chat, date: 0, text: "Notice" }, data: encodeThreadDismiss("dash") } });
+    await vi.waitFor(() => expect(texts().some((t) => t.includes("FYI noted"))).toBe(true));
+    expect((await turn(() => say("go on"))).session_id).toBe(mine.session_id);
+  });
+
+  it("never opens another user's chat, or one that was deleted", async () => {
+    const mine = await turn(() => say("/new mine"));
+    await done(mine, "Yes");
+    dashboardChat("theirs", "someone-else");
+    await notice("theirs", 500);
+    await notice("deleted", 501);
+    expect((await turn(() => replyTo(500, "hi"))).session_id).toBe(mine.session_id);
+    expect((await turn(() => replyTo(501, "hi"))).session_id).toBe(mine.session_id);
+  });
+
+  it("answers in Telegram a turn started there, even with the dashboard open; not the others", async () => {
+    const task = await turn(() => say("/new hello"));
+    dashboards.add(task.session_id);
+    await done(task, "Here");
+    events.emit("task:done", "from-dashboard", task.session_id, { text: "Only there" });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(texts()).not.toContain("Only there");
+    dashboards.clear();
+    await done({ task_id: "from-dashboard-2", session_id: task.session_id }, "Closed tab");
+  });
+
+  it("cleans up a cancelled turn, and starts the next one fresh", async () => {
+    const task = await turn(() => say("/new hello"));
+    events.emit("task:token", task.task_id, task.session_id, "Half");
+    await vi.waitFor(() => expect(texts()).toContain("Half"), { timeout: 4000 });
+    events.emit("task:cancelled", task.task_id);
+    events.emit("task:done", task.task_id, task.session_id, { text: "Half and more" });
+    await vi.waitFor(() => expect(texts()).toContain("Stopped."));
+    const next = await turn(() => say("again"));
+    await done(next, "Fresh");
+    expect(texts().filter((t) => t.includes("Half"))).toEqual(["Half"]);
+  });
+
+  it("puts a question under what was written, and keeps its answer in the same chat", async () => {
+    const task = await turn(() => say("/new choose"));
+    events.emit("task:token", task.task_id, task.session_id, "Let me ask.");
+    events.emit("task:tool_use", task.task_id, task.session_id, "AskUserQuestion");
+    events.emit("task:ask_user", task.task_id, task.session_id, { questions: [{ question: "Which one?", options: [{ label: "Red" }, { label: "Blue" }] }] });
+    await vi.waitFor(() => expect(texts()).toContain("Which one?"));
+    expect(texts().slice(-2)).toEqual(["Let me ask.", "Which one?"]);
+    events.emit("task:done", task.task_id, task.session_id, { text: "Waiting for you" });
+    const answer = await turn(() => post({
+      callback_query: { id: "c", from, message: { message_id: idOf("Which one?"), chat, date: 0 }, data: `ask:${task.session_id}:1` },
+    }));
+    expect(answer).toMatchObject({ session_id: task.session_id, prompt: "Blue" });
+    await done(answer, "Blue it is");
+    expect(texts()).not.toContain("Waiting for you");
+  });
+
+  it("says so when a turn fails or cannot start", async () => {
+    const task = await turn(() => say("/new hello"));
+    events.emit("task:failed", task.task_id, task.session_id, "The key was refused");
+    await vi.waitFor(() => expect(texts()).toContain("⚠️ The key was refused"));
+    submitError = new Error("insert into tasks failed");
+    await say("again");
+    await vi.waitFor(() => expect(texts().at(-1)).toMatch(/^⚠️ Something went wrong/));
+    expect(texts()).not.toContain("Working on it…");
+  });
+});

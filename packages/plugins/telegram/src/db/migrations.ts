@@ -63,4 +63,21 @@ const initialSchema: PluginMigration = {
   `,
 };
 
-export const telegramMigrations: PluginMigration[] = [initialSchema];
+/** The chat each Telegram message belongs to, for replies. */
+const sentMessages: PluginMigration = {
+  name: "0002_sent_messages",
+  up: `
+    CREATE TABLE IF NOT EXISTS telegram_sent_messages (
+      bot_user_id TEXT NOT NULL,
+      chat_id TEXT NOT NULL,
+      message_id TEXT NOT NULL,
+      session_id TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      sent_at TEXT NOT NULL,
+      PRIMARY KEY (bot_user_id, chat_id, message_id)
+    );
+    CREATE INDEX IF NOT EXISTS telegram_sent_messages_chat_idx ON telegram_sent_messages(bot_user_id, chat_id, sent_at);
+  `,
+};
+
+export const telegramMigrations: PluginMigration[] = [initialSchema, sentMessages];

@@ -20,7 +20,6 @@ import fp from "fastify-plugin";
 import { eq, and } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import type { Workspace } from "@vonzio/shared";
-import { anthropicAuthHeaders } from "@vonzio/shared";
 import type {
   PluginIntegrationLookup,
   PluginTaskSubmitter,
@@ -32,7 +31,6 @@ import type {
   PluginEventLog,
   PluginImageRewriter,
   PluginModelList,
-  PluginHttp,
   SessionEvents,
 } from "@vonzio/plugin-api";
 import type { SlackService } from "../services/slack-service.js";
@@ -103,9 +101,6 @@ export interface SlackEventsRoutesOptions {
   runForPrincipal: <T>(principal: { userId: string }, fn: () => Promise<T>) => Promise<T>;
   imageRewriterService: PluginImageRewriter;
   modelListService: PluginModelList;
-  // Audited outbound HTTP (ctx.http). Used for the best-effort
-  // Anthropic title-generation call in generateWorkspaceTitle.
-  http: PluginHttp;
   // Typed facade over orchestrator's EventEmitter (Phase 3D.1a/#76).
   // Replaces the direct orchestrator.on(...) calls the file used to
   // do; same 5 task:* event names.
@@ -752,7 +747,7 @@ function setupSlackRelay(
   opts: SlackEventsRoutesOptions,
   server: FastifyInstance,
 ) {
-  const { orchestrator, db, integrationService, slackService, profileService, workspaceService, eventLog, imageRewriterService, sessionEvents, http } = opts;
+  const { db, integrationService, slackService, imageRewriterService, sessionEvents } = opts;
 
   // Helper: get Slack context for a session
   async function getSlackContext(sessionId: string) {
@@ -907,54 +902,10 @@ function setupSlackRelay(
         });
       }
 
-      // Generate a proper title for the workspace
-      generateWorkspaceTitle(sessionId, result?.text).catch(() => {});
     } catch (err) {
       server.log.error({ err, sessionId }, "Failed to send response to Slack");
     }
   });
-
-  async function generateWorkspaceTitle(sessionId: string, responseText?: string) {
-    if (!responseText) return;
-    const mappings = await db.select().from(schema.slackThreadMappings)
-      .where(eq(schema.slackThreadMappings.session_id, sessionId));
-    const mapping = mappings[0];
-    if (!mapping) return;
-
-    const events = eventLog.read(sessionId);
-    const userMsg = events.find((e) => e.type === "user_message");
-    if (!userMsg) return;
-    const prompt = (userMsg.data.text as string) ?? "";
-
-    const resolved = await profileService.getResolved(mapping.profile_id);
-    const apiKey = resolved?.resolved_api_key;
-    if (!apiKey) return;
-
-    try {
-      const res = await http.fetch("https://api.anthropic.com/v1/messages", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          ...anthropicAuthHeaders(resolved?.resolved_provider, apiKey),
-        },
-        body: JSON.stringify({
-          model: "claude-haiku-4-5-20251001",
-          max_tokens: 20,
-          messages: [{
-            role: "user",
-            content: `Generate a very short title (3-6 words, no quotes) for this conversation:\n\nUser: ${prompt.slice(0, 200)}\nAssistant: ${responseText.slice(0, 200)}`,
-          }],
-        }),
-      });
-      if (res.ok) {
-        const data = await res.json() as { content: Array<{ text: string }> };
-        const title = data.content?.[0]?.text?.trim().replace(/^["']|["']$/g, "");
-        if (title && title.length > 0 && title.length < 60) {
-          await workspaceService.update(sessionId, { name: title });
-        }
-      }
-    } catch { /* title generation is best-effort */ }
-  }
 
   // Send errors to Slack
   sessionEvents.on("task:failed", async (_taskId: string, sessionId: string | undefined, error?: string) => {

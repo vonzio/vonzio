@@ -7,7 +7,7 @@
 // instead of raw SQL -- the queries are typed end-to-end and
 // refactors to the schema are caught at compile time.
 
-import { eq, isNotNull } from "drizzle-orm";
+import { eq, isNotNull, like } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import type {
   PluginContext,
@@ -77,6 +77,12 @@ export function buildTelegramPresenceProvider(ctx: PluginContext): SessionPresen
         .where(isNotNull(telegramPlaybookThreads.claimed_at));
       const ids = new Set<string>();
       for (const row of rows) ids.add(row.session_id);
+      // And those they continued by answering one of its messages.
+      const continued = await db
+        .select({ session_id: telegramSessions.session_id })
+        .from(telegramSessions)
+        .where(like(telegramSessions.session_id, "pb-%"));
+      for (const row of continued) ids.add(row.session_id);
       return ids;
     },
 

@@ -398,6 +398,8 @@ export interface SessionEvents {
   on(event: "task:ask_user", handler: (taskId: string, sessionId: string | undefined, input: unknown) => void | Promise<void>): void;
   on(event: "task:done", handler: (taskId: string, sessionId: string | undefined, result?: { text?: string }) => void | Promise<void>): void;
   on(event: "task:failed", handler: (taskId: string, sessionId: string | undefined, error?: string) => void | Promise<void>): void;
+  /** The task was cancelled, running or queued. No other terminal event is expected. */
+  on(event: "task:cancelled", handler: (taskId: string) => void | Promise<void>): void;
   /**
    * Bulk unsubscribe -- called by core during plugin teardown so a
    * reloaded plugin doesn't double up subscriptions. Plugins normally
@@ -411,7 +413,8 @@ export type SessionEventName =
   | "task:tool_use"
   | "task:ask_user"
   | "task:done"
-  | "task:failed";
+  | "task:failed"
+  | "task:cancelled";
 
 /**
  * Agent-facing description of one chat surface. Surfaced verbatim in
