@@ -85,6 +85,12 @@ export function credentialOf(req: http.IncomingMessage): string {
 
 let warnedToolChoice = false;
 
+/** Newer OpenAI models take tools on the Responses API only, and say so in a
+ *  400 to Chat Completions whose wording changes: any that names the other API
+ *  counts. Per model, learned from its first refusal. */
+const responsesModels = new Set<string>();
+const NAMES_RESPONSES = /^HTTP 400\b[^]*\/v1\/responses\b/i;
+
 /** Marks the agent's request that only has the model read its instructions. */
 export const PREREAD_HEADER = "x-vonzio-preread";
 const PREREAD_PROMPT = /Reply with OK\.$/;
@@ -146,7 +152,10 @@ export async function handleByok(req: http.IncomingMessage, res: http.ServerResp
     warnedToolChoice = true;
     console.log(`[llm-gateway] tool_choice '${body.tool_choice.type}' is not forwarded; the model chooses`);
   }
-  const conn = connectionFor(opts, credential);
+  const conn = () => ({
+    ...connectionFor(opts, credential),
+    ...(opts.mode === "openai" && model && responsesModels.has(model) ? { protocol: "responses" as const } : {}),
+  });
   const turn = ++requests;
   branching?.abort();
 
@@ -164,9 +173,16 @@ export async function handleByok(req: http.IncomingMessage, res: http.ServerResp
     return true;
   };
 
+  const retryOnResponses = (error: string | undefined) => {
+    if (opts.mode !== "openai" || !model || responsesModels.has(model) || !NAMES_RESPONSES.test(error ?? "") || controller.signal.aborted) return false;
+    responsesModels.add(model);
+    return true;
+  };
+
   if (!body.stream) {
-    const run = () => chat(conn, credential, { ...request, model }, { signal: controller.signal, timeoutMs: TURN_TIMEOUT_MS });
+    const run = () => chat(conn(), credential, { ...request, model }, { signal: controller.signal, timeoutMs: TURN_TIMEOUT_MS });
     let result = await run();
+    if (!result.ok && retryOnResponses(result.error)) result = await run();
     if (!result.ok && retryOnMain(result.error)) result = await run();
     if (!result.ok) {
       const message = turnError(opts, result.error);
@@ -186,7 +202,7 @@ export async function handleByok(req: http.IncomingMessage, res: http.ServerResp
     res.write(chunk);
   });
   let stream = newStream();
-  const run = () => chat(conn, credential, { ...request, model }, {
+  const run = () => chat(conn(), credential, { ...request, model }, {
     signal: controller.signal,
     timeoutMs: TURN_TIMEOUT_MS,
     onEvent: (event) => {
@@ -195,11 +211,15 @@ export async function handleByok(req: http.IncomingMessage, res: http.ServerResp
     },
   });
   let result = await run();
+  if (!result.ok && !stream.hasStarted && retryOnResponses(result.error)) {
+    stream = newStream();
+    result = await run();
+  }
   if (!result.ok && !stream.hasStarted && retryOnMain(result.error)) {
     stream = newStream();
     result = await run();
   }
-  if (req.headers[PREREAD_HEADER] && stream.hasStarted && turn === requests) branchCache(conn, credential, { ...request, model });
+  if (req.headers[PREREAD_HEADER] && stream.hasStarted && turn === requests) branchCache(conn(), credential, { ...request, model });
   if (res.destroyed) return;
   if (!result.ok) {
     const message = turnError(opts, result.error);
