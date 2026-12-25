@@ -7,7 +7,7 @@
 import type http from "node:http";
 import { chat, type Connection } from "@amenophis1er/byok/core";
 import { accountIdFromJwt, OPENCODE_BASE } from "@amenophis1er/byok/core/auth";
-import { anthropicToChatRequest, type AnthropicRequest } from "./translate.js";
+import { anthropicToChatRequest, joinUserMessages, type AnthropicRequest } from "./translate.js";
 import { AnthropicStream, errorStatus, foldResult, frame } from "./sse.js";
 import { currentDefaultModel, substituteClaudeModel } from "./model.js";
 import { answerSearch, searchQueryOf, type SearchBackend } from "./web-search.js";
@@ -93,24 +93,32 @@ const NAMES_RESPONSES = /^HTTP 400\b[^]*\/v1\/responses\b/i;
 
 /** Marks the agent's request that only has the model read its instructions. */
 export const PREREAD_HEADER = "x-vonzio-preread";
-const PREREAD_PROMPT = /Reply with OK\.$/;
+const PREREAD_PROMPT = "Reply with OK.";
+const PREREAD_TIMEOUT_MS = 2 * 60_000;
 
-/** Counts model requests, to notice one that came in meanwhile. */
-let requests = 0;
-let branching: AbortController | null = null;
+/** The read-ahead under way, and whether the agent has asked anything yet. */
+let preread: { model: string | undefined; done: Promise<unknown>; abort(): void } | null = null;
+let asked = false;
 
-/** Local model servers can only go back to certain points of what they read,
- *  and they add one where two prompts part. A second prompt that differs only
- *  in the user's words puts one right before them. Any other request stops it. */
-function branchCache(conn: Connection, credential: string, request: Parameters<typeof chat>[2]): void {
-  const last = request.messages.at(-1);
-  if (last?.role !== "user" || typeof last.content !== "string" || !PREREAD_PROMPT.test(last.content)) return;
-  const messages = [...request.messages.slice(0, -1), { ...last, content: last.content.replace(PREREAD_PROMPT, "Hello") }];
+/** Some chat templates refuse two user messages in a row (Mistral's and
+ *  Gemma's say that roles must alternate). Learned from the first refusal. */
+let joinUsers = false;
+const ALTERNATE = /\balternat/i;
+
+/** Has the model read everything that comes before the user's words, and
+ *  nothing else: the first message then carries on right where this ended. It
+ *  runs to its end even if the agent hangs up, as a model server may keep
+ *  nothing of a prompt it was stopped in. */
+async function readAhead(conn: Connection, credential: string, request: Parameters<typeof chat>[2]): Promise<void> {
+  const messages = [...request.messages];
+  if (messages.length > 1 && messages.at(-1)?.role === "user" && messages.at(-1)?.content === PREREAD_PROMPT) messages.pop();
   const controller = new AbortController();
-  branching = controller;
-  void chat(conn, credential, { ...request, messages }, { signal: controller.signal, timeoutMs: TURN_TIMEOUT_MS })
-    .catch(() => { /* only a head start */ })
-    .finally(() => { if (branching === controller) branching = null; });
+  const done = chat(conn, credential, { ...request, messages, maxTokens: 1 }, { signal: controller.signal, timeoutMs: PREREAD_TIMEOUT_MS })
+    .catch(() => { /* only a head start */ });
+  const current = { model: request.model, done, abort: () => controller.abort() };
+  preread = current;
+  await done;
+  if (preread === current) preread = null;
 }
 
 export async function handleByok(req: http.IncomingMessage, res: http.ServerResponse, opts: ByokModeOptions, search: SearchBackend | null = null): Promise<void> {
@@ -148,6 +156,7 @@ export async function handleByok(req: http.IncomingMessage, res: http.ServerResp
 
   let model = substituteClaudeModel(body.model);
   const request = anthropicToChatRequest(body);
+  if (joinUsers) request.messages = joinUserMessages(request.messages);
   if (body.tool_choice && body.tool_choice.type !== "auto" && !warnedToolChoice) {
     warnedToolChoice = true;
     console.log(`[llm-gateway] tool_choice '${body.tool_choice.type}' is not forwarded; the model chooses`);
@@ -156,8 +165,22 @@ export async function handleByok(req: http.IncomingMessage, res: http.ServerResp
     ...connectionFor(opts, credential),
     ...(opts.mode === "openai" && model && responsesModels.has(model) ? { protocol: "responses" as const } : {}),
   });
-  const turn = ++requests;
-  branching?.abort();
+
+  if (req.headers[PREREAD_HEADER]) {
+    if (!asked) await readAhead(conn(), credential, { ...request, model });
+    if (res.destroyed) return;
+    // What the model said doesn't matter, and an error would only be retried.
+    const stream = new AnthropicStream(model, (chunk) => res.write(chunk));
+    res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache" });
+    stream.end({ ok: true, text: "OK" });
+    res.end();
+    return;
+  }
+  asked = true;
+  // Started now, it would read everything again next to the read-ahead.
+  if (preread && preread.model === model) await preread.done;
+  else preread?.abort();
+  if (res.destroyed) return;
 
   // The client went away: stop the model (the sink's throw fails the turn).
   const controller = new AbortController();
@@ -179,10 +202,17 @@ export async function handleByok(req: http.IncomingMessage, res: http.ServerResp
     return true;
   };
 
+  const retryJoined = (error: string | undefined) => {
+    if (joinUsers || !ALTERNATE.test(error ?? "") || controller.signal.aborted) return false;
+    joinUsers = true;
+    request.messages = joinUserMessages(request.messages);
+    return true;
+  };
+
   if (!body.stream) {
     const run = () => chat(conn(), credential, { ...request, model }, { signal: controller.signal, timeoutMs: TURN_TIMEOUT_MS });
     let result = await run();
-    if (!result.ok && retryOnResponses(result.error)) result = await run();
+    if (!result.ok && (retryOnResponses(result.error) || retryJoined(result.error))) result = await run();
     if (!result.ok && retryOnMain(result.error)) result = await run();
     if (!result.ok) {
       const message = turnError(opts, result.error);
@@ -211,7 +241,7 @@ export async function handleByok(req: http.IncomingMessage, res: http.ServerResp
     },
   });
   let result = await run();
-  if (!result.ok && !stream.hasStarted && retryOnResponses(result.error)) {
+  if (!result.ok && !stream.hasStarted && (retryOnResponses(result.error) || retryJoined(result.error))) {
     stream = newStream();
     result = await run();
   }
@@ -219,7 +249,6 @@ export async function handleByok(req: http.IncomingMessage, res: http.ServerResp
     stream = newStream();
     result = await run();
   }
-  if (req.headers[PREREAD_HEADER] && stream.hasStarted && turn === requests) branchCache(conn(), credential, { ...request, model });
   if (res.destroyed) return;
   if (!result.ok) {
     const message = turnError(opts, result.error);

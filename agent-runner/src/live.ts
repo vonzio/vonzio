@@ -50,7 +50,8 @@ export async function runLive(payload: TaskPayload, lines: AsyncIterator<string>
           return 0;
         }
       }
-      // Whatever it has read by now is cached; the message reads the rest itself.
+      // Its session only: the gateway lets the model finish reading, and has the
+      // message wait for that instead of starting over.
       preread?.stop();
       const outcome = await agent.run(prompt);
       prompt = undefined;
