@@ -30,6 +30,7 @@ All notable changes to vonzio OSS core are recorded here. Releases are cut as
   ones your latest chats ran on come first, each with its key's name. Below,
   each key is one line that unfolds, with dated versions tucked away. Search
   also finds a key by its name, so "openai mini" works.
+  The button names an OpenAI-compatible key by its own name.
 - **Tool calls fold into one line.** A run of them shows as a single line, such
   as "Read 3 pages, searched files", with the time it took. It says what is
   running while the agent works, and unfolds into the calls. Failed calls stay
