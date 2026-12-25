@@ -3,6 +3,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { emit } from "./emit.js";
+import { withImages, type ContentBlock } from "./images.js";
 import { TurnReader, buildOptions } from "./runner.js";
 import type { TaskPayload } from "./types.js";
 
@@ -12,7 +13,7 @@ import type { TaskPayload } from "./types.js";
  * its next message costs milliseconds.
  *
  * stdin: the opening payload (with or without a first `prompt`), then one
- * `{"prompt": …}` line per message. stdout: the usual messages, and `turn_end`
+ * `{"prompt": …}` line per message, with `images` when it has some. stdout: the usual messages, and `turn_end`
  * after each turn. The process leaves on its own whenever carrying on could
  * differ from a fresh start: the server then starts a new one and resumes.
  */
@@ -33,14 +34,14 @@ export async function runLive(payload: TaskPayload, lines: AsyncIterator<string>
   const preread = payload.preread && !payload.prompt ? startPreread(query, payload) : null;
 
   try {
-    let prompt = payload.prompt || undefined;
+    let message: UserMessage | undefined = payload.prompt ? { prompt: payload.prompt, images: payload.images } : undefined;
     for (;;) {
-      if (prompt === undefined) {
+      if (message === undefined) {
         const line = await firstOf(lines.next(), agent.ended, sleep(IDLE_EXIT_MS));
         // Closed by the server, died, started talking by itself, or forgotten.
         if (!line || typeof line !== "object" || line.done) return 0;
-        prompt = parsePrompt(line.value);
-        if (prompt === undefined) {
+        message = parseMessage(line.value);
+        if (message === undefined) {
           emit({ type: "error", error: "Invalid message on stdin" });
           return 1;
         }
@@ -53,8 +54,8 @@ export async function runLive(payload: TaskPayload, lines: AsyncIterator<string>
       // Its session only: the gateway lets the model finish reading, and has the
       // message wait for that instead of starting over.
       preread?.stop();
-      const outcome = await agent.run(prompt);
-      prompt = undefined;
+      const outcome = await agent.run(await withImages(message.prompt, message.images));
+      message = undefined;
       if (outcome === "failed") return 1;
       emit({ type: "turn_end" });
       if (outcome === "finished") return 0;
@@ -115,7 +116,7 @@ class LiveSession {
     this.ended = this.pump(session);
   }
 
-  async run(prompt: string): Promise<TurnOutcome> {
+  async run(prompt: string | ContentBlock[]): Promise<TurnOutcome> {
     const id = randomUUID();
     const outcome = new Promise<TurnOutcome>((done) => {
       this.turn = { id, reader: new TurnReader(this.costUsd), done };
@@ -198,7 +199,7 @@ class Inbox implements AsyncIterable<SdkMessage> {
   private wake: (() => void) | null = null;
   private closed = false;
 
-  push(prompt: string, uuid: string): void {
+  push(prompt: string | ContentBlock[], uuid: string): void {
     this.queue.push({ type: "user", uuid, message: { role: "user", content: prompt }, parent_tool_use_id: null });
     this.wake?.();
   }
@@ -218,10 +219,13 @@ class Inbox implements AsyncIterable<SdkMessage> {
   }
 }
 
-function parsePrompt(line: string): string | undefined {
+interface UserMessage { prompt: string; images?: string[] }
+
+function parseMessage(line: string): UserMessage | undefined {
   try {
-    const prompt = (JSON.parse(line) as { prompt?: unknown }).prompt;
-    return typeof prompt === "string" && prompt ? prompt : undefined;
+    const { prompt, images } = JSON.parse(line) as { prompt?: unknown; images?: unknown };
+    if (typeof prompt !== "string" || !prompt) return undefined;
+    return { prompt, images: Array.isArray(images) ? images.filter((p) => typeof p === "string") : undefined };
   } catch {
     return undefined;
   }

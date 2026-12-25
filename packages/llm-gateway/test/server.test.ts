@@ -5,6 +5,7 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
 import http from "node:http";
 import { createServer, configFromEnv } from "../src/server.js";
+import { refusesImages } from "../src/byok-handler.js";
 import { relocateToolResultImages, rewriteMessagesBody } from "../src/passthrough.js";
 
 let server: http.Server;
@@ -146,6 +147,20 @@ describe("a read-ahead of the instructions", () => {
     expect(sent(fetchSpy.mock.calls[2]).messages.at(-1)!.content).toMatch(/# Environment[^]*Today[^]*Hello$/);
   });
 
+  it("leaves pictures out for a model that takes none, and remembers", async () => {
+    const picture = { type: "image", source: { type: "base64", media_type: "image/png", data: "AAAA" } };
+    const fetchSpy = vi.fn(async (...args: unknown[]) => (args[1] as { body: string }).body.includes("image_url")
+      ? new Response('{"error":{"message":"this model does not support image input"}}', { status: 400 })
+      : answer());
+    vi.stubGlobal("fetch", fetchSpy);
+    for (const calls of [2, 3]) {
+      const body = { ...ANTHROPIC_REQ, messages: [{ role: "user", content: [picture, { type: "text", text: "What is it?" }] }] };
+      expect((await ownPost("/v1/messages", body)).text).toContain('"text":"Hi"');
+      expect(fetchSpy).toHaveBeenCalledTimes(calls);
+    }
+    expect(sent(fetchSpy.mock.calls[2]).messages.at(-1)!.content).toMatch(/can't see[^]*What is it\?$/);
+  });
+
   it("is skipped once the agent has asked something", async () => {
     const fetchSpy = vi.fn(async () => answer());
     vi.stubGlobal("fetch", fetchSpy);
@@ -153,6 +168,24 @@ describe("a read-ahead of the instructions", () => {
     expect((await ahead(ownPost)).status).toBe(200);
     expect(fetchSpy).toHaveBeenCalledTimes(1);
   });
+});
+
+describe("refusesImages", () => {
+  it.each([
+    "HTTP 400: Invalid content type. image_url is only supported by certain models.",
+    "HTTP 404: No endpoints found that support image input",
+    "HTTP 400: Failed to deserialize: unknown variant `image_url`, expected `text`",
+    "HTTP 400: At most 0 image(s) may be provided in one request.",
+    "HTTP 400: llama is not a multimodal model",
+    "HTTP 500: this model is missing data required for image input",
+  ])("%s", (error) => expect(refusesImages(error)).toBe(true));
+  it.each([
+    "HTTP 400: image too large, only 5 MB supported",
+    "HTTP 400: Invalid image: unsupported format",
+    "HTTP 429: image model rate limit, supported plans",
+    "HTTP 400: tools are not supported",
+    undefined,
+  ])("not: %s", (error) => expect(refusesImages(error)).toBe(false));
 });
 
 describe("openai mode", () => {

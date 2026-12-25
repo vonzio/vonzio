@@ -38,6 +38,7 @@ function stdin() {
   const add = (r: IteratorResult<string>) => { lines.push(r); wake?.(); };
   return {
     send: (prompt: string) => add({ value: JSON.stringify({ prompt }), done: false }),
+    sendWith: (prompt: string, images: string[]) => add({ value: JSON.stringify({ prompt, images }), done: false }),
     end: () => add({ value: undefined, done: true }),
     iterator: {
       async next() {
@@ -64,6 +65,21 @@ describe("runLive", () => {
     cwd = vi.spyOn(process, "cwd").mockReturnValue(dir);
   });
   afterEach(() => { cwd.mockRestore(); vi.restoreAllMocks(); rmSync(dir, { recursive: true, force: true }); });
+
+  it("shows the pictures that come with a message", async () => {
+    const s = session(() => [result("ok", 0.5)]);
+    writeFileSync(join(dir, "a.png"), Buffer.from("\x89PNG\r\n\x1a\n", "latin1"));
+    vi.stubEnv("PATH", dir); // no converter: sent as it is
+    const input = stdin();
+    const run = runLive({ prompt: "one", live: true }, input.iterator);
+    await turns(1);
+    input.sendWith("two", [join(dir, "a.png")]);
+    await turns(2);
+    input.end();
+    expect(await run).toBe(0);
+    vi.unstubAllEnvs();
+    expect(s.seen[1]).toMatchObject([{ text: "a.png:" }, { type: "image" }, { text: "two" }]);
+  });
 
   it("answers several messages in one session, each with its own cost", async () => {
     const s = session((t, n) => [result(`re: ${t}`, n * 0.5)]);

@@ -7,7 +7,7 @@
 import type http from "node:http";
 import { chat, type Connection } from "@amenophis1er/byok/core";
 import { accountIdFromJwt, OPENCODE_BASE } from "@amenophis1er/byok/core/auth";
-import { anthropicToChatRequest, joinUserMessages, type AnthropicRequest } from "./translate.js";
+import { anthropicToChatRequest, hasImages, joinUserMessages, withoutImages, type AnthropicRequest } from "./translate.js";
 import { AnthropicStream, errorStatus, foldResult, frame } from "./sse.js";
 import { currentDefaultModel, substituteClaudeModel } from "./model.js";
 import { answerSearch, searchQueryOf, type SearchBackend } from "./web-search.js";
@@ -105,6 +105,19 @@ let asked = false;
 let joinUsers = false;
 const ALTERNATE = /\balternat/i;
 
+/** Models that take no pictures. A picture stays in the conversation, so each
+ *  later message would be refused too. Learned from the first refusal. */
+const textOnlyModels = new Set<string>();
+
+/** Whether an error says that the model takes no pictures at all, as opposed
+ *  to a problem with this one (too large, broken). */
+export function refusesImages(error: string | undefined): boolean {
+  if (!/^HTTP (4(?!29)|5)\d\d\b/.test(error ?? "")) return false;
+  if (!/image|vision|multi-?modal/i.test(error!)) return false;
+  if (/too (large|big|many)|exceed|dimension|resolution|corrupt|decod|invalid image|could not process/i.test(error!)) return false;
+  return /support|accept|not a multi-?modal|unknown variant|at most 0 image|text.only|required for image input/i.test(error!);
+}
+
 /** Has the model read everything that comes before the user's words, and
  *  nothing else: the first message then carries on right where this ended. It
  *  runs to its end even if the agent hangs up, as a model server may keep
@@ -161,6 +174,7 @@ export async function handleByok(req: http.IncomingMessage, res: http.ServerResp
     warnedToolChoice = true;
     console.log(`[llm-gateway] tool_choice '${body.tool_choice.type}' is not forwarded; the model chooses`);
   }
+  const messagesFor = () => (textOnlyModels.has(model ?? "") ? withoutImages(request.messages) : request.messages);
   const conn = () => ({
     ...connectionFor(opts, credential),
     ...(opts.mode === "openai" && model && responsesModels.has(model) ? { protocol: "responses" as const } : {}),
@@ -209,11 +223,20 @@ export async function handleByok(req: http.IncomingMessage, res: http.ServerResp
     return true;
   };
 
+  const retryWithoutImages = (error: string | undefined) => {
+    const name = model ?? "";
+    if (textOnlyModels.has(name) || !refusesImages(error) || !hasImages(request.messages) || controller.signal.aborted) return false;
+    console.log(`[llm-gateway] '${name}' takes no images; leaving them out`);
+    textOnlyModels.add(name);
+    return true;
+  };
+
   if (!body.stream) {
-    const run = () => chat(conn(), credential, { ...request, model }, { signal: controller.signal, timeoutMs: TURN_TIMEOUT_MS });
+    const run = () => chat(conn(), credential, { ...request, messages: messagesFor(), model }, { signal: controller.signal, timeoutMs: TURN_TIMEOUT_MS });
     let result = await run();
     if (!result.ok && (retryOnResponses(result.error) || retryJoined(result.error))) result = await run();
     if (!result.ok && retryOnMain(result.error)) result = await run();
+    if (!result.ok && retryWithoutImages(result.error)) result = await run();
     if (!result.ok) {
       const message = turnError(opts, result.error);
       const { status, type } = errorStatus(message);
@@ -232,7 +255,7 @@ export async function handleByok(req: http.IncomingMessage, res: http.ServerResp
     res.write(chunk);
   });
   let stream = newStream();
-  const run = () => chat(conn(), credential, { ...request, model }, {
+  const run = () => chat(conn(), credential, { ...request, messages: messagesFor(), model }, {
     signal: controller.signal,
     timeoutMs: TURN_TIMEOUT_MS,
     onEvent: (event) => {
@@ -246,6 +269,10 @@ export async function handleByok(req: http.IncomingMessage, res: http.ServerResp
     result = await run();
   }
   if (!result.ok && !stream.hasStarted && retryOnMain(result.error)) {
+    stream = newStream();
+    result = await run();
+  }
+  if (!result.ok && !stream.hasStarted && retryWithoutImages(result.error)) {
     stream = newStream();
     result = await run();
   }

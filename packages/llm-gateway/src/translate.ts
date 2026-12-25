@@ -56,7 +56,7 @@ function userParts(blocks: Block[]): UserPart[] {
       if (src.type === "base64" && src.data && IMAGE_TYPES.has(src.media_type ?? "")) {
         parts.push({ type: "image", mediaType: src.media_type as "image/png" | "image/jpeg", data: src.data });
       } else if (src.type === "base64" && src.data) {
-        parts.push({ type: "text", text: `[image omitted: ${src.media_type ?? "unsupported type"}]` });
+        parts.push({ type: "text", text: `[You can't see this image: ${src.media_type ?? "its format"} is not supported here. Convert it to PNG and open that, or tell the user; don't guess what it shows.]` });
       } else if (src.url) {
         parts.push({ type: "text", text: `[image: ${src.url}]` });
       }
@@ -127,6 +127,22 @@ function notesFirst(messages: Message[]): Message[] {
   }
   moveReminders();
   return out;
+}
+
+const UNSEEN = "[There is an image here that you can't see: this model takes text only. Tell the user if it matters; don't guess what it shows.]";
+
+export function hasImages(messages: ChatRequest["messages"]): boolean {
+  return messages.some((m) => Array.isArray(m.content) && m.content.some((p) => p.type === "image"));
+}
+
+/** For models that refuse a request with pictures in it. */
+export function withoutImages(messages: ChatRequest["messages"]): ChatRequest["messages"] {
+  return messages.map((m) => {
+    if (!Array.isArray(m.content) || !hasImages([m])) return m;
+    const parts = m.content.map((p): UserPart => (p.type === "image" ? { type: "text", text: UNSEEN } : p));
+    const content = parts.every((p) => p.type === "text") ? parts.map((p) => (p as { text: string }).text).join("\n") : parts;
+    return { ...m, content } as typeof m;
+  });
 }
 
 /** For model servers that refuse two user messages in a row. */

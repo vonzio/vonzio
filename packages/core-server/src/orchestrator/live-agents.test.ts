@@ -107,6 +107,14 @@ describe("live agents", () => {
     expect(t.processes).toHaveLength(2);
   });
 
+  it("hands over the pictures of a follow-up without starting a new process", async () => {
+    const t = setup();
+    await t.run({ prompt: "one" });
+    await t.run({ prompt: "two", images: ["/workspace/uploads/1/a.png"], ...next });
+    expect(t.processes).toHaveLength(1);
+    expect(t.processes[0].written[1]).toEqual({ prompt: "two", images: ["/workspace/uploads/1/a.png"] });
+  });
+
   it("runs the message elsewhere when the process refuses it or died idle", async () => {
     const t = setup();
     await t.run({ prompt: "one" });
