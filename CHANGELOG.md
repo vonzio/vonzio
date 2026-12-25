@@ -61,6 +61,11 @@ All notable changes to vonzio OSS core are recorded here. Releases are cut as
 
 ### Fixed
 
+- **Newer OpenAI models work with tools again.** OpenAI refuses tools on Chat
+  Completions for them and had reworded the message vonzio recognized, so every
+  chat failed with "function tools conflict with the default
+  'reasoning_effort'". The gateway now moves such a model to the Responses API
+  whenever a refusal names it.
 - **The composer works on a phone.** The model picker sat on top of the send
   button on narrow screens, so tapping Send opened the picker. The model line
   now has its own row whenever the composer is narrow, buttons are larger to

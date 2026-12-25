@@ -189,6 +189,23 @@ describe("openai mode", () => {
     expect(new Headers(init.headers as HeadersInit).get("authorization")).toBe("Bearer sk-test");
   });
 
+  it("moves a model to the Responses API when a refusal names it, and remembers", async () => {
+    const refusal = JSON.stringify({ error: { message: "On this model, function tools conflict with the default 'reasoning_effort' in Chat Completions. For reasoning across tool turns, check whether /v1/responses supports your model and settings." } });
+    const fetchSpy = vi.fn(async (url: URL | string) => String(url).endsWith("/responses")
+      ? new Response(sse([
+        '{"type":"response.output_text.delta","delta":"Four euros."}',
+        '{"type":"response.completed","response":{"status":"completed","output":[],"usage":{"input_tokens":3,"output_tokens":2}}}',
+      ]), { status: 200, headers: { "content-type": "text/event-stream" } })
+      : new Response(refusal, { status: 400 }));
+    vi.stubGlobal("fetch", fetchSpy);
+    for (let i = 0; i < 2; i++) {
+      const res = await post("/v1/messages", { ...ANTHROPIC_REQ, model: "gpt-new" });
+      expect(res.status).toBe(200);
+      expect(res.text).toContain("Four euros.");
+    }
+    expect(fetchSpy.mock.calls.map(([url]) => new URL(String(url)).pathname)).toEqual(["/v1/chat/completions", "/v1/responses", "/v1/responses"]);
+  });
+
   it("answers a non-streaming call with one Messages response", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response(sse([
       '{"choices":[{"delta":{"content":"Four euros."},"finish_reason":"stop"}],"usage":{"prompt_tokens":3,"completion_tokens":2}}',
