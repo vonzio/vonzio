@@ -99,9 +99,13 @@ export interface RunnerMessage {
   text?: string;
   /** On `token`: a piece of a message still being written, not a whole one. */
   partial?: boolean;
+  /** On `tool_use` and `tool_result`: which call it is about. */
+  id?: string;
   tool?: string;
   input?: Record<string, unknown>;
   output?: string;
+  /** On `tool_result`: the call failed or was refused. */
+  is_error?: boolean;
   result?: {
     text: string;
     input_tokens: number;

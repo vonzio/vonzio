@@ -26,6 +26,11 @@ All notable changes to vonzio OSS core are recorded here. Releases are cut as
 
 ### Changed
 
+- **Tool calls fold into one line.** A run of them shows as a single line, such
+  as "Read 3 pages, searched files", with the time it took. It says what is
+  running while the agent works, and unfolds into the calls. Failed calls stay
+  visible, and are now marked as failed: they used to show no result at all.
+  New files, images and tables keep their own place in the chat.
 - **Agents read web pages with vonzio's own reader.** It takes the place of the
   SDK's WebFetch, with every provider. It keeps a page's readable text and drops
   scripts and menus, opens pages built by JavaScript in the container's browser,

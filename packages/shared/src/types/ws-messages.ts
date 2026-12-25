@@ -41,8 +41,8 @@ export type ServerMessage =
   | { type: "queued"; task_id: string }
   | { type: "started"; task_id: string; container_id: string }
   | { type: "token"; task_id?: string; session_id?: string; text: string }
-  | { type: "tool_use"; task_id?: string; session_id?: string; tool: string; input: Record<string, unknown> }
-  | { type: "tool_result"; task_id?: string; session_id?: string; tool: string; output: string }
+  | { type: "tool_use"; task_id?: string; session_id?: string; tool: string; input: Record<string, unknown>; id?: string }
+  | { type: "tool_result"; task_id?: string; session_id?: string; tool: string; output: string; id?: string; is_error?: boolean }
   | { type: "done"; task_id: string; result: TaskResult }
   | { type: "turn.done"; session_id: string; result: TaskResult }
   | { type: "session.ready"; session_id: string; container_id: string; resumed?: boolean }

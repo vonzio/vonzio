@@ -61,12 +61,13 @@ export async function buildOptions(payload: TaskPayload): Promise<Record<string,
       PostToolUse: [{
         hooks: [async (input: Record<string, unknown>) => {
           const toolName = shownName(input.tool_name as string);
+          const id = input.tool_use_id as string | undefined;
           const toolInput = input.tool_input;
           const toolResponse = input.tool_response;
 
           // Emit tool_use with input (captures MCP tool args that aren't in the stream)
           if (toolInput != null && typeof toolInput === "object" && Object.keys(toolInput as object).length > 0) {
-            emit({ type: "tool_use", tool: toolName, input: toolInput as Record<string, unknown> });
+            emit({ type: "tool_use", id, tool: toolName, input: toolInput as Record<string, unknown> });
           }
 
           let output: string;
@@ -90,7 +91,7 @@ export async function buildOptions(payload: TaskPayload): Promise<Record<string,
           if (output.length > 4000) {
             output = output.slice(0, 4000) + `\n... (truncated, ${output.length} total chars)`;
           }
-          emit({ type: "tool_result", tool: toolName, output });
+          emit({ type: "tool_result", id, tool: toolName, output });
           return {};
         }],
       }],
@@ -205,6 +206,7 @@ export class TurnReader {
   // report the failure once, as an error.
   private heldErrorText: string | null = null;
   private errorEmitted = false;
+  private toolNames = new Map<string, string>();
   private reply = new ReplyText((text, partial) => emit({ type: "token", text, ...(partial ? { partial } : {}) }));
 
   /** @param priorCostUsd what the process had already spent: the SDK reports a
@@ -263,14 +265,26 @@ export class TurnReader {
         }
         for (const block of blocks) {
           if (block.type === "tool_use") {
+            this.toolNames.set(block.id as string, shownName(block.name as string));
             if (!m.parent_tool_use_id) this.reply.settled();
             emit({
               type: "tool_use",
+              id: block.id as string | undefined,
               tool: shownName(block.name as string),
               input: (block.input as Record<string, unknown>) ?? {},
             });
           }
         }
+      }
+    } else if (message.type === "user") {
+      // PostToolUse reports the calls that worked. One that failed or was
+      // refused only shows up here, in what goes back to the model.
+      const content = (message.message as { content?: unknown } | undefined)?.content;
+      for (const block of Array.isArray(content) ? content as Array<Record<string, unknown>> : []) {
+        const tool = block.type === "tool_result" && block.is_error === true && this.toolNames.get(block.tool_use_id as string);
+        if (!tool) continue;
+        const output = typeof block.content === "string" ? block.content : textOf({ content: block.content });
+        emit({ type: "tool_result", id: block.tool_use_id as string, tool, output: output.slice(0, 4000), is_error: true });
       }
     } else if (message.type === "stream_event") {
       const m = message as Record<string, unknown>;

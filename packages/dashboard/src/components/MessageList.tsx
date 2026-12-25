@@ -1,6 +1,8 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import { Image, FileText, Loader2, Target, Check, Copy, BookOpen } from "lucide-react";
-import { type ChatMessage, ToolBlock, MarkdownContent, detectCSV, TableView, extractCitations } from "./ChatCore.js";
+import { type ChatMessage, type ParsedTable, ToolBlock, MarkdownContent, detectCSV, TableView, extractCitations, isHiddenTool, opensItself } from "./ChatCore.js";
+import { ToolGroup } from "./ToolGroup.js";
+import { groupToolCalls, type ToolCall } from "../lib/tool-groups.js";
 import { ResponseFeedback } from "./ResponseFeedback.js";
 import { DocViewerModal, type DocViewerTarget } from "./DocViewerModal.js";
 import {
@@ -266,23 +268,23 @@ function RemoteCSVTable({ containerId, filePath, title }: { containerId: string;
 }
 
 /** Extract a .csv file path from a Bash command, Write tool, or tool output */
-function extractCSVFilePath(msg: ChatMessage, toolInput?: Record<string, unknown>): string | null {
+function extractCSVFilePath(call: ToolCall): string | null {
   // Write tool: check file_path directly
-  if (msg.tool === "Write" && toolInput?.file_path) {
-    const fp = toolInput.file_path as string;
+  if (call.tool === "Write" && call.input?.file_path) {
+    const fp = call.input.file_path as string;
     if (/\.csv$/i.test(fp)) return fp;
   }
 
   // Bash tool: find any /workspace/output/*.csv path in the command (covers shell redirection, Python open(), etc.)
-  if (msg.tool === "Bash" && toolInput?.command) {
-    const cmd = toolInput.command as string;
+  if (call.tool === "Bash" && call.input?.command) {
+    const cmd = call.input.command as string;
     const match = cmd.match(/(\/workspace\/www\/[^\s"',;|&)]+\.csv)/i);
     if (match) return match[1];
   }
 
   // Check tool output for file paths
   try {
-    const parsed = JSON.parse(msg.content);
+    const parsed = JSON.parse((call.output ?? ""));
     const stdout = (parsed?.stdout ?? "") as string;
     const match = stdout.match(/(\/workspace\/www\/[^\s"',;|&)]+\.csv)/i);
     if (match) return match[1];
@@ -291,10 +293,36 @@ function extractCSVFilePath(msg: ChatMessage, toolInput?: Record<string, unknown
   return null;
 }
 
+/** The table a Bash, Read or Write call came back with, if any. */
+function tableOf(call: ToolCall): { table: ParsedTable; name: string } | { path: string; name: string } | null {
+  if (call.output === undefined || call.failed || !["Bash", "Read", "Write"].includes(call.tool)) return null;
+  let text = call.output;
+  try {
+    const parsed = JSON.parse(text);
+    text = parsed?.stdout || parsed?.file?.content || parsed?.content || text;
+  } catch { /* use raw */ }
+  const table = typeof text === "string" ? detectCSV(text) : null;
+  if (table) {
+    const name = (call.input?.file_path as string)?.split("/").pop()
+      ?? (call.input?.command as string)?.match(/([^\s/]+\.csv)/i)?.[1]
+      ?? "Output";
+    return { table, name };
+  }
+  // A .csv file was written: it is fetched and shown.
+  const path = extractCSVFilePath(call);
+  return path ? { path, name: path.split("/").pop() ?? "data.csv" } : null;
+}
+
+/** Files, images, tables and diagrams are there to be seen. Edits fold: there
+ *  can be dozens, and each is a click away. */
+const standsAlone = (call: ToolCall) =>
+  !!tableOf(call) || (!call.failed && call.tool !== "Edit" && opensItself(call.tool, call.input, call.output));
+
 export function MessageList({
   messages,
   showTools,
   streaming,
+  working = false,
   containerId,
   profileId,
   sessionId,
@@ -302,6 +330,8 @@ export function MessageList({
   messages: ChatMessage[];
   showTools: boolean;
   streaming: boolean;
+  /** The agent is on a turn: its last tool calls may still be running. */
+  working?: boolean;
   containerId: string | null;
   profileId?: string;
   /** Workspace session id — lets Source chips resolve to a doc + open it. */
@@ -366,41 +396,26 @@ export function MessageList({
   // source of truth and both the live relay and replay deliver it in order —
   // so arrival order IS chronological order. Don't reorder here.
   const orderedMessages = messages;
+  const items = useMemo(
+    () => groupToolCalls(messages, { hidden: isHiddenTool, standsAlone }).filter((i) => showTools || i.kind === "message"),
+    [messages, showTools],
+  );
 
+  // First thing shown of each agent turn: it carries the agent's name and time.
   const turnStarters = useMemo(() => {
     const starters = new Map<string, Date>();
     let pendingStart = true;
-    for (let i = 0; i < orderedMessages.length; i++) {
-      const msg = orderedMessages[i];
-      if (msg.role === "user") {
+    for (const item of items) {
+      if (item.kind === "message" && item.message.role === "user") {
         pendingStart = true;
-        continue;
-      }
-      // Mirror the dedup that the render does: a tool_use immediately
-      // followed by its matching tool_result is hidden, so it can't be
-      // the turn starter. Look ahead in the ORIGINAL array (dedup uses
-      // chronological neighbors, not the reordered view).
-      if (msg.role === "tool_use") {
-        const origIdx = messages.indexOf(msg);
-        let willHide = false;
-        if (origIdx >= 0) {
-          for (let j = origIdx + 1; j < messages.length && j <= origIdx + 5; j++) {
-            if (messages[j].role === "tool_result" && messages[j].tool === msg.tool) { willHide = true; break; }
-            if (messages[j].role === "tool_use" && messages[j].tool === msg.tool) break;
-          }
-          if (!willHide && origIdx > 0 && messages[origIdx - 1].role === "tool_use" && messages[origIdx - 1].tool === msg.tool) {
-            willHide = true;
-          }
-        }
-        if (willHide) continue;
-      }
-      if (pendingStart) {
-        starters.set(msg.id, msg.timestamp);
+      } else if (pendingStart) {
+        if (item.kind === "message") starters.set(item.message.id, item.message.timestamp);
+        else starters.set(item.key, item.calls[0].start);
         pendingStart = false;
       }
     }
     return starters;
-  }, [messages, orderedMessages]);
+  }, [items]);
 
   // Per-turn knowledge "Sources": derived from the agent's actual Read calls on
   // /knowledge files within the turn (ground truth — not the model self-citing,
@@ -490,7 +505,8 @@ export function MessageList({
 
   return (
     <>
-      {orderedMessages.map((msg, msgIdx) => {
+      {items.map((item, itemIdx) => {
+        const msgIdx = item.index;
         // All assistant text from this point to the end of the turn (next
         // user message) — what the per-turn copy button copies. Text only:
         // tool calls/results and system/goal cards are deliberately excluded.
@@ -503,16 +519,42 @@ export function MessageList({
           }
           return parts.join("\n\n");
         };
+        if (item.kind === "tools") {
+          const started = turnStarters.get(item.key);
+          const call = item.calls[0];
+          const found = item.calls.length === 1 ? tableOf(call) : null;
+          const table = found && ("table" in found || containerId) ? found : null;
+          return (
+            <React.Fragment key={item.key}>
+              {started && <AgentHeaderStrip time={started} copyText={turnTextFrom(msgIdx) || undefined} />}
+              <div style={{ paddingLeft: ROW_INDENT, paddingBottom: 14 }}>
+                {!table ? (
+                  <ToolGroup calls={item.calls} live={working && itemIdx === items.length - 1} containerId={containerId} />
+                ) : (
+                  <>
+                    <ToolBlock tool={call.tool} input={call.input} containerId={containerId} />
+                    {"table" in table ? (
+                      <div
+                        className="mt-1 overflow-hidden text-[11px]"
+                        style={{ border: "1px solid var(--vz-border)", borderRadius: "var(--vz-radius-md)" }}
+                      >
+                        <TableView table={table.table} title={table.name} />
+                      </div>
+                    ) : containerId && (
+                      <div className="mt-1">
+                        <RemoteCSVTable containerId={containerId} filePath={table.path} title={table.name} />
+                      </div>
+                    )}
+                  </>
+                )}
+              </div>
+            </React.Fragment>
+          );
+        }
+
+        const msg = item.message;
         const turnStartTime = turnStarters.get(msg.id);
         const isTurnStart = !!turnStartTime;
-        // Header strip emitted before tool blocks that start an agent turn.
-        // Assistant text bubbles already render their own header via MsgRow
-        // (unless we tell them to be compact — see below).
-        const headerStrip =
-          isTurnStart && (msg.role === "tool_use" || msg.role === "tool_result")
-            ? <AgentHeaderStrip key={`${msg.id}-hdr`} time={turnStartTime!} copyText={turnTextFrom(msgIdx) || undefined} />
-            : null;
-        if (!showTools && (msg.role === "tool_use" || msg.role === "tool_result")) return null;
 
         if (msg.role === "system" && msg.goal) {
           // Goal-loop verdict card (judge review / final outcome).
@@ -843,103 +885,6 @@ export function MessageList({
                 </div>
               )}
             </MsgRow>
-          );
-        }
-
-        if (msg.role === "tool_use") {
-          const idx = messages.indexOf(msg);
-          let hasResult = false;
-          for (let j = idx + 1; j < messages.length && j <= idx + 5; j++) {
-            if (messages[j].role === "tool_result" && messages[j].tool === msg.tool) {
-              hasResult = true;
-              break;
-            }
-            if (messages[j].role === "tool_use" && messages[j].tool === msg.tool) break;
-          }
-          if (hasResult) return null;
-          if (idx > 0 && messages[idx - 1].role === "tool_use" && messages[idx - 1].tool === msg.tool) {
-            return null;
-          }
-          const isLast = idx >= messages.length - 2;
-          return (
-            <React.Fragment key={msg.id}>
-              {headerStrip}
-              <div style={{ paddingLeft: ROW_INDENT, paddingBottom: 14 }}>
-                <ToolBlock tool={msg.tool ?? ""} input={msg.toolInput} pending={isLast && streaming} containerId={containerId} />
-              </div>
-            </React.Fragment>
-          );
-        }
-
-        if (msg.role === "tool_result") {
-          const idx = messages.indexOf(msg);
-          let toolInput: Record<string, unknown> | undefined;
-          for (let j = idx - 1; j >= 0 && j >= idx - 5; j--) {
-            if (messages[j].role === "tool_use" && messages[j].tool === msg.tool) {
-              toolInput = messages[j].toolInput;
-              break;
-            }
-          }
-
-          // Bash/Read/Write with CSV: show collapsed tool block + standalone table
-          if (msg.tool === "Bash" || msg.tool === "Read" || msg.tool === "Write") {
-            // 1. Try inline CSV from stdout
-            let textToCheck = msg.content;
-            try {
-              const parsed = JSON.parse(msg.content);
-              if (parsed?.stdout) textToCheck = parsed.stdout;
-              else if (parsed?.file?.content) textToCheck = parsed.file.content;
-              else if (parsed?.content) textToCheck = parsed.content;
-            } catch { /* use raw */ }
-            const table = detectCSV(textToCheck);
-            if (table) {
-              const fileName = (toolInput?.file_path as string)?.split("/").pop()
-                ?? (toolInput?.command as string)?.match(/([^\s/]+\.csv)/i)?.[1]
-                ?? "Output";
-              return (
-                <React.Fragment key={msg.id}>
-                  {headerStrip}
-                  <div style={{ paddingLeft: ROW_INDENT, paddingBottom: 14 }}>
-                    <ToolBlock tool={msg.tool} input={toolInput} containerId={containerId} />
-                    <div
-                      className="mt-1 overflow-hidden text-[11px]"
-                      style={{
-                        border: "1px solid var(--vz-border)",
-                        borderRadius: "var(--vz-radius-md)",
-                      }}
-                    >
-                      <TableView table={table} title={fileName} />
-                    </div>
-                  </div>
-                </React.Fragment>
-              );
-            }
-
-            // 2. Check if a .csv file was written — fetch and render it
-            const csvPath = extractCSVFilePath(msg, toolInput);
-            if (csvPath && containerId) {
-              const csvFileName = csvPath.split("/").pop() ?? "data.csv";
-              return (
-                <React.Fragment key={msg.id}>
-                  {headerStrip}
-                  <div style={{ paddingLeft: ROW_INDENT, paddingBottom: 14 }}>
-                    <ToolBlock tool={msg.tool} input={toolInput} containerId={containerId} />
-                    <div className="mt-1">
-                      <RemoteCSVTable containerId={containerId} filePath={csvPath} title={csvFileName} />
-                    </div>
-                  </div>
-                </React.Fragment>
-              );
-            }
-          }
-
-          return (
-            <React.Fragment key={msg.id}>
-              {headerStrip}
-              <div style={{ paddingLeft: ROW_INDENT, paddingBottom: 14 }}>
-                <ToolBlock tool={msg.tool ?? ""} input={toolInput} output={msg.content} containerId={containerId} />
-              </div>
-            </React.Fragment>
           );
         }
 

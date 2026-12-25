@@ -127,12 +127,12 @@ export function setupWsHandler(
     },
   );
 
-  orchestrator.on("task:tool_use", (taskId: string, sessionId: string | undefined, tool: string, input: unknown) => {
-    relayToSubscribers(taskId, sessionId, { type: "tool_use", task_id: taskId, session_id: sessionId, tool, input });
+  orchestrator.on("task:tool_use", (taskId: string, sessionId: string | undefined, tool: string, input: unknown, id?: string) => {
+    relayToSubscribers(taskId, sessionId, { type: "tool_use", task_id: taskId, session_id: sessionId, tool, input, ...(id ? { id } : {}) });
   });
 
-  orchestrator.on("task:tool_result", (taskId: string, sessionId: string | undefined, tool: string, output: string) => {
-    relayToSubscribers(taskId, sessionId, { type: "tool_result", task_id: taskId, session_id: sessionId, tool, output });
+  orchestrator.on("task:tool_result", (taskId: string, sessionId: string | undefined, tool: string, output: string, id?: string, isError?: boolean) => {
+    relayToSubscribers(taskId, sessionId, { type: "tool_result", task_id: taskId, session_id: sessionId, tool, output, ...(id ? { id } : {}), ...(isError ? { is_error: true } : {}) });
   });
 
   orchestrator.on("task:ask_user", (taskId: string, sessionId: string | undefined, input: unknown) => {
