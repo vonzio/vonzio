@@ -177,7 +177,12 @@
   font-size: 14px; color: var(--vz-ink);
   cursor: pointer;
 }
-.vz-menu__item:hover, .vz-menu__item--active { background: var(--vz-mute); }
+.vz-menu__item--active { background: var(--vz-mute); }
+@media (hover: hover) { .vz-menu__item:hover { background: var(--vz-mute); } }
+button.vz-menu__item { width: 100%; border: 0; background-color: transparent; font-family: inherit; text-align: left; touch-action: manipulation; }
+button.vz-menu__item--active, button.vz-menu__item:active { background-color: var(--vz-mute); }
+button.vz-menu__item:focus-visible { outline: 2px solid var(--vz-sodium); outline-offset: -2px; }
+@media (hover: hover) { button.vz-menu__item:hover { background-color: var(--vz-mute); } }
 .vz-menu__item--danger { color: var(--vz-fail); }
 .vz-menu__sep { height: 1px; background: var(--vz-border); margin: 4px 2px; }
 .vz-menu__label {

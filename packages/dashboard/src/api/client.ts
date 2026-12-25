@@ -146,6 +146,8 @@ export interface WorkspaceSummary {
   model_override: string | null;
   /** Per-conversation API-key override (cross-key model selection). */
   api_key_id_override: string | null;
+  /** The model its last turn ran on. */
+  last_run_model?: string | null;
   /** Set by core-server when the agent is routed through a SaaS VPN
    *  tunnel; absent/null otherwise. Drives the "VPN: <name>" pill in
    *  the workspace header. */

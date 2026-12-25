@@ -33,6 +33,9 @@ export function providerLabel(provider: string | null | undefined): string | nul
   return PROVIDER_LABELS[provider]?.full ?? provider;
 }
 
+/** Long key names are cut so the model after them stays readable. */
+const shorten = (name: string) => (name.length > 16 ? `${name.slice(0, 15).trimEnd()}…` : name);
+
 export interface ModelChipInput {
   /** The effective key's provider kind (null when the key isn't known). */
   provider?: string | null;
@@ -49,12 +52,14 @@ export interface ModelChipInput {
  * tooltip ("My OpenCode account · OpenCode · kimi-k3"). The same model id can
  * exist on several providers, so the provider always leads. A model name that
  * already starts with the provider's short name drops it ("Claude Opus 5.5" on
- * a Claude key reads "Claude · Opus 5.5").
+ * a Claude key reads "Claude · Opus 5.5"). An OpenAI-compatible key goes by its
+ * own name ("My gateway · qwen3").
  */
 export function modelChipLabel({ provider, keyName, modelId, modelName }: ModelChipInput): { label: string; title: string } {
   const name = modelName || (modelId ? MODEL_DISPLAY_FALLBACK[modelId] : undefined) || modelId || "default";
   const labels = provider ? PROVIDER_LABELS[provider] : undefined;
-  const short = labels?.short ?? null;
+  // Any compatible gateway is an "openai" key: only its own name says which.
+  const short = (provider === "openai" && keyName && shorten(keyName)) || labels?.short || null;
   let model = name;
   if (short && model.toLowerCase().startsWith(`${short.toLowerCase()} `)) model = model.slice(short.length + 1);
   const label = short ? `${short} · ${model}` : model;

@@ -112,7 +112,7 @@ export function Workspace() {
     return () => window.removeEventListener("vonzio:profiles:changed", onChange);
   }, [refetchProfiles]);
 
-  const { grouped, update, remove, refetch, loading: workspacesLoading } = useWorkspaces();
+  const { workspaces, grouped, update, remove, refetch, loading: workspacesLoading } = useWorkspaces();
   const [activeWorkspaceId, setActiveWorkspaceId] = useState<string | null>(routeId ?? null);
   const [selectedProfileId, setSelectedProfileId] = useState("");
   // Pre-workspace model selection. The ModelPicker is now interactive in the
@@ -1761,6 +1761,8 @@ export function Workspace() {
                         <ModelPicker
                           profileApiKeyId={activeProfile.api_key_id ?? null}
                           profileDefaultModel={activeProfile.model ?? null}
+                          workspaces={workspaces}
+                          profiles={profiles ?? []}
                           // Pre-workspace: show the pending pick if any (else
                           // the profile default). Post-workspace: persisted
                           // override wins. The picker treats `null` as "use

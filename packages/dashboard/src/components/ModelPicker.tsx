@@ -1,16 +1,19 @@
 /**
  * ModelPicker — composer-footer pill for the per-conversation model.
  *
- * Lists every model the user can reach, grouped by API key/provider (not just
- * the agent's attached key), so a workspace can switch provider mid-chat. A
+ * Offers every model the user can reach, on any of their keys, so a workspace
+ * can switch provider mid-chat: recent ones first, then each key folded, with a
+ * search over all of them. A
  * selection always reports both the model and the key it came from, and that
  * pair is persisted as the conversation's override — so a picked model runs on
  * its own key even if the profile's key is (or later becomes) a different one.
  */
 import { useEffect, useMemo, useRef, useState } from "react";
-import { fetchAllUserModels, type ProfileModel, type KeyModelGroup } from "../api/client.js";
+import { ChevronDown, ChevronRight, Check } from "lucide-react";
+import { fetchAllUserModels, type ProfileModel, type KeyModelGroup, type ProfileSummary, type WorkspaceSummary } from "../api/client.js";
 import { Icon } from "../brand/components.js";
-import { MODEL_DISPLAY_FALLBACK, modelChipLabel, providerLabel } from "../lib/model-display.js";
+import { MODEL_DISPLAY_FALLBACK, modelChipLabel } from "../lib/model-display.js";
+import { foldVersions, keyLabel, modelName, recentModels, searchModels, type ModelChoice } from "../lib/model-list.js";
 
 interface Props {
   /** The profile's attached key — used to mark the profile default in the list. */
@@ -20,6 +23,9 @@ interface Props {
   value: string | null;
   /** Current per-conversation key override (null = profile's key). */
   apiKeyIdOverride: string | null;
+  /** The user's chats and agents: where the recent models come from. */
+  workspaces: WorkspaceSummary[];
+  profiles: ProfileSummary[];
   /** (model, apiKeyId) — apiKeyId is the key the model was listed under (null
    *  only on reset, or for the keyless fallback list). */
   onChange: (model: string | null, apiKeyId: string | null) => void;
@@ -30,12 +36,18 @@ const FALLBACK_MODELS: ProfileModel[] = Object.entries(MODEL_DISPLAY_FALLBACK).m
   ([id, display_name]) => ({ id, display_name, provider: "anthropic" as const }),
 );
 
-export function ModelPicker({ profileApiKeyId, profileDefaultModel, value, apiKeyIdOverride, onChange, disabled }: Props) {
+/** Up to this many models in all, keys start unfolded. */
+const SHORT_LIST = 8;
+
+export function ModelPicker({ profileApiKeyId, profileDefaultModel, value, apiKeyIdOverride, workspaces, profiles, onChange, disabled }: Props) {
   const [groups, setGroups] = useState<KeyModelGroup[]>([]);
   const [loading, setLoading] = useState(false);
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
+  // Keys and version lists the user folded or unfolded.
+  const [toggled, setToggled] = useState<Record<string, boolean>>({});
   const ref = useRef<HTMLDivElement | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
   const searchRef = useRef<HTMLInputElement | null>(null);
 
   // Load models across all of the user's keys. Degrade to a hardcoded set
@@ -76,28 +88,17 @@ export function ModelPicker({ profileApiKeyId, profileDefaultModel, value, apiKe
     return () => document.removeEventListener("mousedown", onDoc);
   }, [open]);
 
-  // Auto-focus search on open; clear query on close.
+  // Auto-focus search on open, except on touch, where the keyboard would cover
+  // the list. Start afresh on close.
   useEffect(() => {
     if (open) {
+      if (window.matchMedia("(pointer: coarse)").matches) return;
       const t = setTimeout(() => searchRef.current?.focus(), 0);
       return () => clearTimeout(t);
     }
     setQuery("");
+    setToggled({});
   }, [open]);
-
-  // Filter within each group; drop groups with no matches.
-  const filteredGroups = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return groups;
-    return groups
-      .map((g) => ({
-        ...g,
-        models: g.models.filter(
-          (m) => m.id.toLowerCase().includes(q) || (m.display_name?.toLowerCase().includes(q) ?? false),
-        ),
-      }))
-      .filter((g) => g.models.length > 0);
-  }, [groups, query]);
 
   // The key whose model is currently effective (override, else profile's).
   const effectiveKeyId = apiKeyIdOverride ?? profileApiKeyId;
@@ -124,10 +125,14 @@ export function ModelPicker({ profileApiKeyId, profileDefaultModel, value, apiKe
     ? "1px solid color-mix(in srgb, var(--vz-sodium) 30%, transparent)"
     : "1px solid transparent";
 
-  const showHeaders = groups.length > 1;
-  const totalFiltered = filteredGroups.reduce((n, g) => n + g.models.length, 0);
-  const firstMatch = filteredGroups.find((g) => g.models.length > 0)?.models[0];
-  const firstMatchGroup = filteredGroups.find((g) => g.models.length > 0);
+  const results = useMemo(() => (query.trim() ? searchModels(groups, query) : null), [groups, query]);
+  const recent = useMemo(
+    () => recentModels(groups, { model: effectiveModelId, keyId: effectiveKeyId }, workspaces, profiles),
+    [groups, effectiveModelId, effectiveKeyId, workspaces, profiles],
+  );
+  const startOpen = groups.length === 1 || allModels.length <= SHORT_LIST;
+  const isOpen = (id: string, byDefault = false) => toggled[id] ?? byDefault;
+  const toggle = (id: string, byDefault = false) => setToggled((t) => ({ ...t, [id]: !(t[id] ?? byDefault) }));
   // The key to persist with a picked model: always the key it was listed under,
   // even when that's the profile's own key. Leaving it null for "same as the
   // profile" made the server pair the model with whatever key the profile has
@@ -135,6 +140,50 @@ export function ModelPicker({ profileApiKeyId, profileDefaultModel, value, apiKe
   // copy of it was stale), e.g. an Ollama model sent to a ChatGPT key. Only an
   // empty fallback id maps to null, so we never store a junk "" override.
   const overrideKeyFor = (keyId: string): string | null => keyId || null;
+
+  const pick = ({ model, group }: ModelChoice) => {
+    onChange(model.id, overrideKeyFor(group.key_id));
+    setOpen(false);
+  };
+
+  const onKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      setOpen(false);
+    } else if (e.key === "Enter" && e.target === searchRef.current) {
+      e.preventDefault();
+      if (results?.[0]) pick(results[0]);
+    } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      const stops = [...(menuRef.current?.querySelectorAll<HTMLElement>("input, button") ?? [])];
+      const next = stops.indexOf(document.activeElement as HTMLElement) + (e.key === "ArrowDown" ? 1 : -1);
+      stops[Math.max(0, Math.min(stops.length - 1, next))]?.focus();
+    }
+  };
+
+  const row = (choice: ModelChoice, { showKey, indent }: { showKey: boolean; indent?: boolean }) => {
+    const { model, group } = choice;
+    const isCurrent = model.id === effectiveModelId && group.key_id === effectiveKeyId;
+    const isDefault = model.id === profileDefaultModel && group.key_id === profileApiKeyId;
+    return (
+      <button
+        key={`${group.key_id}:${model.id}`}
+        type="button"
+        aria-current={isCurrent || undefined}
+        className={`vz-menu__item ${isCurrent ? "vz-menu__item--active" : ""}`}
+        onClick={() => pick(choice)}
+        title={model.id}
+        style={{ gap: 8, paddingLeft: indent ? 28 : undefined }}
+      >
+        <span style={{ flex: "1 1 auto", minWidth: 0, overflowWrap: "anywhere" }}>{modelName(choice)}</span>
+        {showKey && groups.length > 1 && (
+          <span className="truncate" style={{ flex: "0 1 auto", maxWidth: "50%", fontSize: 12, color: "var(--vz-muted-2)" }}>{keyLabel(group, groups)}</span>
+        )}
+        {isDefault && <span className="shrink-0" style={{ fontSize: 12, color: "var(--vz-muted-2)" }}>{showKey && groups.length > 1 ? "· default" : "default"}</span>}
+        {isCurrent && <Check size={14} className="shrink-0" style={{ color: "var(--vz-sodium)" }} />}
+      </button>
+    );
+  };
 
   if (loading && groups.length === 0) {
     return (
@@ -189,13 +238,14 @@ export function ModelPicker({ profileApiKeyId, profileDefaultModel, value, apiKe
       </button>
       {open && (
         <div
+          ref={menuRef}
           className="vz-menu"
+          onKeyDown={onKeyDown}
           style={{
             position: "absolute",
             bottom: "calc(100% + 4px)",
             left: 0,
-            minWidth: 240,
-            maxWidth: 340,
+            width: "min(340px, calc(100vw - 56px))",
             maxHeight: "min(60vh, 420px)",
             zIndex: 30,
             display: "flex",
@@ -210,17 +260,8 @@ export function ModelPicker({ profileApiKeyId, profileDefaultModel, value, apiKe
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Escape") {
-                  e.preventDefault();
-                  setOpen(false);
-                } else if (e.key === "Enter" && firstMatch && firstMatchGroup) {
-                  e.preventDefault();
-                  onChange(firstMatch.id, overrideKeyFor(firstMatchGroup.key_id));
-                  setOpen(false);
-                }
-              }}
-              placeholder="search models…"
+              placeholder="search models or keys…"
+              aria-label="Search models or keys"
               className="vz-question-input"
               style={{
                 width: "100%",
@@ -236,85 +277,72 @@ export function ModelPicker({ profileApiKeyId, profileDefaultModel, value, apiKe
             />
           </div>
 
-          <div style={{ overflowY: "auto", flex: 1, padding: 6, display: "flex", flexDirection: "column", gap: 1 }}>
-            {totalFiltered === 0 ? (
+          {/* Keyed, so each search starts at the top. */}
+          <div key={query.trim()} style={{ overflowY: "auto", flex: 1, padding: 6, display: "flex", flexDirection: "column", gap: 1 }}>
+            {allModels.length === 0 || results?.length === 0 ? (
               <div className="vz-menu__item" style={{ color: "var(--vz-muted-2)", cursor: "default" }}>
                 {allModels.length === 0 ? "no models available" : "no match"}
               </div>
+            ) : results ? (
+              results.map((c) => row(c, { showKey: true }))
             ) : (
-              filteredGroups.map((g) => (
-                <div key={`${g.key_id || "profile"}:${g.provider}`} style={{ display: "flex", flexDirection: "column", gap: 1 }}>
-                  {showHeaders && (
-                    <div
-                      style={{
-                        display: "flex",
-                        alignItems: "center",
-                        gap: 6,
-                        padding: "6px 10px 3px",
-                        fontFamily: "var(--vz-font-mono)",
-                        fontSize: 10,
-                        letterSpacing: "0.06em",
-                        textTransform: "uppercase",
-                        color: "var(--vz-muted-2)",
-                      }}
-                    >
-                      <span style={{ fontWeight: 600, color: "var(--vz-muted)" }}>{g.key_name}</span>
-                      <span style={{ opacity: 0.6 }}>· {providerLabel(g.provider)}</span>
-                    </div>
-                  )}
-                  {g.models.map((m) => {
-                    const isActive = value === m.id && g.key_id === effectiveKeyId;
-                    const isProfileDefault = !value && profileDefaultModel === m.id && g.key_id === profileApiKeyId;
-                    const label = m.display_name ?? m.id;
-                    return (
-                      <div
-                        key={`${g.key_id}:${m.id}`}
-                        role="option"
-                        aria-selected={isActive}
-                        className={`vz-menu__item ${isActive ? "vz-menu__item--active" : ""}`}
-                        onMouseDown={(e) => {
-                          e.preventDefault();
-                          e.stopPropagation();
-                          onChange(m.id, overrideKeyFor(g.key_id));
-                          setOpen(false);
-                        }}
-                        style={{ display: "flex", alignItems: "center", gap: 8 }}
-                      >
-                        <span style={{ flex: 1 }}>{label}</span>
-                        {isProfileDefault && (
-                          <span style={{ fontFamily: "var(--vz-font-mono)", fontSize: 10, color: "var(--vz-muted-2)", letterSpacing: "0.04em" }}>
-                            default
+              <>
+                {allModels.length > SHORT_LIST && recent.length > 0 && (
+                  <>
+                    <div className="vz-menu__label">Recent</div>
+                    {recent.map((c) => row(c, { showKey: true }))}
+                    <div className="vz-menu__sep" />
+                  </>
+                )}
+                {groups.map((g) => {
+                  const unfolded = isOpen(g.key_id, startOpen);
+                  const { main, versions } = foldVersions(g.models);
+                  const versionsId = `${g.key_id}:versions`;
+                  const Chevron = unfolded ? ChevronDown : ChevronRight;
+                  return (
+                    <div key={`${g.key_id || "profile"}:${g.provider}`} style={{ display: "flex", flexDirection: "column", gap: 1 }}>
+                      {groups.length > 1 && (
+                        <button type="button" aria-expanded={unfolded} className="vz-menu__item" onClick={() => toggle(g.key_id, startOpen)} style={{ gap: 6 }}>
+                          <Chevron size={12} className="shrink-0" style={{ color: "var(--vz-muted-2)" }} />
+                          <span className="truncate" style={{ flex: 1, minWidth: 0, fontWeight: 600 }}>{keyLabel(g, groups)}</span>
+                          <span className="shrink-0" style={{ fontSize: 12, color: "var(--vz-muted-2)" }}>
+                            {main.length} {main.length === 1 ? "model" : "models"}
                           </span>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              ))
+                        </button>
+                      )}
+                      {unfolded && main.map((model) => row({ model, group: g }, { showKey: false, indent: groups.length > 1 }))}
+                      {unfolded && versions.length > 0 && (
+                        <button
+                          type="button"
+                          aria-expanded={isOpen(versionsId)}
+                          className="vz-menu__item"
+                          onClick={() => toggle(versionsId)}
+                          style={{ paddingLeft: groups.length > 1 ? 28 : undefined, fontSize: 12.5, color: "var(--vz-muted-2)" }}
+                        >
+                          {isOpen(versionsId) ? "Hide" : "Show"} {versions.length} other {versions.length === 1 ? "version" : "versions"}
+                        </button>
+                      )}
+                      {unfolded && isOpen(versionsId) && versions.map((model) => row({ model, group: g }, { showKey: false, indent: groups.length > 1 }))}
+                    </div>
+                  );
+                })}
+              </>
             )}
           </div>
 
           {overridden && (
             <div style={{ borderTop: "1px solid var(--vz-border)", padding: 6, flexShrink: 0 }}>
-              <div
-                role="option"
+              <button
+                type="button"
                 className="vz-menu__item"
-                onMouseDown={(e) => {
-                  e.preventDefault();
-                  e.stopPropagation();
+                onClick={() => {
                   onChange(null, null);
                   setOpen(false);
                 }}
-                style={{
-                  color: "var(--vz-muted-2)",
-                  fontFamily: "var(--vz-font-mono)",
-                  fontSize: 11,
-                  letterSpacing: "0.04em",
-                  padding: "6px 10px",
-                }}
+                style={{ color: "var(--vz-muted-2)", fontSize: 12.5 }}
               >
-                Reset to profile default
-              </div>
+                Reset to the agent's default
+              </button>
             </div>
           )}
         </div>
