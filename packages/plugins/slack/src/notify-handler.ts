@@ -4,15 +4,15 @@
 // telegram's #74). Implements:
 //  - resolve recipient (integration id) -> bot_token + authed_user_id
 //  - open a Slack DM channel for the authed user
-//  - send the message via Bot API with slackify-markdown formatting
+//  - send the message via Bot API, formatted like a chat's answers
 //
 // The handler contract is `NotificationHandler` from @vonzio/plugin-api:
 //   (NotificationRequest) -> Promise<NotificationResult>.
 
-import { slackifyMarkdown } from "slackify-markdown";
 import type { NotificationHandler, PluginContext } from "@vonzio/plugin-api";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import type { SlackConfig } from "./types.js";
+import { sendMarkdown } from "./services/markdown.js";
 import { recordNotice } from "./services/notices.js";
 import { SlackService } from "./services/slack-service.js";
 
@@ -20,10 +20,6 @@ interface SlackNotifyMetadata {
   userId?: string;
   /** The session whose agent sends this, when one does. */
   sessionId?: string;
-}
-
-function toSlackMrkdwn(markdown: string): string {
-  return slackifyMarkdown(markdown).trim();
 }
 
 /**
@@ -80,16 +76,13 @@ export function buildSlackNotifyHandler(ctx: PluginContext): NotificationHandler
           retryable: true,
         };
       }
-      const { ts } = await slackService.sendMessage(config.bot_token, {
-        channel: dmChannel,
-        text: toSlackMrkdwn(req.text),
-      });
+      const sent = await sendMarkdown(slackService, config.bot_token, { channel: dmChannel }, req.text);
       // So that answering in its thread continues the chat that sent it.
-      if (meta.sessionId) {
+      for (const ts of meta.sessionId ? sent : []) {
         await recordNotice(
           ctx.core.db as NodePgDatabase<Record<string, never>>,
           { teamId: config.team_id, channel: dmChannel, ts },
-          meta.sessionId,
+          meta.sessionId!,
           integration.user_id,
         ).catch((err) => ctx.log.warn({ err: String(err), sessionId: meta.sessionId }, "Slack notification not recorded"));
       }

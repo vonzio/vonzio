@@ -9,6 +9,8 @@ export interface SlackMessage {
   text: string;
   thread_ts?: string;
   blocks?: unknown[];
+  unfurl_links?: boolean;
+  unfurl_media?: boolean;
 }
 
 export class SlackService {
