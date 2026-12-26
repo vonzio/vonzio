@@ -330,20 +330,23 @@ export function ChatEmbed() {
           tool: msg.tool as string, toolId: msg.id as string | undefined, toolFailed: msg.is_error === true, timestamp: new Date(),
         }]);
         break;
-      case "token":
+      case "token": {
         if (suppressNextAssistantRef.current) break;
         // One notification per message, not per streamed piece.
         if (!streamBufferRef.current) notifyParent("message", { role: "assistant" });
         streamBufferRef.current += msg.text as string;
+        // Taken now: a tool call right behind clears it before React draws.
+        const reply = streamBufferRef.current;
         setMessages((prev) => {
           const last = prev[prev.length - 1];
-          if (last?.role === "assistant" && streamBufferRef.current.length > (msg.text as string).length) {
-            return [...prev.slice(0, -1), { ...last, content: streamBufferRef.current }];
+          if (last?.role === "assistant" && reply.length > (msg.text as string).length) {
+            return [...prev.slice(0, -1), { ...last, content: reply }];
           }
-          return [...prev, { id: nextId(), role: "assistant", content: streamBufferRef.current, timestamp: new Date() }];
+          return [...prev, { id: nextId(), role: "assistant", content: reply, timestamp: new Date() }];
         });
         setStreaming(true);
         break;
+      }
       case "done":
       case "turn.done": {
         if (suppressNextAssistantRef.current) {

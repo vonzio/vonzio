@@ -204,7 +204,8 @@ export function useWorkspaceChat({ sessionId, profileId, onContainerIdChange, on
         // a non-empty segment so an empty boundary clear doesn't wipe it.
         if (streamBufferRef.current) {
           lastTextEventRef.current = streamBufferRef.current;
-          onAssistantMessageRef.current?.(streamBufferRef.current, !isReplay);
+          // What a plan mentions, such as an address, does not exist yet.
+          if (!(msg.input as { plan?: unknown } | undefined)?.plan) onAssistantMessageRef.current?.(streamBufferRef.current, !isReplay);
         }
         streamBufferRef.current = "";
         streamingMsgIdRef.current = null;
@@ -284,32 +285,25 @@ export function useWorkspaceChat({ sessionId, profileId, onContainerIdChange, on
         log(`[${ts()}] ✓ ${resultTool}${preview ? `: ${preview}${toolOutput.length > 120 ? "…" : ""}` : ""}`);
         break;
       }
-      case "token":
+      case "token": {
         if (isReplay) break;
         if (suppressNextAssistantRef.current) break;
         setAgentStatus({ state: "thinking" });
         streamBufferRef.current += msg.text as string;
+        // Taken now, not when React gets to it: a tool call that comes right
+        // behind clears both, and the text would never be shown.
+        const reply = streamBufferRef.current;
+        const replyId = (streamingMsgIdRef.current ??= nextId());
         setMessages((prev) => {
-          // Resume into the same bubble for the rest of this turn — but only
-          // if the bubble we created is still present (sanity guard against
-          // it being cleared by session.replay_start).
-          const targetId = streamingMsgIdRef.current;
-          if (targetId) {
-            const idx = prev.findIndex((m) => m.id === targetId);
-            if (idx !== -1) {
-              const copy = prev.slice();
-              copy[idx] = { ...copy[idx], content: streamBufferRef.current };
-              return copy;
-            }
-          }
-          // First token of this turn — create the bubble and remember its id
-          // so turn.done can target it precisely.
-          const newId = nextId();
-          streamingMsgIdRef.current = newId;
-          return [...prev, { id: newId, role: "assistant", content: streamBufferRef.current, timestamp: new Date() }];
+          const idx = prev.findIndex((m) => m.id === replyId);
+          if (idx === -1) return [...prev, { id: replyId, role: "assistant", content: reply, timestamp: new Date() }];
+          const copy = prev.slice();
+          copy[idx] = { ...copy[idx], content: reply };
+          return copy;
         });
         setStreaming(true);
         break;
+      }
       case "stream.sync": {
         // Reopened mid-reply: the whole text so far. Goes last, replacing a
         // bubble made from pieces that arrived during the replay.
