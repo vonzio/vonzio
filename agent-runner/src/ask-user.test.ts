@@ -95,14 +95,14 @@ describe("questions and plans", () => {
     await turns(1);
     // No second call to the model: the agent waits.
     expect(requests).toHaveLength(1);
-    expect(asked()).toEqual([expect.objectContaining({ id: "q1", input: { questions: [question("Which colour?")] } })]);
+    expect(asked()).toEqual([expect.objectContaining({ id: "q1", input: { questions: [question("Which colour?"), question("And the frame?")] } })]);
     // Being refused is how the SDK sees it; it is no failed step to the user.
     expect(events().filter((e) => e.type === "tool_result" || e.type === "error")).toEqual([]);
 
     send("Blue");
     await turns(2);
     expect(requests).toHaveLength(2);
-    expect(requests[1]).toContain("Only the first question was shown");
+    expect(requests[1]).toContain("they only saw the first question");
     expect(requests[1]).toContain("Blue");
     expect(out).toContain("Blue it is.");
     send(null);

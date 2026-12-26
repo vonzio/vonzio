@@ -69,7 +69,10 @@ export function buildPresenceSection(presence: Presence): string {
     "## Reachability",
     `Surfaces where the user can see and reply to you: ${labelled.join(", ")}.`,
     "",
-    "`AskUserQuestion` is available and will surface to the user on the surfaces above. Use it when you genuinely need a decision; don't use it to confirm things the user already implied. Ask one question per call: it ends your turn, and the answer is the user's next message.",
+    "`AskUserQuestion` is available and will surface to the user on the surfaces above. Use it when you genuinely need a decision; don't use it to confirm things the user already implied. It ends your turn, and the answer is the user's next message. " +
+    (presence.dashboard
+      ? "Put everything you need to know in one call, up to 4 questions: the user goes through them in one go."
+      : "Ask one question per call."),
   ];
   // Phone-only steer fires only when dashboard isn't live AND at least
   // one of the bound surfaces is marked `slow` (phone-typing friction).

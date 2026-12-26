@@ -1,4 +1,5 @@
 import type { ChatMessage } from "../components/ChatCore.js";
+import { parseAskUserInput } from "./questions.js";
 
 /**
  * A question the agent asked is shown above the message box until it is
@@ -11,7 +12,9 @@ export function withAnsweredQuestions(messages: ChatMessage[]): ChatMessage[] {
   return messages.flatMap((m, i) => {
     if (m.role === "user") shown = "";
     if (m.role !== "tool_use" || m.tool !== "AskUserQuestion" || i > lastUser) return [m];
-    const question = (m.toolInput?.questions as Array<{ question?: string }> | undefined)?.[0]?.question;
+    const questions = parseAskUserInput(m.toolInput);
+    // The answer to several questions names each of them.
+    const question = questions.length === 1 ? questions[0].question : undefined;
     // The live chat hears of each question twice.
     if (!question || question === shown) return [];
     shown = question;

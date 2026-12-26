@@ -23,7 +23,8 @@ import { describeRunning, runningCalls } from "../lib/tool-groups.js";
 import { opensForPreview, readDeck, saveDeck, pageUrlIn } from "../lib/deck.js";
 import { WorkingChip } from "../components/WorkingChip.js";
 import { ThreadNavigator } from "../components/ThreadNavigator.js";
-import { QuestionPicker, isHiddenTool } from "../components/ChatCore.js";
+import { isHiddenTool } from "../components/ChatCore.js";
+import { QuestionPicker } from "../components/QuestionPicker.js";
 import type { HomeHandoff } from "./Home.js";
 import { reopenOnboarding } from "../components/OnboardingHost.js";
 import { Button } from "../brand/components.js";
@@ -551,7 +552,7 @@ export function Workspace() {
   // it is about, such as a plan, readable above it.
   const bottomRef = useRef<HTMLDivElement>(null);
   const [questionRoom, setQuestionRoom] = useState(0);
-  const hasQuestion = !!chat.pendingQuestion;
+  const hasQuestion = !!chat.pendingQuestions;
   useEffect(() => {
     const el = bottomRef.current;
     if (!hasQuestion || !el) { setQuestionRoom(0); return; }
@@ -1283,7 +1284,7 @@ export function Workspace() {
                   {/* Live status flows inline at the end of the transcript so it
                       reads as the agent's next step and moves down as output
                       arrives (rather than floating in a fixed gutter). */}
-                  {statusLabel && !chat.pendingQuestion && (
+                  {statusLabel && !chat.pendingQuestions && (
                     <WorkingChip label={statusLabel} since={askedAt} />
                   )}
                 </div>
@@ -1389,13 +1390,11 @@ export function Workspace() {
                   </div>
                 </div>
               )
-            ) : chat.pendingQuestion ? (
+            ) : chat.pendingQuestions ? (
               <div className="pt-2" style={{ pointerEvents: "auto" }}>
                 <QuestionPicker
-                  question={chat.pendingQuestion.question}
-                  options={chat.pendingQuestion.options}
-                  onSelect={(answer) => { chat.setPendingQuestion(null); chat.sendQuickReply(answer); }}
-                  onSkip={() => { chat.setPendingQuestion(null); chat.sendQuickReply("skip"); }}
+                  questions={chat.pendingQuestions}
+                  onAnswer={(answer) => { chat.setPendingQuestions(null); chat.sendQuickReply(answer); }}
                 />
               </div>
             ) : (
@@ -1411,7 +1410,7 @@ export function Workspace() {
                     strip). Suggestions grow horizontally, not vertically.
                     On a phone they go once you start typing: the keyboard
                     leaves no room for them. */}
-                {chat.messages.length === 0 && !chat.pendingQuestion && !(isMobile && input.trim()) && (
+                {chat.messages.length === 0 && !chat.pendingQuestions && !(isMobile && input.trim()) && (
                   <div className="vz-strip mb-2" style={{ paddingBottom: 2 }}>
                     {suggestions.map((s, i) => (
                       <button

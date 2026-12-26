@@ -66,11 +66,11 @@ export function askingOptions() {
         }
 
         const questions = Array.isArray(toolInput.questions) ? toolInput.questions as Array<{ question?: string }> : [];
-        // Every surface shows one question at a time.
-        emit({ type: "tool_use", id, tool: ASK_TOOL, input: { ...toolInput, questions: questions.slice(0, 1) } });
+        emit({ type: "tool_use", id, tool: ASK_TOOL, input: toolInput });
         return endTurn(
-          "The user now sees the question. Their next message is the answer: one of the options, their own words, or \"skip\"." +
-          (questions.length > 1 ? ` Only the first question was shown ("${questions[0]?.question ?? ""}"). Ask the others afterwards, one per call, if you still need them.` : ""),
+          "The user now sees this. Their next message is the answer: an option, their own words, or \"skip\"." +
+          // The dashboard goes through all of them; chat apps show the first.
+          (questions.length > 1 ? ` It lists each question with its answer. If it is a bare answer instead, they only saw the first question ("${questions[0]?.question ?? ""}"): ask the others again, one per call, if you still need them.` : ""),
         );
       }],
     },

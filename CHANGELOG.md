@@ -98,7 +98,7 @@ All notable changes to vonzio OSS core are recorded here. Releases are cut as
 
 ### Fixed
 
-- **Agents can ask questions and show plans again.** The tools for it were on, but never reached the model. A question or plan now ends the turn and waits: answer with a button or in your own words, in the dashboard, Telegram, Slack or the terminal. In plan mode an agent cannot edit files or run commands that change things until you agree. Tasks and playbooks, where nobody can answer, don't get these tools.
+- **Agents can ask questions and show plans again.** The tools for it were on, but never reached the model. Several questions come as tabs you go through in one go. A question or plan now ends the turn and waits: answer with a button or in your own words, in the dashboard, Telegram, Slack or the terminal. In plan mode an agent cannot edit files or run commands that change things until you agree. Tasks and playbooks, where nobody can answer, don't get these tools.
 - **The list of tools on an agent matches what agents can use.** Six tools that
   did nothing are gone and two MCP ones have their right names, in saved agents
   too. The page also said an empty list allows every tool; it means the
