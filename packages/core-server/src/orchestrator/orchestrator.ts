@@ -27,6 +27,7 @@ import { ContainerPool } from "../container/pool.js";
 import { ensureContainerRunning } from "../container/ensure-running.js";
 import { CONTAINER_MODE_LABEL, ContainerMode, AGENT_UID, AGENT_GID, parseMemory } from "../container/docker-manager.js";
 import { SessionRegistry, VOLUME_PREFIX_WORKSPACE, VOLUME_PREFIX_SDK, VOLUME_PREFIX_DOCKER } from "../container/session-registry.js";
+import { removeSessionVolumes } from "../container/session-volumes.js";
 import { WorkspaceProvisioner } from "../container/workspace.js";
 import { agentFingerprint } from "./live-agents.js";
 import { AgentCommunicator, type AgentMessage, type TaskPayload, type GoalVerdict, type GoalStopReason } from "./agent-comms.js";
@@ -248,6 +249,12 @@ export function finishPrompt(prompt: string): string {
   return prompt.replace(AGENT_SECTIONS, "").replace(/\n{3,}/g, "\n\n").trim();
 }
 
+class SessionDeletedError extends Error {
+  constructor() {
+    super("This chat was deleted.");
+  }
+}
+
 export class Orchestrator extends EventEmitter {
   private agentComms: AgentCommunicator;
   private retry: RetryHandler;
@@ -305,6 +312,8 @@ export class Orchestrator extends EventEmitter {
   private knowledgeVersions = new Map<string, string>();
   /** Workspaces being started ahead of their first message. */
   private preparing = new Map<string, Promise<void>>();
+  /** Deleted since the server started: nothing may give them a container again. */
+  private deletedSessions = new Set<string>();
   /** Set by the server: give back a workspace that was only prepared for this
    *  user, to make room for one that is needed. False if there was none. */
   reclaimPrepared: (userId: string) => Promise<boolean> = async () => false;
@@ -723,6 +732,16 @@ export class Orchestrator extends EventEmitter {
     return false;
   }
 
+  /**
+   * A session is being deleted: stop its work, and refuse any that was about to
+   * start (a turn still creating its container, a retry waiting for its delay).
+   */
+  async stopDeletedSession(sessionId: string): Promise<void> {
+    this.deletedSessions.add(sessionId);
+    await this.preparing.get(sessionId)?.catch(() => {});
+    while (await this.cancelBySession(sessionId)) { /* one task at a time */ }
+  }
+
   private scheduleProcessing(): void {
     if (this.processing || !this.running) return;
     this.processing = true;
@@ -994,6 +1013,8 @@ export class Orchestrator extends EventEmitter {
     if (!task.session_id) {
       throw new Error("Session mode requires session_id");
     }
+
+    if (this.deletedSessions.has(task.session_id)) throw new SessionDeletedError();
 
     // A workspace being prepared for this chat: let that finish, then use it.
     await this.preparing.get(task.session_id)?.catch(() => {});
@@ -1515,6 +1536,23 @@ export class Orchestrator extends EventEmitter {
 
   /** Create a session container, optionally mounting named volumes for persistent sessions. */
   private async createSessionContainer(
+    sessionId: string,
+    profile: Profile,
+    env: Record<string, string>,
+    volumeId?: string,
+  ): Promise<string> {
+    if (this.deletedSessions.has(sessionId)) throw new SessionDeletedError();
+    const containerId = await this.startSessionContainer(sessionId, profile, env, volumeId);
+    if (this.deletedSessions.has(sessionId)) {
+      // Deleted while the container was being created: leave nothing behind.
+      await this.safeRemoveContainer(containerId);
+      await removeSessionVolumes(this.deps.containerManager, sessionId, volumeId);
+      throw new SessionDeletedError();
+    }
+    return containerId;
+  }
+
+  private async startSessionContainer(
     sessionId: string,
     profile: Profile,
     env: Record<string, string>,
