@@ -112,6 +112,9 @@ All notable changes to vonzio OSS core are recorded here. Releases are cut as
 
 ### Fixed
 
+- **Chats remember the conversation after a server restart or an update.** The
+  chat still showed it, but the agent answered the next message as if it were
+  the first. The same happened to a chat whose idle container had been removed.
 - **Chats that stopped answering after the container runtime restarted.** When
   Sysbox restarts, for example in an automatic system update, it forgets the
   containers already running: pausing one then freezes it for good. vonzio now

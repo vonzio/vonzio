@@ -24,6 +24,7 @@ import { resolveSmallModel, resolveTaskModel } from "../lib/model-resolution.js"
 import { NoModelError, isAnthropicProvider, pickDefaultModel } from "../lib/default-model.js";
 import { humanizeProviderError, isAuthFailure, stripSdkErrorPrefix } from "../lib/provider-error.js";
 import { ContainerPool } from "../container/pool.js";
+import { replayReason, withoutCurrentMessage } from "../lib/context-replay.js";
 import { ensureContainerRunning, wakeContainer } from "../container/ensure-running.js";
 import { CONTAINER_MODE_LABEL, ContainerMode, AGENT_UID, AGENT_GID, parseMemory } from "../container/docker-manager.js";
 import { SessionRegistry, VOLUME_PREFIX_WORKSPACE, VOLUME_PREFIX_SDK, VOLUME_PREFIX_DOCKER } from "../container/session-registry.js";
@@ -1038,6 +1039,8 @@ export class Orchestrator extends EventEmitter {
     let session = this.deps.sessionRegistry.get(task.session_id);
     let containerId: string;
     let needsInit = false;
+    // The agent's own record of the conversation is on the session's volume.
+    const keepsConversation = !!session?.volume_id;
 
     // Restart the idle clock BEFORE any container work. activeTasks (the
     // sweep's other pause exemption) is only populated after init — without
@@ -1131,7 +1134,7 @@ export class Orchestrator extends EventEmitter {
 
     let result: TaskResult;
     try {
-      result = await this.runAgent(task, containerId, profile, env, !needsInit);
+      result = await this.runAgent(task, containerId, profile, env, !needsInit || keepsConversation);
     } catch (err) {
       // The pre-flight getContainerStatus reads through the docker-socket-proxy
       // and can be stale: it may report "running" while the container was just
@@ -2104,7 +2107,7 @@ export class Orchestrator extends EventEmitter {
 
     // Context replay: when the SDK can't carry context into this turn,
     // reconstruct the conversation from EventLog and prefix it to the
-    // user's prompt. Two trigger conditions, same plumbing:
+    // user's prompt. Three trigger conditions, same plumbing:
     //   (1) Cross-model switch: the upcoming turn's model differs from
     //       the one that produced the prior turn. The SDK's `resume`
     //       won't carry context across the model identity change (its
@@ -2114,26 +2117,28 @@ export class Orchestrator extends EventEmitter {
     //       gone (or never existed). Without replay the agent wakes
     //       up with no memory of the prior conversation — exactly the
     //       "What were we doing?" → "no prior session context" bug.
-    // Force a fresh SDK session in either case so the new model issues
+    //   (3) The chat has run before but there is nothing to resume: the
+    //       server restarted since (sdk_session_id lives in memory), or a
+    //       failed turn cleared it.
+    // Force a fresh SDK session in each case so the new model issues
     // its own session_id we can resume against next turn. The flag in
     // (2) is transient/in-memory only and is cleared below.
     const lastRunModel = workspace?.last_run_model ?? null;
-    const isCrossModelSwitch = !!(lastRunModel && model && model !== lastRunModel);
-    const isResurrectedSession = workspace?.needs_context_replay === true;
+    const replay = replayReason({ lastRunModel, model, resumeId: sdkSessionId, flagged: workspace?.needs_context_replay });
     let crossModelReplay = "";
-    if (task.session_id && (isCrossModelSwitch || isResurrectedSession) && this.deps.eventLog) {
-      const transcript = this.deps.eventLog.buildTranscript(task.session_id);
+    if (task.session_id && replay && this.deps.eventLog) {
+      const transcript = withoutCurrentMessage(this.deps.eventLog.buildTranscript(task.session_id), task.prompt);
       if (transcript) {
-        const reasonLabel = isResurrectedSession
+        const reasonLabel = replay === "restarted"
           ? "the workspace runtime was restarted, so the prior turns aren't in the live session"
           : "the previous turns ran on a different model";
         crossModelReplay = `[Conversation so far in this workspace — ${reasonLabel}. Continue this conversation as if it were yours.]\n\n${transcript}\n\n---\n\nThe user now says:\n\n`;
         this.log.info(
-          { sessionId: task.session_id, fromModel: lastRunModel, toModel: model, transcriptChars: transcript.length, resurrected: isResurrectedSession },
+          { sessionId: task.session_id, fromModel: lastRunModel, toModel: model, transcriptChars: transcript.length, reason: replay },
           "Replaying conversation transcript for context",
         );
       }
-      if (isResurrectedSession && workspace) {
+      if (workspace) {
         // Clear the transient flag so subsequent turns use the SDK's
         // normal resume path; replay only fires once on first wake.
         workspace.needs_context_replay = false;
