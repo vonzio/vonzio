@@ -187,7 +187,7 @@ export class NotificationService {
             kind: "slack",
             recipient: integration.id,
             text: message,
-            metadata: { userId },
+            metadata: { userId, sessionId: opts.sessionId },
           });
           if (slResult.ok) {
             result = { success: true, channel: "slack" };
