@@ -1,7 +1,12 @@
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
+import { ConfirmDialog } from "./ConfirmDialog.js";
+import { workspaceArchiveUrl, workspaceFileUrl } from "../api/client.js";
+import { triggerDownload } from "../lib/download.js";
+import { parseGet, VZ_OSC, type GetRequest } from "../lib/terminal-get.js";
 
 /**
  * A single PTY pane: one xterm.js terminal wired to one shell on the
@@ -25,6 +30,18 @@ export function TerminalPane({
   const termRef = useRef<Terminal | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
+  // `vz get`: the file the shell offers. One at a time; others are dropped.
+  const [offer, setOffer] = useState<GetRequest | null>(null);
+  const answer = useCallback((yes: boolean) => {
+    if (yes && offer) {
+      triggerDownload(offer.folder
+        ? workspaceArchiveUrl(workspaceId, [offer.path], offer.name || "workspace")
+        : workspaceFileUrl(workspaceId, offer.path));
+    }
+    setOffer(null);
+    termRef.current?.focus();
+  }, [offer, workspaceId]);
+  const refuse = useCallback(() => answer(false), [answer]);
 
   useEffect(() => {
     if (!hostRef.current) return;
@@ -42,12 +59,17 @@ export function TerminalPane({
     termRef.current = term;
     fitRef.current = fit;
     safeFit(fit);
+    term.parser.registerOscHandler(VZ_OSC, (data) => {
+      const request = parseGet(data);
+      if (request) setOffer((open) => open ?? request);
+      return true;
+    });
 
     const token = localStorage.getItem("vonzio_admin_token") ?? "";
     const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
     const ws = new WebSocket(
       `${proto}//${window.location.host}/v1/workspaces/${workspaceId}/terminal` +
-        `?term=${encodeURIComponent(terminalId)}&token=${encodeURIComponent(token)}`,
+        `?term=${encodeURIComponent(terminalId)}&vz=1&token=${encodeURIComponent(token)}`,
     );
     ws.binaryType = "arraybuffer";
     wsRef.current = ws;
@@ -114,10 +136,25 @@ export function TerminalPane({
   }, [visible]);
 
   return (
-    <div
-      ref={hostRef}
-      style={{ display: visible ? "block" : "none", width: "100%", height: "100%", padding: 6 }}
-    />
+    <>
+      <div
+        ref={hostRef}
+        style={{ display: visible ? "block" : "none", width: "100%", height: "100%", padding: 6 }}
+      />
+      {offer && createPortal(
+        <ConfirmDialog
+          open
+          title={offer.folder ? "Download this folder?" : "Download this file?"}
+          message={`The terminal wants to send you ${offer.path}${offer.folder ? ", as a .zip" : ""}.`}
+          confirmLabel="Download"
+          confirmVariant="primary"
+          focusCancel
+          onConfirm={() => answer(true)}
+          onCancel={refuse}
+        />,
+        document.body,
+      )}
+    </>
   );
 }
 

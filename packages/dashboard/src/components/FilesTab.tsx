@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import { RefreshCw, File as FileIcon, Folder, Download, Trash2, Upload, ChevronRight, Check } from "lucide-react";
+import { triggerDownload } from "../lib/download.js";
 import { fetchWorkspaceFiles, uploadFiles, deleteFile, workspaceArchiveUrl, type FileEntry } from "../api/client.js";
 import { FilePreviewModal } from "./FilePreviewModal.js";
 
@@ -7,16 +8,6 @@ function humanSize(size: number): string {
   if (size < 1024) return `${size} B`;
   if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KB`;
   return `${(size / (1024 * 1024)).toFixed(1)} MB`;
-}
-
-function triggerDownload(url: string) {
-  const a = document.createElement("a");
-  a.href = url;
-  a.rel = "noopener";
-  a.style.display = "none";
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
 }
 
 interface Props {

@@ -143,6 +143,8 @@ export interface McpServerConfig {
   url?: string;
   /** HTTP type: request headers (may contain secrets — encrypted in DB) */
   headers?: Record<string, string>;
+  /** HTTP type: how long one tool call may take, in ms. The SDK gives up after a minute without it. */
+  timeout?: number;
 }
 
 export interface RegistryConfig {

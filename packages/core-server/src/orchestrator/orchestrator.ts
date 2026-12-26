@@ -389,10 +389,10 @@ export class Orchestrator extends EventEmitter {
   // round-trip lives in this one Node process: the MCP HTTP request awaits a
   // promise that a later WS message resolves.
 
-  /** Hard server-side ceiling on a single local tool call. The CLI has its own
-   *  (tighter) kill-on-timeout; this only guards against a dead/disconnected
-   *  client leaving the agent turn hung forever. */
-  private static readonly LOCAL_TOOL_TIMEOUT_MS = 300_000;
+  /** Hard server-side ceiling on a single local tool call: 5 minutes for the
+   *  user to approve it, then the CLI's own 2 minutes for a command. It only
+   *  guards against a dead client leaving the agent turn hung forever. */
+  private static readonly LOCAL_TOOL_TIMEOUT_MS = 430_000;
 
   callLocalTool(
     sessionId: string,
@@ -1839,6 +1839,8 @@ export class Orchestrator extends EventEmitter {
         type: "http",
         url: `${this.deps.config.internalServerUrl}/mcp/localfs`,
         headers: { Authorization: `Bearer ${localFsToken}` },
+        // Longer than ours, so that the agent reads our explanation.
+        timeout: Orchestrator.LOCAL_TOOL_TIMEOUT_MS + 20_000,
       });
       // Built-ins the local-fs MCP replaces. Disallowing (vs an allowlist) keeps
       // every other tool — Glob/Grep/WebFetch/TodoWrite/MCP — available without
