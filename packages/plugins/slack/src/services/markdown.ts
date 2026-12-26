@@ -66,7 +66,14 @@ function cutLine(line: string, room: number): string[] {
   return [...out, line];
 }
 
-function splitPart({ head, body, tail, rows }: Part, limit: number): string[] {
+function splitPart(part: Part, limit: number): string[] {
+  let { head, body, tail, rows } = part;
+  const around = [...head, ...tail].join("\n").length + 3;
+  // A table can't be cut inside a row, and a header that fills the message
+  // can't be repeated: such a part goes out as plain lines.
+  if (around > limit / 2 || (Number.isFinite(rows) && body.some((row) => row.length + around > limit))) {
+    [head, body, tail, rows] = [[], [...head, ...body, ...tail], [], Infinity];
+  }
   const wrap = (lines: string[]) => [...head, ...lines, ...tail].join("\n");
   const room = Math.max(limit - wrap([]).length - 2, 1);
   const out: string[] = [];
@@ -104,32 +111,39 @@ export function splitMarkdown(markdown: string, limit = MARKDOWN_LIMIT): string[
   return messages;
 }
 
-/** Sends Markdown, in several messages when it is long. Returns their timestamps. */
+function toText(markdown: string): string {
+  const text = slackifyMarkdown(markdown).trim();
+  if (text.length <= TEXT_LIMIT) return text;
+  // It pads every cell to the widest one, which can make a table 40 times longer.
+  return text.replace(/^\|.*$/gm, (row) => row.replace(/ {2,}/g, " ").replace(/-{4,}/g, "---"));
+}
+
+/** Sends Markdown, in several messages when it is long. `onSent` gets each one's timestamp at once: a later one may fail. */
 export async function sendMarkdown(
   slack: SlackService,
   botToken: string,
   to: Pick<SlackMessage, "channel" | "thread_ts">,
   markdown: string,
-): Promise<string[]> {
-  const sent: string[] = [];
+  onSent: (ts: string) => void | Promise<void> = () => {},
+): Promise<void> {
   // A preview card per source link would bury the answer.
   const base = { ...to, unfurl_links: false, unfurl_media: false };
   for (const message of splitMarkdown(markdown)) {
+    let posted: string | undefined;
     try {
-      const { ts } = await slack.sendMessage(botToken, {
+      posted = (await slack.sendMessage(botToken, {
         ...base,
-        text: slackifyMarkdown(message).trim(),
+        text: toText(message),
         blocks: [{ type: "markdown", text: message }],
-      });
-      sent.push(ts);
+      })).ts;
     } catch (err) {
       // Only when Slack refused the block: after any other error, it may have posted it.
       if (!/blocks/.test(String(err))) throw err;
       for (const part of splitMarkdown(message, TEXT_LIMIT)) {
-        const { ts } = await slack.sendMessage(botToken, { ...base, text: slackifyMarkdown(part).trim() });
-        sent.push(ts);
+        const { ts } = await slack.sendMessage(botToken, { ...base, text: toText(part) });
+        await onSent(ts);
       }
     }
+    if (posted !== undefined) await onSent(posted);
   }
-  return sent;
 }

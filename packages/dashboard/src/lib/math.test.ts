@@ -16,6 +16,10 @@ describe("normalizeMath", () => {
     expect(normalizeMath(block)).toBe(block);
   });
 
+  it("keeps the spacing between rows", () => {
+    expect(normalizeMath("\\[a \\\\[4pt] b\\]")).toBe("$$\na \\\\[4pt] b\n$$");
+  });
+
   it("keeps a formula in its sentence, list item or quote", () => {
     expect(normalizeMath("where \\(x^2\\) and $n$ and $a = b$.")).toBe("where $$x^2$$ and $$n$$ and $$a = b$$.");
     expect(normalizeMath("- \\[x\\]\n- b")).toBe("- $$\n  x\n  $$\n- b");
@@ -40,6 +44,9 @@ describe("normalizeMath", () => {
     same("```sh\necho $$x$$\n\n\\[ -f a \\]\n```\n");
     same("- item\n  ```\n  $$x$$\n  ```");
     same("```\nstill streaming $$x$$");
+    same("\n    \\(x\\)");
+    same("Like so:\n\n    $$x$$\n\n    \\(y\\)\n");
+    expect(normalizeMath("1. Item\n\n    \\(x\\)")).toBe("1. Item\n\n    $$x$$");
   });
 
   it("doesn't let an unclosed $$ take the rest of the answer", () => {
@@ -48,7 +55,7 @@ describe("normalizeMath", () => {
 
   it("stays fast on text full of openings", () => {
     const start = performance.now();
-    for (const s of ["\\[a ", "$$ a\n\n", "`", "``` ", "$a ", "\\(", "$x"]) normalizeMath(s.repeat(5_000));
+    for (const s of ["\\[a ", "\\(", "\\(x\\) ", "](", "$$ a\n\n", "`", "``` ", "$a ", "$x", "    $x$\n"]) normalizeMath(s.repeat(20_000));
     expect(performance.now() - start).toBeLessThan(3_000);
   });
 });

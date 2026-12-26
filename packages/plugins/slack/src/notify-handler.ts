@@ -58,6 +58,7 @@ export function buildSlackNotifyHandler(ctx: PluginContext): NotificationHandler
 
     const config = integration.config as unknown as SlackConfig;
 
+    let sent = 0;
     // Open a DM channel with the authed user (Slack's conversations.open
     // is idempotent -- returns the existing DM if one exists).
     try {
@@ -76,16 +77,18 @@ export function buildSlackNotifyHandler(ctx: PluginContext): NotificationHandler
           retryable: true,
         };
       }
-      const sent = await sendMarkdown(slackService, config.bot_token, { channel: dmChannel }, req.text);
-      // So that answering in its thread continues the chat that sent it.
-      for (const ts of meta.sessionId ? sent : []) {
+      const { sessionId } = meta;
+      await sendMarkdown(slackService, config.bot_token, { channel: dmChannel }, req.text, async (ts) => {
+        sent++;
+        if (!sessionId) return;
+        // So that answering in its thread continues the chat that sent it.
         await recordNotice(
           ctx.core.db as NodePgDatabase<Record<string, never>>,
           { teamId: config.team_id, channel: dmChannel, ts },
-          meta.sessionId!,
+          sessionId,
           integration.user_id,
-        ).catch((err) => ctx.log.warn({ err: String(err), sessionId: meta.sessionId }, "Slack notification not recorded"));
-      }
+        ).catch((err) => ctx.log.warn({ err: String(err), sessionId }, "Slack notification not recorded"));
+      });
       return { ok: true };
     } catch (err) {
       ctx.log.warn(
@@ -96,8 +99,8 @@ export function buildSlackNotifyHandler(ctx: PluginContext): NotificationHandler
         ok: false,
         error: err instanceof Error ? err.message : String(err),
         // Slack rate-limits hit this path; worth a retry from the
-        // caller's side.
-        retryable: true,
+        // caller's side, unless that would send the start of it again.
+        retryable: sent === 0,
       };
     }
   };

@@ -25,7 +25,9 @@ const to = { channel: "C", thread_ts: "1.0" };
 describe("sendMarkdown", () => {
   it("leaves tables and lists to Slack, without link previews", async () => {
     const { posted, slack } = fakeSlack();
-    expect(await sendMarkdown(slack, "t", to, WEATHER)).toEqual(["1"]);
+    const sent: string[] = [];
+    await sendMarkdown(slack, "t", to, WEATHER, (ts) => { sent.push(ts); });
+    expect(sent).toEqual(["1"]);
     expect(posted[0]).toMatchObject({ ...to, blocks: [{ type: "markdown", text: WEATHER }], unfurl_links: false, unfurl_media: false });
     expect(posted[0].text).toContain("•   ");
     expect(posted[0].text).toContain("<https://open-meteo.com|Open-Meteo>");
@@ -45,9 +47,33 @@ describe("sendMarkdown", () => {
     await expect(sendMarkdown(slack, "t", to, "hi")).rejects.toThrow("ratelimited");
     expect(calls).toBe(1);
   });
+
+  it("reports what was sent before a later message failed", async () => {
+    const { slack, posted } = fakeSlack(() => (posted.length ? "ratelimited" : undefined));
+    const sent: string[] = [];
+    await expect(sendMarkdown(slack, "t", to, "p ".repeat(6_000), (ts) => { sent.push(ts); })).rejects.toThrow("ratelimited");
+    expect(sent).toEqual(["1"]);
+  });
+
+  it("keeps a table's text short when it has one wide cell", async () => {
+    const { posted, slack } = fakeSlack((m) => (m.blocks ? "invalid_blocks" : undefined));
+    await sendMarkdown(slack, "t", to, `| h |\n|---|\n| ${"w".repeat(1_000)} |\n${"| a |\n".repeat(49)}`);
+    const text = posted.map((m) => m.text).join("\n");
+    expect(text.length).toBeLessThan(4_000);
+    expect(text.match(/^\| a \|$/gm)).toHaveLength(49);
+  });
 });
 
 describe("splitMarkdown", () => {
+  it("sends a table as plain lines when a row or its header fills a message", () => {
+    for (const table of [`| k | v |\n|---|---|\n| name | ${"z".repeat(10_000)} |\n| a | b |`, `| ${"x".repeat(12_001)} |\n|---|\n| val |`]) {
+      const out = splitMarkdown(table);
+      expect(out.length).toBeLessThanOrEqual(3);
+      expect(out.every((m) => m.length <= MARKDOWN_LIMIT)).toBe(true);
+      expect(out.join("").replace(/\n/g, "")).toBe(table.replace(/\n/g, ""));
+    }
+  });
+
   it("cuts a long answer between paragraphs and loses nothing", () => {
     const paragraphs = Array.from({ length: 60 }, (_, i) => `Paragraph ${i} ${"x".repeat(400)}`);
     const out = splitMarkdown(paragraphs.join("\n\n"));
