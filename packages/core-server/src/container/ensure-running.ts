@@ -34,3 +34,31 @@ export async function ensureContainerRunning(
     }
   }
 }
+
+/**
+ * Get a session's container ready for a turn: resume it if it is paused, and
+ * tell whether it can be used. Anything but "running" means it must be
+ * replaced, including one that can't be resumed any more.
+ *
+ * `probe` also checks one that Docker calls running, by running a command in
+ * it. Skip it when an agent is already open there.
+ */
+export async function wakeContainer(
+  containerManager: Pick<ContainerManager, "getContainerStatus" | "unpauseContainer" | "isContainerFrozen">,
+  containerId: string,
+  { probe = false } = {},
+): Promise<"running" | "exited" | "not_found"> {
+  const status = await containerManager.getContainerStatus(containerId);
+  if (status === "running") {
+    return probe && await containerManager.isContainerFrozen?.(containerId) ? "exited" : "running";
+  }
+  if (status !== "paused") return status;
+  try {
+    await containerManager.unpauseContainer(containerId);
+    return "running";
+  } catch (err) {
+    const after = await containerManager.getContainerStatus(containerId);
+    if (after === "paused") throw err;
+    return after;
+  }
+}

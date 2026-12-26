@@ -9,7 +9,12 @@ export interface SessionRegistryCallbacks {
   onIdleExpiry: (sessionId: string, containerId: string) => Promise<void>;
   onIdlePause: (sessionId: string, containerId: string) => Promise<void>;
   onExpired: (sessionId: string) => Promise<void>;
+  /** After a failed pause: is the container frozen for good? */
+  isFrozen?: (containerId: string) => Promise<boolean>;
 }
+
+/** Wait this long before pausing a session again after a failure. */
+const PAUSE_RETRY_MS = 10 * 60_000;
 
 export interface SessionRegistryConfig {
   idleTtlSecs: number;
@@ -764,13 +769,7 @@ export class SessionRegistry {
         this.isSessionPausable(id)
       ) {
         this.logPausedSavings(id, "idle-ttl teardown");
-        await this.callbacks.onIdleExpiry(id, session.container_id);
-        session.status = "resumable";
-        session.container_id = null;
-        await this.db
-          .update(schema.workspaces)
-          .set({ status: "resumable" as WorkspaceStatus, container_id: null })
-          .where(eq(schema.workspaces.session_id, id));
+        await this.releaseContainer(id, session);
       }
     }
 
@@ -778,7 +777,24 @@ export class SessionRegistry {
     await this.reapExpiredVolumes();
   }
 
+  /** Remove the session's container. Its next message gets a new one, with
+   *  the same volumes if the session is persistent. */
+  private async releaseContainer(sessionId: string, session: Workspace): Promise<void> {
+    await this.callbacks.onIdleExpiry(sessionId, session.container_id!);
+    session.status = "resumable";
+    session.container_id = null;
+    await this.db
+      .update(schema.workspaces)
+      .set({ status: "resumable" as WorkspaceStatus, container_id: null })
+      .where(eq(schema.workspaces.session_id, sessionId));
+  }
+
+  private readonly pauseFailedAt = new Map<string, number>();
+
   private async pauseSession(sessionId: string, session: Workspace): Promise<void> {
+    const failedAt = this.pauseFailedAt.get(sessionId);
+    if (failedAt !== undefined && Date.now() - failedAt < PAUSE_RETRY_MS) return;
+
     // Evict oldest paused workstation if at capacity. Only persistent sessions
     // count against (or fall victim to) the workstation pause budget —
     // non-persistent paused chats are bounded by their own idle TTL teardown.
@@ -788,10 +804,17 @@ export class SessionRegistry {
     try {
       await this.callbacks.onIdlePause(sessionId, session.container_id!);
     } catch (err) {
-      this.log.error({ sessionId, containerId: session.container_id, err }, "Failed to pause container, skipping");
+      if (await this.callbacks.isFrozen?.(session.container_id!).catch(() => false)) {
+        this.log.warn({ sessionId, containerId: session.container_id }, "Container is frozen and can't be resumed: replacing it");
+        await this.releaseContainer(sessionId, session);
+        return;
+      }
+      this.pauseFailedAt.set(sessionId, Date.now());
+      this.log.error({ sessionId, containerId: session.container_id, err }, "Failed to pause container, will retry later");
       return;
     }
 
+    this.pauseFailedAt.delete(sessionId);
     session.status = "paused";
     this.pausedAtMs.set(sessionId, Date.now());
     await this.db

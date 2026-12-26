@@ -112,6 +112,15 @@ All notable changes to vonzio OSS core are recorded here. Releases are cut as
 
 ### Fixed
 
+- **Chats that stopped answering after the container runtime restarted.** When
+  Sysbox restarts, for example in an automatic system update, it forgets the
+  containers already running: pausing one then freezes it for good. vonzio now
+  notices, removes that container and keeps the chat, whose next message gets a
+  new one with its files and history. A pause that fails for another reason is
+  tried again after 10 minutes instead of every 30 seconds.
+- **A chat whose container was replaced remembers the conversation.** Without
+  persistent sessions, the agent forgot it unless you had restarted the chat
+  yourself.
 - **Tokens in web addresses no longer reach the server's logs.** API tokens sent
   as `?token=`, signed preview links, preview codes, invite and password reset
   links, sign-in callbacks and playbook webhook addresses were logged in full.

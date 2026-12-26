@@ -75,6 +75,9 @@ export async function* demuxLines(stream: AsyncIterable<Buffer | string>): Async
   }
 }
 
+/** How long a container may take to run `true` before it is suspected frozen. */
+const FROZEN_PROBE_MS = 3000;
+
 export class DockerManager implements ContainerManager {
   constructor(
     private docker: Docker,
@@ -175,6 +178,7 @@ export class DockerManager implements ContainerManager {
   async removeContainer(id: string, force = false): Promise<void> {
     const container = this.docker.getContainer(id);
     await container.remove({ force });
+    this.frozen.delete(id);
   }
 
   /** Feature 0041: resize a RUNNING container's memory limit live (cgroup
@@ -376,6 +380,7 @@ export class DockerManager implements ContainerManager {
   async getContainerStatus(
     id: string,
   ): Promise<"running" | "paused" | "exited" | "not_found"> {
+    if (this.frozen.has(id)) return "exited";
     try {
       const container = this.docker.getContainer(id);
       const info = await container.inspect();
@@ -568,12 +573,72 @@ export class DockerManager implements ContainerManager {
 
   async pauseContainer(id: string): Promise<void> {
     const container = this.docker.getContainer(id);
-    await container.pause();
+    try {
+      await container.pause();
+    } catch (err) {
+      // The runtime may have frozen it and still reported a failure.
+      if (await this.pauseAgain(id) !== "paused") throw err;
+    }
   }
 
   async unpauseContainer(id: string): Promise<void> {
     const container = this.docker.getContainer(id);
-    await container.unpause();
+    try {
+      await container.unpause();
+    } catch (first) {
+      // Someone else resumed it meanwhile, or a passing error: try once more.
+      if (!(await container.inspect()).State.Paused) return;
+      try {
+        await container.unpause();
+      } catch (err) {
+        // Only the runtime's own refusal is final, not an unreachable Docker.
+        if ((err as { statusCode?: number }).statusCode === 500) this.frozen.add(id);
+        throw first;
+      }
+    }
+  }
+
+  /**
+   * Containers frozen for good. It happens when the container runtime loses
+   * track of them: Sysbox forgets every running container when it restarts.
+   * Pausing one freezes it and fails, Docker keeps calling it running, and
+   * nothing can resume it. Removing it works.
+   */
+  private readonly frozen = new Set<string>();
+
+  /** Pausing is the sure test: an already frozen container refuses it. */
+  private async pauseAgain(id: string): Promise<"paused" | "frozen" | "unknown"> {
+    const container = this.docker.getContainer(id);
+    try {
+      await container.pause();
+      return "paused";
+    } catch (err) {
+      if (!/container not running/.test(err instanceof Error ? err.message : "")) return "unknown";
+      const state = await container.inspect().then((info) => info.State, () => null);
+      if (!state?.Running || state.Paused) return "unknown";
+      this.frozen.add(id);
+      return "frozen";
+    }
+  }
+
+  async isContainerFrozen(id: string): Promise<boolean> {
+    if (this.frozen.has(id)) return true;
+    let timer: NodeJS.Timeout | undefined;
+    const answers = (async () => {
+      let refused = false;
+      for await (const line of this.execInContainer(id, ["true"])) refused ||= line.includes("paused container");
+      return !refused;
+    })().catch(() => true); // gone, or paused the normal way: not our case
+    const late = new Promise<boolean>((resolve) => { timer = setTimeout(() => resolve(false), FROZEN_PROBE_MS); });
+    try {
+      if (await Promise.race([answers, late])) return false;
+    } finally {
+      clearTimeout(timer);
+    }
+    // Slow, or frozen?
+    const result = await this.pauseAgain(id);
+    if (result === "paused") await this.unpauseContainer(id);
+    return result === "frozen";
   }
 
   async ensureNetwork(name: string, opts?: { internal?: boolean }): Promise<void> {

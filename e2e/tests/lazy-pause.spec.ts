@@ -31,7 +31,7 @@ function asArray(json: unknown): any[] {
 
 function docker(...args: string[]): string {
   try {
-    return execFileSync("docker", args, { encoding: "utf8" }).trim();
+    return execFileSync("docker", args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }).trim();
   } catch {
     return "";
   }
@@ -45,6 +45,29 @@ function sessionContainerState(sessionId: string): string {
   );
   if (!id) return "";
   return docker("inspect", "--format", "{{.State.Status}}", id.split("\n")[0]);
+}
+
+function sessionContainerId(sessionId: string): string {
+  return docker("ps", "-aq", "--no-trunc", "--filter", `label=vonzio-session-id=${sessionId}`).split("\n")[0];
+}
+
+/** How many times the server gave a new container the conversation so far. */
+function replays(): number {
+  const project = process.env.COMPOSE_PROJECT_NAME ?? "vonzio-e2e-chat";
+  const id = docker("ps", "-q", "--filter", `label=com.docker.compose.project=${project}`, "--filter", "label=com.docker.compose.service=server");
+  return docker("logs", id).split("Replaying conversation transcript").length - 1;
+}
+
+/** Freeze a container behind Docker's back: it still says "running", but
+ *  nothing in it runs and it can't be paused or resumed. That is what is left
+ *  of a container after its runtime (Sysbox) restarted. */
+function freeze(containerId: string): void {
+  docker(
+    "run", "--rm", "--privileged", "--pid=host", "--cgroupns=host", "-v", "/sys/fs/cgroup:/cg", "alpine:3.20",
+    "sh", "-c", `echo 1 > "$(find /cg -type d -name '*${containerId}*' | head -1)/cgroup.freeze"`,
+  );
+  expect(docker("inspect", "--format", "{{.State.Status}}", containerId)).toBe("running");
+  expect(docker("exec", containerId, "echo", "alive"), "the container should be frozen").not.toBe("alive");
 }
 
 test.describe.serial("idle-pause / resume round-trip (#333)", () => {
@@ -64,7 +87,7 @@ test.describe.serial("idle-pause / resume round-trip (#333)", () => {
   });
 
   // Cold agent spawn + a >40s deliberate idle wait + resume round-trip.
-  test.setTimeout(420_000);
+  test.setTimeout(900_000);
 
   test("chat, idle-pause on disconnect, resume on return", async ({ browser }) => {
     // ── 1. Same setup as chat.spec.ts: admin, login, mock-backed profile ──
@@ -146,5 +169,50 @@ test.describe.serial("idle-pause / resume round-trip (#333)", () => {
     // Two canned replies now — the resumed turn produced a fresh one.
     await expect(page.getByText(MOCK_REPLY).nth(1)).toBeVisible({ timeout: 180_000 });
     expect(sessionContainerState(sessionId)).toBe("running");
+
+    const reopen = async () => {
+      page = await browser.newPage();
+      await page.goto("/login");
+      await page.locator('input[type="email"]').fill(ADMIN.email);
+      await page.locator('input[type="password"]').fill(ADMIN.password);
+      await page.getByRole("button", { name: /sign in/i }).click();
+      await expect(page).not.toHaveURL(/\/login/);
+      await page.goto(`/w/${sessionId}`);
+    };
+    const sendAndExpectReply = async (text: string, nth: number) => {
+      const box = page.getByPlaceholder(/message vonzio/i);
+      await expect(box).toBeVisible({ timeout: 20_000 });
+      await box.fill(text);
+      await box.press("Enter");
+      await expect(page.getByText(MOCK_REPLY).nth(nth)).toBeVisible({ timeout: 180_000 });
+    };
+
+    // ── 6. Frozen container, found by the idle sweep: removed, chat kept ──
+    await page.close();
+    const second = sessionContainerId(sessionId);
+    freeze(second);
+    await expect
+      .poll(() => sessionContainerId(sessionId), {
+        message: "the sweep should remove a frozen container",
+        timeout: 120_000,
+        intervals: [5_000],
+      })
+      .toBe("");
+    await reopen();
+    await sendAndExpectReply("after the sweep", 2);
+    expect(replays(), "the new container should be told the conversation so far").toBe(1);
+
+    // ── 7. Frozen container, found by the next message: replaced ──
+    await page.close();
+    await expect
+      .poll(() => sessionContainerState(sessionId), { timeout: 120_000, intervals: [5_000] })
+      .toBe("paused");
+    const third = sessionContainerId(sessionId);
+    docker("unpause", third);
+    freeze(third);
+    await reopen();
+    await sendAndExpectReply("before the sweep", 3);
+    expect(sessionContainerId(sessionId)).not.toBe(third);
+    expect(replays()).toBe(2);
   });
 });
