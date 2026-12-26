@@ -112,6 +112,10 @@ All notable changes to vonzio OSS core are recorded here. Releases are cut as
 
 ### Fixed
 
+- **Slack: answering an agent's notification in its thread continues the chat
+  that sent it**, instead of starting a new one. When a chat has several
+  threads, its answers go to the one you wrote in last. Expired chats come
+  back, as in Telegram.
 - **Accents typed in a chat's terminal were dropped.**
 - **`vonzio chat --local` waited only a minute for your machine.** An answer to
   "Run this?" can now take 5 minutes, and a command its full 2 minutes.

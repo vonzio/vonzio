@@ -15,7 +15,7 @@
 // have the table from v1 -- the plugin migration no-ops. Fresh
 // installs without the slack plugin never need the table.
 
-import { pgTable, text, serial, index } from "drizzle-orm/pg-core";
+import { pgTable, text, serial, index, primaryKey } from "drizzle-orm/pg-core";
 
 /**
  * Slack thread routing: links a (team, channel, thread_ts) triple to
@@ -39,4 +39,23 @@ export const slackThreadMappings = pgTable(
     index("slack_thread_lookup_idx").on(table.slack_team_id, table.slack_channel_id, table.slack_thread_ts),
     index("slack_thread_session_idx").on(table.session_id),
   ],
+);
+
+/**
+ * Which session sent a notification, so that an answer in its thread can
+ * continue it. Kept apart from slack_thread_mappings on purpose: a session
+ * mapped there posts all its answers to the thread, and a notification alone
+ * must not start that. The mapping is added when the user answers.
+ */
+export const slackNotices = pgTable(
+  "slack_notices",
+  {
+    slack_team_id: text("slack_team_id").notNull(),
+    slack_channel_id: text("slack_channel_id").notNull(),
+    message_ts: text("message_ts").notNull(),
+    session_id: text("session_id").notNull(),
+    user_id: text("user_id").notNull(),
+    sent_at: text("sent_at").notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.slack_team_id, table.slack_channel_id, table.message_ts] })],
 );

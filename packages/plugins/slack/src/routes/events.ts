@@ -17,7 +17,7 @@
 import { createHmac, timingSafeEqual, randomUUID } from "node:crypto";
 import type { FastifyInstance, FastifyRequest, FastifyReply } from "fastify";
 import fp from "fastify-plugin";
-import { eq, and } from "drizzle-orm";
+import { eq, and, desc } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import type { Workspace } from "@vonzio/shared";
 import type {
@@ -36,6 +36,7 @@ import type {
 import type { SlackService } from "../services/slack-service.js";
 import type { SlackConfig } from "../types.js";
 import { slackThreadMappings } from "../db/schema.js";
+import { sessionOfNotice } from "../services/notices.js";
 
 /**
  * Inline schema namespace so `schema.slackThreadMappings` call sites
@@ -109,6 +110,10 @@ export interface SlackEventsRoutesOptions {
 
 // Track active sessions to buffer tokens and send complete responses
 const sessionBuffers = new Map<string, { tokens: string[]; toolCalls: string[] }>();
+
+// The thread each session was last written to from. A session can have several
+// (its own, and those of its notifications): the answer goes where the user is.
+const lastThreads = new Map<string, { channel: string; threadTs: string; messageTs: string }>();
 
 // /model picker message_ts → { sessionId, modelIds }. Slack option `value`
 // caps at 75 bytes; encoding `set:<UUID>:<model_id>` is borderline and blows
@@ -516,8 +521,31 @@ function registerSlackRoutes(server: FastifyInstance, opts: SlackEventsRoutesOpt
           eq(schema.slackThreadMappings.slack_team_id, teamId),
           eq(schema.slackThreadMappings.slack_channel_id, channel),
           eq(schema.slackThreadMappings.slack_thread_ts, threadTs),
-        ));
-      const existingMapping = existingMappings[0];
+        ))
+        .orderBy(desc(schema.slackThreadMappings.id));
+      let existingMapping: typeof existingMappings[number] | undefined = existingMappings[0];
+
+      // Bring its chat back if it expired. A deleted one is gone: start anew.
+      if (existingMapping && !await sessionRegistry.resurrect(existingMapping.session_id, existingMapping.user_id)) {
+        existingMapping = undefined;
+      }
+
+      // The thread of an agent's notification: from now on it's that chat's.
+      if (!existingMapping && event.thread_ts) {
+        const noticeSessionId = await sessionOfNotice(db, { teamId, channel, ts: threadTs }, userId);
+        const session = noticeSessionId && await sessionRegistry.resurrect(noticeSessionId, userId);
+        if (session) {
+          [existingMapping] = await db.insert(schema.slackThreadMappings).values({
+            slack_team_id: teamId,
+            slack_channel_id: channel,
+            slack_thread_ts: threadTs,
+            session_id: session.session_id,
+            user_id: userId,
+            profile_id: session.profile_id,
+            created_at: new Date().toISOString(),
+          }).returning();
+        }
+      }
 
       // In-thread commands. Telegram uses `/cmd` but Slack mentions
       // already routed us here, so any single-word body that matches a
@@ -541,6 +569,7 @@ function registerSlackRoutes(server: FastifyInstance, opts: SlackEventsRoutesOpt
         // Existing thread → continue the session
         sessionId = existingMapping.session_id;
         profileId = existingMapping.profile_id;
+        lastThreads.set(sessionId, { channel, threadTs, messageTs });
 
         // Wake the session if needed
         const session = workspaceService.get(sessionId);
@@ -753,18 +782,20 @@ function setupSlackRelay(
   // Helper: get Slack context for a session
   async function getSlackContext(sessionId: string) {
     const mappings = await db.select().from(schema.slackThreadMappings)
-      .where(eq(schema.slackThreadMappings.session_id, sessionId));
+      .where(eq(schema.slackThreadMappings.session_id, sessionId))
+      .orderBy(desc(schema.slackThreadMappings.id));
     const mapping = mappings[0];
     if (!mapping) return null;
+    const last = lastThreads.get(sessionId);
 
     const integration = await integrationService.getByUserAndType(mapping.user_id, "slack");
     if (!integration) return null;
 
     return {
       botToken: (integration.config as unknown as SlackConfig).bot_token,
-      channel: mapping.slack_channel_id,
-      threadTs: mapping.slack_thread_ts,
-      messageTs: mapping.slack_thread_ts,
+      channel: last?.channel ?? mapping.slack_channel_id,
+      threadTs: last?.threadTs ?? mapping.slack_thread_ts,
+      messageTs: last?.messageTs ?? mapping.slack_thread_ts,
     };
   }
 
