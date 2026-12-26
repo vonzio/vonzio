@@ -85,7 +85,7 @@
     "@vonzio/shared": "*",
     "drizzle-orm": "^0.45.1",
     "slackify-markdown": "^5.0.0",
-    "zod": "^3.24.4"
+    "zod": "^4.6.7"
   },
   "peerDependencies": {
     "fastify": "^5.12.0",

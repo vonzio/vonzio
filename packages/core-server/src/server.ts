@@ -412,7 +412,10 @@ export async function buildServer(deps: ServerDeps) {
 
   // Services
   const taskService = new TaskService(db, queue, orchestrator, profileService);
-  const workspaceService = new WorkspaceService(db, sessionRegistry, containerManager, sessionPresence);
+  const workspaceService = new WorkspaceService(db, sessionRegistry, containerManager, sessionPresence, {
+    stopSession: (sessionId) => orchestrator.stopDeletedSession(sessionId),
+    eventLog,
+  });
   const playbookService = new PlaybookService(db, integrationService);
   const notificationService = new NotificationService({
     telegramService,

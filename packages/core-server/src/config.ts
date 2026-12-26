@@ -25,7 +25,7 @@ const configSchema = z.object({
   REGISTRATION_ENABLED: z.string().transform((v) => {
     const lower = v.trim().toLowerCase();
     return !["false", "0", "no", "off", ""].includes(lower);
-  }).default("false"),
+  }).prefault("false"),
 
   // Email (Resend)
   RESEND_API_KEY: z.string().optional(),
@@ -60,7 +60,7 @@ const configSchema = z.object({
   DOCKER_ENABLED: z
     .string()
     .transform((v) => v === "true")
-    .default("true"),
+    .prefault("true"),
   // Preferred — Docker-CLI-compatible URL. Takes precedence over DOCKER_SOCKET
   // when set. Used in the default compose stack to point at docker-socket-proxy
   // (DOCKER_HOST=tcp://docker-proxy:2375) so core-server no longer holds the
@@ -105,7 +105,7 @@ const configSchema = z.object({
   EGRESS_ENFORCEMENT: z.string().transform((v) => {
     const lower = v.trim().toLowerCase();
     return !["false", "0", "no", "off", ""].includes(lower);
-  }).default("true"),
+  }).prefault("true"),
   // Extra hosts (comma-separated; each also allows its subdomains) every
   // enforced agent may reach, on top of the built-in allowlist and the agent's
   // own Network egress list. E.g. "docs.python.org,my-registry.internal.example".
@@ -116,7 +116,7 @@ const configSchema = z.object({
   EGRESS_BUILTIN_ALLOWLIST: z.string().transform((v) => {
     const lower = v.trim().toLowerCase();
     return !["false", "0", "no", "off"].includes(lower);
-  }).default("true"),
+  }).prefault("true"),
   EGRESS_PROXY_IMAGE: z.string().default("vonzio-egress-proxy:latest"),
   // The internal docker network agents are placed on under enforcement.
   EGRESS_PROXY_NETWORK: z.string().default("vonzio-egress"),
@@ -313,10 +313,10 @@ const configSchema = z.object({
   PROMETHEUS_ENABLED: z
     .string()
     .transform((v) => v === "true")
-    .default("false"),
+    .prefault("false"),
   METRICS_FLUSH_INTERVAL_SECS: z.coerce.number().default(60),
   METRICS_RETENTION_DAYS: z.coerce.number().default(7),
-  OLLAMA_ENABLED: z.string().transform((v) => v === "true").default("false"),
+  OLLAMA_ENABLED: z.string().transform((v) => v === "true").prefault("false"),
   // Teller config moved to the external @vonzio/plugin-teller plugin (its own
   // TELLER_* env schema + mtls_secrets policy entry). Core no longer reads it.
 });

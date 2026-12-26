@@ -1,4 +1,4 @@
-import { mkdirSync, appendFileSync, readFileSync, existsSync } from "node:fs";
+import { mkdirSync, appendFileSync, readFileSync, existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 export interface SessionEvent {
@@ -21,6 +21,8 @@ export const SESSION_ID_PATTERN = /^[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}$/;
 export class EventLog {
   private seqCounters = new Map<string, number>();
   private tokenBuffers = new Map<string, string>();
+  /** Sessions deleted since the server started: a late event must not bring them back. */
+  private deleted = new Set<string>();
 
   constructor(private dir: string) {
     mkdirSync(dir, { recursive: true });
@@ -35,6 +37,18 @@ export class EventLog {
   /** Whether something was ever said in this session, even if it was deleted since. */
   exists(sessionId: string): boolean {
     return existsSync(this.filePath(sessionId));
+  }
+
+  /**
+   * Erase what was said in a session. The empty file stays, so that `exists`
+   * still says its id was used and nobody can take it over.
+   */
+  delete(sessionId: string): void {
+    const path = this.filePath(sessionId);
+    this.deleted.add(sessionId);
+    this.tokenBuffers.delete(sessionId);
+    this.seqCounters.delete(sessionId);
+    writeFileSync(path, "");
   }
 
   private filePath(sessionId: string): string {
@@ -71,6 +85,7 @@ export class EventLog {
 
   /** Append an event. Tokens are buffered; all other types flush tokens first. */
   append(sessionId: string, type: string, data: Record<string, unknown>): void {
+    if (this.deleted.has(sessionId)) return;
     if (type === "token") {
       const existing = this.tokenBuffers.get(sessionId) ?? "";
       this.tokenBuffers.set(sessionId, existing + (data.text as string ?? ""));
