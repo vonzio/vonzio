@@ -4,9 +4,10 @@ import { stripTelegramHtml } from "./telegram-service.js";
 /** The Bot API calls an answer needs, already bound to one bot and one chat. */
 export interface LiveAnswerApi {
   /** Resolves to the new message's id. */
-  send(text: string, opts?: { html?: boolean; silent?: boolean }): Promise<number>;
+  send(text: string, opts?: { html?: boolean }): Promise<number>;
   edit(messageId: number, text: string, opts?: { html?: boolean }): Promise<void>;
   remove(messageId: number): Promise<void>;
+  /** Shows "typing…" at the top of the chat, for 5 s or until the next message. */
   typing(): void;
 }
 
@@ -26,7 +27,6 @@ export interface LiveAnswerOptions {
   sleep?: (ms: number) => Promise<void>;
 }
 
-export const WORKING_TEXT = "Working on it…";
 /** The shortest gap between two edits. */
 export const EDIT_INTERVAL_MS = 1500;
 /** Lets a few words gather, so the notification on the phone says something. */
@@ -35,32 +35,6 @@ const TYPING_REFRESH_MS = 4000;
 const MAX_BACKOFF_MS = 30_000;
 /** Telegram caps a message at 4096 characters; a growing text shows its end. */
 const VISIBLE_TAIL = 3500;
-
-const STEPS: Record<string, string> = {
-  Bash: "Running a command…",
-  Read: "Reading a file…",
-  Write: "Writing a file…",
-  Edit: "Editing a file…",
-  MultiEdit: "Editing a file…",
-  NotebookEdit: "Editing a file…",
-  Grep: "Searching the files…",
-  Glob: "Searching the files…",
-  WebSearch: "Searching the web…",
-  WebFetch: "Reading a web page…",
-  Task: "Working with a subagent…",
-  Agent: "Working with a subagent…",
-  TodoWrite: "Planning…",
-};
-
-/** A tool call in words. Never its input: that may hold a path or a secret. */
-export function stepText(tool: string): string {
-  if (STEPS[tool]) return STEPS[tool];
-  const mcp = /^mcp__(.+?)__(.+)$/.exec(tool);
-  if (!mcp) return WORKING_TEXT;
-  if (/web_?search/i.test(mcp[2])) return STEPS.WebSearch;
-  if (/web_?fetch/i.test(mcp[2])) return STEPS.WebFetch;
-  return `Using ${mcp[1].replace(/[_-]+/g, " ").trim()}…`;
-}
 
 /** One stretch of text between two tool calls, and the message showing it. */
 interface Block {
@@ -72,20 +46,16 @@ interface Block {
 }
 
 /**
- * One turn's answer in a Telegram chat, from "Working on it…" to the final text.
+ * One turn's answer in a Telegram chat, from the first words to the final text.
  *
- * Until there is text, one silent message says what the agent is doing. Each
- * block of text is a message of its own, which grows as the agent writes, and
- * the status message goes away when it appears.
+ * The chat shows "typing…" for as long as the turn runs. Each block of text is
+ * a message of its own, which grows as the agent writes.
  *
  * Bot API calls run one after another, so an older edit never lands on a newer
  * one. `push` and `step` never wait and never throw.
  */
 export class LiveAnswer {
   #block: Block = { text: "" };
-  #status = WORKING_TEXT;
-  #statusId: number | undefined;
-  #statusShown: string | undefined;
   /** The last block a tool call completed, once it is in the chat. */
   #lastLanded: string | undefined;
   #closed = false;
@@ -103,28 +73,25 @@ export class LiveAnswer {
     this.api.typing();
     this.#typing = setInterval(() => this.api.typing(), TYPING_REFRESH_MS);
     this.#typing.unref?.();
-    this.#schedule(0);
   }
 
   /** A piece of the answer. */
   push(text: string): void {
     if (this.#closed) return;
     this.#block.text += text;
-    if (this.#block.text.trim()) this.#schedule(FIRST_TEXT_MS);
+    if (this.#block.text.trim()) this.#schedule();
   }
 
   /** The agent called a tool: the text before it is complete. */
-  step(tool: string): void {
-    if (this.#closed) return;
-    this.#status = stepText(tool);
-    if (this.#block.text.trim()) {
-      const done = this.#nextBlock();
-      this.#enqueue("block", async () => {
-        await this.#land(done, done.text);
-        this.#lastLanded = done.text.trim();
-      });
-    }
-    this.#schedule(EDIT_INTERVAL_MS);
+  step(): void {
+    if (this.#closed || !this.#block.text.trim()) return;
+    const done = this.#nextBlock();
+    this.#enqueue("block", async () => {
+      await this.#land(done, done.text);
+      this.#lastLanded = done.text.trim();
+      // A new message ends the "typing…", and the work goes on.
+      if (!this.#closed) this.api.typing();
+    });
   }
 
   /** The turn is over. `text` is its last block, as the agent returned it. */
@@ -134,10 +101,10 @@ export class LiveAnswer {
     // A turn that was cut short returns no text: keep what it wrote.
     const body = text?.trim() || last.text.trim();
     // A turn that ends on a tool call returns the block already shown.
-    return this.#enqueue("answer", () =>
-      !last.text.trim() && body && body === this.#lastLanded
-        ? this.#dropStatus()
-        : this.#land(last, body || "_Agent completed with no text output._"));
+    return this.#enqueue("answer", async () => {
+      if (!last.text.trim() && body && body === this.#lastLanded) return;
+      await this.#land(last, body || "_Agent completed with no text output._");
+    });
   }
 
   /**
@@ -151,10 +118,7 @@ export class LiveAnswer {
     }
     const last = this.#close();
     if (last.text.trim()) this.#enqueue("block", () => this.#land(last, last.text));
-    return this.#enqueue("end", async () => {
-      await this.#dropStatus();
-      if (note) await this.#patiently(() => this.api.send(note));
-    });
+    return note ? this.#enqueue("end", () => this.#patiently(() => this.api.send(note))) : this.#queue;
   }
 
   #nextBlock(): Block {
@@ -178,10 +142,10 @@ export class LiveAnswer {
     return this.#queue;
   }
 
-  #schedule(minDelay: number): void {
+  #schedule(): void {
     if (this.#timer || this.#closed) return;
     const now = Date.now();
-    const at = Math.max(now + (this.#block.messageId === undefined ? minDelay : 0), this.#lastCallAt + (minDelay && EDIT_INTERVAL_MS), this.#pausedUntil);
+    const at = Math.max(now + (this.#block.messageId === undefined ? FIRST_TEXT_MS : 0), this.#lastCallAt + EDIT_INTERVAL_MS, this.#pausedUntil);
     this.#timer = setTimeout(() => {
       this.#timer = undefined;
       const block = this.#block;
@@ -191,11 +155,10 @@ export class LiveAnswer {
   }
 
   async #preview(block: Block): Promise<void> {
-    if (block.ended || this.#closed) return;
+    if (block.ended || this.#closed || !block.text.trim()) return;
     this.#lastCallAt = Date.now();
     try {
-      if (block.text.trim()) await this.#showText(block);
-      else await this.#showStatus();
+      await this.#showText(block);
       this.#failures = 0;
     } catch (err) {
       // Telegram said how long to wait, or something is wrong: try again
@@ -205,11 +168,7 @@ export class LiveAnswer {
       this.#pausedUntil = Date.now() + (wait === null ? backoff : wait * 1000);
       this.opts.onError?.(err, "preview");
     }
-    if (!block.ended && this.#stale(block)) this.#schedule(EDIT_INTERVAL_MS);
-  }
-
-  #stale(block: Block): boolean {
-    return block.text.trim() ? block.shown !== visible(block.text) : this.#statusShown !== this.#status;
+    if (!block.ended && block.shown !== visible(block.text)) this.#schedule();
   }
 
   async #showText(block: Block): Promise<void> {
@@ -218,26 +177,11 @@ export class LiveAnswer {
     // Plain text: half-written markdown is not valid markup.
     if (block.messageId === undefined) {
       block.messageId = await this.api.send(text);
-      block.shown = text;
-      await this.#dropStatus();
+      if (!this.#closed) this.api.typing();
     } else {
       await this.api.edit(block.messageId, text);
-      block.shown = text;
     }
-  }
-
-  async #showStatus(): Promise<void> {
-    const text = this.#status;
-    if (this.#statusShown === text) return;
-    if (this.#statusId === undefined) this.#statusId = await this.api.send(text, { silent: true });
-    else await this.api.edit(this.#statusId, text);
-    this.#statusShown = text;
-  }
-
-  async #dropStatus(): Promise<void> {
-    const id = this.#statusId;
-    this.#statusId = this.#statusShown = undefined;
-    if (id !== undefined) await this.api.remove(id).catch((err) => this.opts.onError?.(err, "status"));
+    block.shown = text;
   }
 
   /** Put a block's final text in its message, and the rest in new ones. */
@@ -258,7 +202,6 @@ export class LiveAnswer {
       if (block.messageId !== undefined && !ids.includes(block.messageId)) await this.api.remove(block.messageId).catch(() => {});
     } finally {
       if (ids.length) this.opts.onSent?.(ids);
-      await this.#dropStatus();
     }
     await after?.();
   }
