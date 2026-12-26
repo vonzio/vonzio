@@ -103,6 +103,7 @@ const plugin: VonzioPlugin<SlackPluginConfig> = {
       workspaceService: ctx.core.workspaces,
       orchestrator: ctx.core.orchestrator,
       eventLog: ctx.core.eventLog,
+      connectionManager: ctx.core.connectionManager,
       imageRewriterService: ctx.core.imageRewriter,
       modelListService: ctx.core.modelList,
       sessionEvents: ctx.sessionEvents,
