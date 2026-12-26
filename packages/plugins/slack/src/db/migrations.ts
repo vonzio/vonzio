@@ -27,4 +27,20 @@ const initialSchema: PluginMigration = {
   `,
 };
 
-export const slackMigrations: PluginMigration[] = [initialSchema];
+/** The session behind each notification, for answers in its thread. */
+const notices: PluginMigration = {
+  name: "0002_notices",
+  up: `
+    CREATE TABLE IF NOT EXISTS slack_notices (
+      slack_team_id TEXT NOT NULL,
+      slack_channel_id TEXT NOT NULL,
+      message_ts TEXT NOT NULL,
+      session_id TEXT NOT NULL,
+      user_id TEXT NOT NULL,
+      sent_at TEXT NOT NULL,
+      PRIMARY KEY (slack_team_id, slack_channel_id, message_ts)
+    );
+  `,
+};
+
+export const slackMigrations: PluginMigration[] = [initialSchema, notices];

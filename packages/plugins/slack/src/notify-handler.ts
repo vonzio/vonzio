@@ -11,11 +11,15 @@
 
 import { slackifyMarkdown } from "slackify-markdown";
 import type { NotificationHandler, PluginContext } from "@vonzio/plugin-api";
+import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import type { SlackConfig } from "./types.js";
+import { recordNotice } from "./services/notices.js";
 import { SlackService } from "./services/slack-service.js";
 
 interface SlackNotifyMetadata {
   userId?: string;
+  /** The session whose agent sends this, when one does. */
+  sessionId?: string;
 }
 
 function toSlackMrkdwn(markdown: string): string {
@@ -76,10 +80,19 @@ export function buildSlackNotifyHandler(ctx: PluginContext): NotificationHandler
           retryable: true,
         };
       }
-      await slackService.sendMessage(config.bot_token, {
+      const { ts } = await slackService.sendMessage(config.bot_token, {
         channel: dmChannel,
         text: toSlackMrkdwn(req.text),
       });
+      // So that answering in its thread continues the chat that sent it.
+      if (meta.sessionId) {
+        await recordNotice(
+          ctx.core.db as NodePgDatabase<Record<string, never>>,
+          { teamId: config.team_id, channel: dmChannel, ts },
+          meta.sessionId,
+          integration.user_id,
+        ).catch((err) => ctx.log.warn({ err: String(err), sessionId: meta.sessionId }, "Slack notification not recorded"));
+      }
       return { ok: true };
     } catch (err) {
       ctx.log.warn(

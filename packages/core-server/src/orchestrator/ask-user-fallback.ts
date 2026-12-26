@@ -172,6 +172,7 @@ export function createAskUserFallback(deps: AskUserFallbackDeps) {
         urgency: "high",
         source: "agent",
         taskId,
+        sessionId,
       });
       if (!result.success) {
         log.warn({ taskId, sessionId, userId, error: result.error }, "ask-user fallback notification failed");
