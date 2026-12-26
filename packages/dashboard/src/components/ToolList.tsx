@@ -5,7 +5,7 @@
  */
 import { useState, type ReactNode } from "react";
 import { ChevronRight, X } from "lucide-react";
-import { flip, isCustomTool, MORE_SWITCHES, STANDARD_SWITCHES, toolsInUse, toSave, type ToolSwitch } from "../lib/tool-choice.js";
+import { everyTool, FEWEST, flip, isCustomTool, MORE_SWITCHES, STANDARD_SWITCHES, toolsInUse, toSave, type ToolSwitch } from "../lib/tool-choice.js";
 
 interface Props {
   value: string[];
@@ -63,9 +63,11 @@ export function ToolList({ value, onChange }: Props) {
           onChange={(e) => setQuery(e.target.value)}
           style={{ flex: "1 1 180px", maxWidth: 280, fontSize: 13, padding: "6px 10px" }}
         />
-        <button type="button" onClick={() => onChange(custom.length > 0 ? [...toolsInUse([]), ...custom] : [])} style={{ ...PLAIN, marginLeft: "auto", fontSize: 12.5, color: "var(--vz-muted)" }}>
-          Reset to standard
-        </button>
+        <div style={{ marginLeft: "auto", display: "flex", gap: 16, flexWrap: "wrap" }}>
+          <button type="button" style={ACTION} onClick={() => onChange([...everyTool(), ...custom])}>Select all</button>
+          <button type="button" style={ACTION} title="Leaves one on: an agent needs at least one tool" onClick={() => onChange([FEWEST, ...custom])}>Deselect all</button>
+          <button type="button" style={ACTION} onClick={() => onChange(custom.length > 0 ? [...toolsInUse([]), ...custom] : [])}>Reset to standard</button>
+        </div>
       </div>
 
       {standard.map(row)}
@@ -128,3 +130,4 @@ function Words({ label, description }: { label: ReactNode; description: string }
 
 const ROW = { position: "relative", display: "flex", alignItems: "center", gap: 16, width: "100%", padding: "10px 0", borderBottom: "1px solid var(--vz-border)" } as const;
 const PLAIN = { background: "transparent", border: 0, padding: 0, cursor: "pointer", fontFamily: "inherit", textAlign: "left" } as const;
+const ACTION = { ...PLAIN, padding: "4px 0", fontSize: 12.5, color: "var(--vz-muted)" } as const;

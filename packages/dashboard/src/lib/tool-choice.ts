@@ -58,6 +58,11 @@ export const MORE_SWITCHES = ALL_TOOLS.map((t) => t.name)
 const BUILT_IN = new Set(ALL_TOOLS.map((t) => t.name));
 export const isCustomTool = (name: string) => !BUILT_IN.has(name);
 
+export const everyTool = () => [...BUILT_IN];
+/** What stays on when all are turned off. Naming none would mean the standard
+ *  set, and reading is the one that changes nothing. */
+export const FEWEST = "Read";
+
 /** The tools an agent really has: naming none means the standard set. */
 export function toolsInUse(saved: string[]): string[] {
   return saved.every((t) => t.startsWith("mcp__")) ? [...STANDARD_AGENT_TOOLS, ...saved] : saved;
