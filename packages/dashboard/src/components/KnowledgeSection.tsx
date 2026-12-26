@@ -131,7 +131,7 @@ export function KnowledgeSection(
     <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
       <p style={{ fontSize: 12.5, color: "var(--vz-muted)", margin: 0 }}>
         {isWorkspace
-          ? "Reference documents available only to this conversation"
+          ? "Reference documents available only to this chat"
           : "Reference documents shared across every chat this agent runs"}
         , mounted read-only at <code>/knowledge</code>. The agent reads them on demand (PDFs, text,
         code, markdown…). Up to {fmtSize(maxDocBytes())} per file.

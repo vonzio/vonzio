@@ -50,7 +50,7 @@ import { AgentSecretsPanel } from "../components/AgentSecretsPanel.js";
 
 // Tab identifiers — single source of truth so the hash gate, the Tabs
 // component, and the JSX render guards can't drift.
-const TAB_VALUES = ["overview", "tools", "extensions", "network"] as const;
+const TAB_VALUES = ["overview", "tools", "extensions", "environment"] as const;
 
 // Opt-in platform-MCP capability groups. Mirror of PLATFORM_CAPABILITY_GROUPS in
 // @vonzio/shared (the dashboard doesn't depend on shared) — keep in sync; the
@@ -59,12 +59,12 @@ const PLATFORM_CAPABILITY_GROUPS: { group: string; label: string; description: s
   {
     group: "platform_tools",
     label: "Manage the platform",
-    description: "Let this agent schedule playbooks, run tasks, and work with your workspaces, skills, subagents, and knowledge. Adds about 35 tools, which makes the first reply slower on small or self-hosted models.",
+    description: "Let this agent schedule playbooks, run tasks, and work with your chats, skills, subagents, and knowledge. Adds about 35 tools, which makes the first reply slower on small or self-hosted models.",
   },
   {
     group: "workspace_destructive",
-    label: "Delete workspaces",
-    description: "Let this agent permanently delete workspaces (tears down the container and drops the conversation).",
+    label: "Delete chats",
+    description: "Let this agent permanently delete chats (the messages, the files and the container).",
   },
   {
     group: "profiles_write",
@@ -74,7 +74,7 @@ const PLATFORM_CAPABILITY_GROUPS: { group: string; label: string; description: s
   {
     group: "preview_access",
     label: "Change preview exposure",
-    description: "Let this agent make a workspace's web service publicly reachable (public, or public-with-code). Off by default — turn on only if you want agents to expose ports to the internet.",
+    description: "Let this agent make a chat's web service publicly reachable (public, or public-with-code). Off by default — turn on only if you want agents to expose ports to the internet.",
   },
 ];
 type TabValue = (typeof TAB_VALUES)[number];
@@ -165,7 +165,8 @@ export function EditAgent() {
   // one place so a rename can't desync the hash gate, the tabs array, and
   // the JSX render guards.
   const [activeTab, setActiveTab] = useState<TabValue>(() => {
-    const hash = window.location.hash.replace("#", "") as TabValue;
+    // "network" is this tab's old name, kept for saved links.
+    const hash = window.location.hash.replace("#", "").replace(/^network$/, "environment") as TabValue;
     return TAB_VALUES.includes(hash) ? hash : "overview";
   });
   useEffect(() => {
@@ -491,7 +492,7 @@ export function EditAgent() {
     { value: "overview", label: "Overview" },
     { value: "tools", label: "Tools & MCP" },
     { value: "extensions", label: "Knowledge & subagents" },
-    { value: "network", label: "Advanced" },
+    { value: "environment", label: "Environment" },
   ];
 
   if (loadingProfile) {
@@ -688,6 +689,36 @@ export function EditAgent() {
                 </div>
               </Panel>
 
+              <Panel title="Limits">
+                <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 12 }}>
+                    <Field label="Max turns / message" hint="Empty = no limit (server cap: 200)">
+                      <Input
+                        type="number"
+                        min={0}
+                        max={10000}
+                        value={maxTurns}
+                        onChange={(e) => setMaxTurns(e.target.value)}
+                        placeholder="No limit"
+                      />
+                    </Field>
+                    {autoContinue && (
+                      <>
+                        <Field label="Max rounds" hint="Continuation rounds before stopping">
+                          <Input type="number" min={1} max={200} value={String(maxContinuations)} onChange={(e) => setMaxContinuations(parseInt(e.target.value) || 5)} />
+                        </Field>
+                        <Field label="Budget cap (USD)" hint="Empty = no cap">
+                          <Input type="number" step="0.1" min={0} value={continuationBudgetUsd} onChange={(e) => setContinuationBudgetUsd(e.target.value)} placeholder="No limit" />
+                        </Field>
+                      </>
+                    )}
+                  </div>
+                  <Checkbox checked={autoContinue} onChange={setAutoContinue}>Run until done (autonomous goal mode)</Checkbox>
+                  <p style={{ margin: "4px 0 0", fontSize: 12, color: "var(--vz-muted)" }}>
+                    Keep working until an independent judge confirms the goal is met (or a round/budget limit is hit) — not just until the turn limit. This is the default for the chat composer's “Run until done” toggle, which can override it per message.
+                  </p>
+                </div>
+              </Panel>
             </div>
           )}
 
@@ -699,6 +730,25 @@ export function EditAgent() {
               <Panel title="MCP servers">
                 <McpServerEditor servers={mcpServers} onChange={setMcpServers} />
               </Panel>
+              <Panel title="Platform capabilities">
+                <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                  <p style={{ fontSize: 12, color: "var(--vz-muted)", margin: 0 }}>
+                    Platform tools this agent may call via the built-in vonzio MCP. Off by default — enable only what this agent needs and what you trust it to do autonomously.
+                  </p>
+                  {PLATFORM_CAPABILITY_GROUPS.map((cap) => (
+                    <Checkbox
+                      key={cap.group}
+                      checked={platformCaps.includes(cap.group)}
+                      onChange={(on) =>
+                        setPlatformCaps((prev) => on ? [...new Set([...prev, cap.group])] : prev.filter((g) => g !== cap.group))
+                      }
+                    >
+                      <span style={{ fontWeight: 500 }}>{cap.label}</span>
+                      <span style={{ display: "block", fontSize: 11.5, color: "var(--vz-muted)" }}>{cap.description}</span>
+                    </Checkbox>
+                  ))}
+                </div>
+              </Panel>
             </div>
           )}
 
@@ -706,6 +756,9 @@ export function EditAgent() {
             <div style={{ display: "flex", flexDirection: "column", gap: 16, marginTop: 16 }}>
               <Panel title="Knowledge">
                 <KnowledgeSection profileId={editingId} />
+              </Panel>
+              <Panel title="Memory">
+                <Checkbox checked={memoryEnabled} onChange={setMemoryEnabled}>Remember facts across chats</Checkbox>
               </Panel>
               <Panel
                 title="Subagents"
@@ -755,22 +808,23 @@ export function EditAgent() {
                   emptyText="No skills yet — upload a .zip bundle or create one."
                 />
               </Panel>
-              <AgentSecretsPanel profileId={editingId} />
             </div>
           )}
 
-          {activeTab === "network" && (
+          {activeTab === "environment" && (
             <div style={{ display: "flex", flexDirection: "column", gap: 16, marginTop: 16 }}>
+              <p style={{ fontSize: 12.5, color: "var(--vz-muted)", margin: 0 }}>
+                Where this agent works: its container, network, code access and secrets.
+              </p>
               <Panel title="Runtime">
                 <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
                   <Field label="Setup commands" hint="Run on container start. One per line.">
                     <Textarea value={setupCommands} onChange={(e) => setSetupCommands(e.target.value)} placeholder="npm install" rows={3} />
                   </Field>
                   <div style={{ display: "flex", gap: 16, alignItems: "center", flexWrap: "wrap" }}>
-                    <Checkbox checked={persistentSessions} onChange={setPersistentSessions}>Persistent sessions</Checkbox>
-                    <Checkbox checked={memoryEnabled} onChange={setMemoryEnabled}>Agent memory</Checkbox>
-                  </div>
-                  <Field label="Workspace memory" hint={`RAM ceiling for this agent's container. Raise it for heavy builds or compose stacks. Default ${memDefault}; applies immediately to running workspaces (no restart).`}>
+                    <Checkbox checked={persistentSessions} onChange={setPersistentSessions}>Persistent workspace</Checkbox>
+                                      </div>
+                  <Field label="Memory limit" hint={`RAM ceiling for this agent's container. Raise it for heavy builds or compose stacks. Default ${memDefault}; applies immediately to running chats (no restart).`}>
                     <Select
                       options={[
                         { value: "", label: `Default (${memDefault})` },
@@ -798,62 +852,11 @@ export function EditAgent() {
                   {isAdmin && (
                     <Field
                       label="Docker access"
-                      hint="Let this agent run docker / docker compose in a nested daemon. Requires DOCKER_ACCESS_MODE set on the host and a docker-capable container image (e.g. vonzio-agent:dind). Forces allow-all egress for the workspace (no proxy/VPN)."
+                      hint="Let this agent run docker / docker compose in a nested daemon. Requires DOCKER_ACCESS_MODE set on the host and a docker-capable container image (e.g. vonzio-agent:dind). Forces allow-all egress for its chats (no proxy/VPN)."
                     >
                       <Checkbox checked={dockerAccess} onChange={setDockerAccess}>Enable Docker-in-Docker</Checkbox>
                     </Field>
                   )}
-                </div>
-              </Panel>
-
-              <Panel title="Platform capabilities">
-                <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
-                  <p style={{ fontSize: 12, color: "var(--vz-muted)", margin: 0 }}>
-                    Platform tools this agent may call via the built-in vonzio MCP. Off by default — enable only what this agent needs and what you trust it to do autonomously.
-                  </p>
-                  {PLATFORM_CAPABILITY_GROUPS.map((cap) => (
-                    <Checkbox
-                      key={cap.group}
-                      checked={platformCaps.includes(cap.group)}
-                      onChange={(on) =>
-                        setPlatformCaps((prev) => on ? [...new Set([...prev, cap.group])] : prev.filter((g) => g !== cap.group))
-                      }
-                    >
-                      <span style={{ fontWeight: 500 }}>{cap.label}</span>
-                      <span style={{ display: "block", fontSize: 11.5, color: "var(--vz-muted)" }}>{cap.description}</span>
-                    </Checkbox>
-                  ))}
-                </div>
-              </Panel>
-
-              <Panel title="Limits">
-                <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-                  <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 12 }}>
-                    <Field label="Max turns / task" hint="Empty = no limit (server cap: 200)">
-                      <Input
-                        type="number"
-                        min={0}
-                        max={10000}
-                        value={maxTurns}
-                        onChange={(e) => setMaxTurns(e.target.value)}
-                        placeholder="No limit"
-                      />
-                    </Field>
-                    {autoContinue && (
-                      <>
-                        <Field label="Max rounds" hint="Continuation rounds before stopping">
-                          <Input type="number" min={1} max={200} value={String(maxContinuations)} onChange={(e) => setMaxContinuations(parseInt(e.target.value) || 5)} />
-                        </Field>
-                        <Field label="Budget cap (USD)" hint="Empty = no cap">
-                          <Input type="number" step="0.1" min={0} value={continuationBudgetUsd} onChange={(e) => setContinuationBudgetUsd(e.target.value)} placeholder="No limit" />
-                        </Field>
-                      </>
-                    )}
-                  </div>
-                  <Checkbox checked={autoContinue} onChange={setAutoContinue}>Run until done (autonomous goal mode)</Checkbox>
-                  <p style={{ margin: "4px 0 0", fontSize: 12, color: "var(--vz-muted)" }}>
-                    Keep working until an independent judge confirms the goal is met (or a round/budget limit is hit) — not just until the turn limit. This is the default for the chat composer's “Run until done” toggle, which can override it per message.
-                  </p>
                 </div>
               </Panel>
 
@@ -962,7 +965,7 @@ export function EditAgent() {
                   <span style={{ fontSize: 12, color: "var(--vz-muted-2)" }}>No providers configured. Add one in Settings.</span>
                 )}
               </Panel>
-
+              <AgentSecretsPanel profileId={editingId} />
             </div>
           )}
         </Tabs>
@@ -1039,16 +1042,16 @@ export function EditAgent() {
         open={egressNudge !== null}
         onClose={() => navigate("/agents")}
         title="Network rules saved — restart to apply"
-        description="Egress changes take effect on new sessions only."
+        description="Network changes take effect in new chats only."
         footer={
           <Button size="sm" onClick={() => navigate("/agents")}>Got it</Button>
         }
       >
         <p style={{ fontSize: 13, color: "var(--vz-ink-2)", lineHeight: 1.5, margin: 0 }}>
-          {egressNudge} running workspace{egressNudge === 1 ? "" : "s"} for this agent
+          {egressNudge} running chat{egressNudge === 1 ? "" : "s"} for this agent
           {egressNudge === 1 ? " keeps" : " keep"} the network rules
           {egressNudge === 1 ? " it was" : " they were"} started with — including a
-          tighter allowlist. Start a new workspace, or restart a running one, for the
+          tighter allowlist. Start a new chat, or restart a running one, for the
           updated egress to apply.
         </p>
       </Modal>

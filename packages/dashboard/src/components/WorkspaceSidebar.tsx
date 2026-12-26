@@ -369,7 +369,7 @@ export function WorkspaceSidebar({ grouped, activeId, onSelect, onCreate, onUpda
             <span className="vz-new-task__plus">
               <Plus className="w-3.5 h-3.5" strokeWidth={2.5} />
             </span>
-            <span>New task</span>
+            <span>New chat</span>
             <span className="vz-kbd vz-new-task__kbd">⌘K</span>
           </button>
           {onCollapse && (
@@ -378,7 +378,7 @@ export function WorkspaceSidebar({ grouped, activeId, onSelect, onCreate, onUpda
               onClick={onCollapse}
               className="vz-action-btn shrink-0"
               title="Collapse list"
-              aria-label="Collapse workspace list"
+              aria-label="Collapse chat list"
             >
               <PanelLeftClose className="w-4 h-4" />
             </button>

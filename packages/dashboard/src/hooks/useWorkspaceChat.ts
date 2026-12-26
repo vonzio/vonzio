@@ -481,7 +481,7 @@ export function useWorkspaceChat({ sessionId, profileId, onContainerIdChange, on
         break;
       }
       case "session.closed":
-        addSystem("Session ended");
+        addSystem("Chat ended");
         log(`[${ts()}] Session closed`);
         break;
       case "workspace.title_updated":
@@ -525,7 +525,7 @@ export function useWorkspaceChat({ sessionId, profileId, onContainerIdChange, on
         startingSessionRef.current = false;
         if (msg.code === "SESSION_NOT_FOUND") {
           setMessages([]);
-          addSystem("Previous session expired. Start a new conversation.");
+          addSystem("This chat has expired. Start a new one.");
         } else {
           addSystem(`Error: ${msg.message}`);
         }

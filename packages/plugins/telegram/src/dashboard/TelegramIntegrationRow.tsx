@@ -91,7 +91,7 @@ export function TelegramIntegrationRow({
         size="xl"
         dismissable
         title="Telegram"
-        description="Connect Telegram bots to your sessions and playbooks."
+        description="Connect Telegram bots to your chats and playbooks."
       >
         <TelegramSettings />
       </Modal>

@@ -49,7 +49,7 @@ export function registerDefaults(): void {
   registerNavItem({
     id: "workspace",
     section: "primary",
-    label: "Workspace",
+    label: "Chats",
     to: "/w",
     icon: MessageSquare,
     match: (p) => p === "/w" || p.startsWith("/w/"),

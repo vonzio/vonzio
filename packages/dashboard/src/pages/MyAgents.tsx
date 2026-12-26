@@ -2,6 +2,7 @@
  * Profiles — agent configuration library.
  * Tabs: Profiles (primary), Tools, Skills, Subagents.
  */
+import { agentLabel } from "../lib/agent-name.js";
 import { useState, useEffect, useCallback, useRef, type ReactNode } from "react";
 import {
   Bot, Plus, Trash2, Pencil, Key as KeyIcon, Wrench, BookOpen, Copy, Sparkles, Star, Upload,
@@ -227,7 +228,7 @@ function ProfileSection() {
         open={!!confirmDeleteId}
         onClose={() => setConfirmDeleteId(null)}
         title="Delete agent?"
-        description="This agent will be removed. Sessions running with it finish on their old config; future runs need a different agent."
+        description="This agent will be removed. Chats running with it finish on their old settings; new ones need another agent."
         footer={
           <>
             <Button variant="ghost" size="sm" onClick={() => setConfirmDeleteId(null)}>Cancel</Button>
@@ -274,7 +275,7 @@ function ProfileCard({
         <div style={{ minWidth: 0 }}>
           <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
             <span style={{ fontWeight: 600, fontSize: 15, color: "var(--vz-ink)", letterSpacing: "-0.01em" }}>
-              {profile.name}
+              {agentLabel(profile.name)}
             </span>
             {profile.is_default && (
               <span title="Default agent" style={{ display: "inline-flex", alignItems: "center", gap: 3, color: "var(--vz-sodium)", fontSize: 11.5, fontWeight: 600 }}>

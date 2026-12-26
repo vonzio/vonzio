@@ -7,6 +7,7 @@
  * task / chosen agent ride along as router navigation state (HomeHandoff) and
  * are picked up once on the /w mount. "Start" sends the task right away.
  */
+import { agentLabel } from "../lib/agent-name.js";
 import { useState, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
 import { Bot, Sparkles, Send, Clock, Wrench, ArrowRight, Pin } from "lucide-react";
@@ -81,7 +82,7 @@ export function Home() {
         <input
           value={prompt}
           onChange={(e) => setPrompt(e.target.value)}
-          placeholder="Message vonzio…"
+          placeholder={`Message ${agentLabel((agents.find((a) => a.is_default) ?? agents[0])?.name)}…`}
           className="vz-input"
           style={{ flex: 1, padding: "12px 14px", fontSize: 14 }}
         />
@@ -190,7 +191,7 @@ function AgentCard({ agent, lastUsedAt, onStart }: { agent: ProfileSummary; last
     >
       <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
         <Bot size={16} style={{ color: "var(--vz-sodium)", flexShrink: 0 }} />
-        <span style={{ fontSize: 14, fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{agent.name}</span>
+        <span style={{ fontSize: 14, fontWeight: 600, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{agentLabel(agent.name)}</span>
         {agent.team_owned && (
           <span style={{ marginLeft: "auto", fontSize: 9.5, letterSpacing: "0.08em", textTransform: "uppercase", color: "var(--vz-muted-2)", border: "1px solid var(--vz-border)", borderRadius: 4, padding: "1px 5px" }}>Team</span>
         )}
