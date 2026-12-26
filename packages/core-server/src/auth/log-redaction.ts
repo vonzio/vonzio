@@ -88,3 +88,46 @@ export const LOG_REDACT_PATHS = [
   "requestCookies",
   "setCookies",
 ];
+
+/**
+ * Query parameters that carry a credential: API tokens on WebSocket upgrades
+ * and invite links (`token`), signed preview links (`_pvt`), preview access
+ * codes (`__vzc`, `__vzc_code`), OAuth callbacks (`code`, `state`), and the
+ * usual names for keys in outside URLs.
+ */
+const SECRET_PARAMS = [
+  "token", "access_token", "refresh_token", "id_token",
+  "_pvt", "__vzc", "__vzc_code",
+  "code", "state",
+  "key", "api_key", "apikey", "secret", "client_secret", "password",
+  "sig", "signature",
+].join("|");
+
+/** `?token=value`, up to the end of the value. */
+const PLAIN_PARAM = new RegExp(`([?&](?:${SECRET_PARAMS})=)[^&#\\s"\\\\]+`, "gi");
+
+/**
+ * The same inside an encoded URL (`?return=https%3A%2F%2F…%3F_pvt%3Dvalue`),
+ * at any depth of encoding. The value ends at a separator encoded as deep as
+ * its own `=`; one encoded deeper is part of the value.
+ */
+const ENCODED_PARAM = new RegExp(
+  `(%(?:25)*(?:3F|26)(?:${SECRET_PARAMS})%((?:25)*)3D)(?:(?!%\\2(?:26|23))[^&#\\s"\\\\])+`,
+  "gi",
+);
+
+/** Routes with the secret in the path: playbook webhooks, password resets. */
+const SECRET_PATH = /(\/v1\/webhook\/playbook\/|\/api\/auth\/reset-password\/)[^/?#\s"\\]+/gi;
+
+/**
+ * Hide credentials carried by the URLs in a log line. Runs on the finished
+ * line (pino's `streamWrite` hook), so it covers request lines, "not found"
+ * messages, errors and plugins alike. A match never includes a quote or a
+ * backslash, so the line stays valid JSON.
+ */
+export function redactUrls(line: string): string {
+  return line
+    .replace(PLAIN_PARAM, `$1${REDACTED}`)
+    .replace(ENCODED_PARAM, `$1${REDACTED}`)
+    .replace(SECRET_PATH, `$1${REDACTED}`);
+}

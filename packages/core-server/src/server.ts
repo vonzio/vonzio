@@ -1,7 +1,7 @@
 import { defaultModelForProvider } from "./lib/default-model.js";
 import { cpus } from "node:os";
 import { existsSync, readFileSync } from "node:fs";
-import { LOG_REDACT_PATHS } from "./auth/log-redaction.js";
+import { LOG_REDACT_PATHS, redactUrls } from "./auth/log-redaction.js";
 import { join, dirname, resolve } from "node:path";
 import { serveDashboardIndex, previewFrameSrc } from "./dashboard-csp.js";
 import { assertDashboardParity } from "./plugins/parity-check.js";
@@ -120,6 +120,8 @@ export async function buildServer(deps: ServerDeps) {
       // Backstop: never let cookies, auth headers or set-cookie values
       // reach the log stream even if a handler logs a request object.
       redact: { paths: LOG_REDACT_PATHS, censor: "[redacted]" },
+      // Tokens also travel in URLs, which every request line contains.
+      hooks: { streamWrite: redactUrls },
     },
     // Accept OpenAPI annotation keywords (example, examples, etc.)
     // in route schemas. See ajvOptions for rationale. Sharing the

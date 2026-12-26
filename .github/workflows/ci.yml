@@ -135,6 +135,7 @@ jobs:
             packages/plugins/telegram \
             packages/core-server/src/orchestrator/retry.test.ts \
             packages/core-server/src/ws/local-tools.test.ts \
+            packages/core-server/src/auth/log-redaction.test.ts \
             packages/core-server/src/orchestrator/agent-comms.test.ts \
             packages/core-server/src/container/session-registry-sweep.test.ts \
             packages/core-server/src/routes/tasks-session-owner.test.ts \
