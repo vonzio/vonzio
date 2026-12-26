@@ -182,6 +182,8 @@ export interface OrchestratorDeps {
      *  targets. Defaults to FILE_SERVER_PORT when unset. */
     fileServerPort?: number;
     internalServerUrl?: string;
+    /** Where agents reach the local-fs MCP. Unset: no `vonzio chat --local`. */
+    localToolsServerUrl?: string;
     /** Used to decrypt VPN tunnel configs before passing to the sidecar. */
     encryptionKey?: string;
     /** Egress enforcement (feature 0005). When true, non-VPN agents run on an
@@ -409,6 +411,11 @@ export class Orchestrator extends EventEmitter {
       // Relayed to the session's CLI by ws/handler as a localtool.call frame.
       this.emit("task:local_tool_call", sessionId, callId, tool, input);
     });
+  }
+
+  /** Whether a CLI may lend its machine to a chat (`vonzio chat --local`). */
+  get supportsLocalTools(): boolean {
+    return !!this.deps.config.localToolsServerUrl;
   }
 
   resolveLocalTool(sessionId: string, callId: string, result: { output: string; exit_code?: number }): void {
@@ -1830,14 +1837,14 @@ export class Orchestrator extends EventEmitter {
     // container, and only Read shows the model an image. See docs/LOCAL_EXEC.md.
     const localExec = task.session_id ? this.deps.sessionRegistry.getLocalExec(task.session_id) : null;
     let disallowedTools: string[] | undefined;
-    if (localExec && this.deps.config.internalServerUrl && userId) {
+    if (localExec && this.deps.config.localToolsServerUrl && userId) {
       const localFsToken = `localfs_${nanoid()}`;
       this.localFsTokens.set(localFsToken, { userId, sessionId: task.session_id! });
       mcpTokensToClean.push({ type: "localfs", token: localFsToken });
       nonSdkServers.push({
         name: "local-fs",
         type: "http",
-        url: `${this.deps.config.internalServerUrl}/mcp/localfs`,
+        url: `${this.deps.config.localToolsServerUrl}/mcp/localfs`,
         headers: { Authorization: `Bearer ${localFsToken}` },
         // Longer than ours, so that the agent reads our explanation.
         timeout: Orchestrator.LOCAL_TOOL_TIMEOUT_MS + 20_000,
@@ -1901,11 +1908,11 @@ export class Orchestrator extends EventEmitter {
     // Local-exec surface note: the agent's file/shell tools act on the user's
     // machine, outside this container's sandbox. Steer it to the local_* tools
     // and to confirm-before-destroy, since the user can reject any call.
-    if (localExec) {
+    if (disallowedTools) {
       systemPrompt = addPromptSection(systemPrompt,
         `\n\n## Local-exec mode\n` +
         `Your file and shell tools run on the USER'S machine` +
-        (localExec.root ? ` at \`${localExec.root}\`` : "") +
+        (localExec?.root ? ` at \`${localExec.root}\`` : "") +
         `, OUTSIDE this container's sandbox. The built-in Bash/Edit/Write tools are disabled; ` +
         `use \`local_bash\`, \`local_read\`, \`local_write\`, \`local_edit\` instead — they execute on the user's filesystem. ` +
         `The built-in Read can't see the user's files: use it only for files attached to a message, under \`/workspace/uploads\`. ` +
@@ -3123,7 +3130,7 @@ export class Orchestrator extends EventEmitter {
       // endpoints (/mcp/platform, /mcp/memory, …) directly — routing them through
       // the egress proxy's deny-by-default allowlist blocks them and the built-in
       // MCP servers never connect.
-      noProxyHosts: internalServerHost(this.deps.config.internalServerUrl),
+      noProxyHosts: internalServerHost(this.deps.config.internalServerUrl || this.deps.config.localToolsServerUrl),
       // The configured model endpoint may sit on a private address / custom
       // port (LAN Ollama, self-hosted OpenAI-compatible server) — the proxy
       // allows exactly these host:port pairs past its public-IP/port checks.
@@ -3239,7 +3246,7 @@ export class Orchestrator extends EventEmitter {
    *  the reachable internal IP. Returns [] when no internal URL is configured
    *  (OSS) or the host can't be resolved. */
   private async resolveInternalExtraHosts(): Promise<string[]> {
-    const hosts = internalServerHost(this.deps.config.internalServerUrl);
+    const hosts = internalServerHost(this.deps.config.internalServerUrl || this.deps.config.localToolsServerUrl);
     const entries: string[] = [];
     for (const h of hosts) {
       try {

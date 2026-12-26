@@ -386,6 +386,7 @@ export async function buildServer(deps: ServerDeps) {
       fileServerPort: config.FILE_SERVER_PORT,
       previewUrlTemplate: config.PREVIEW_URL_TEMPLATE,
       internalServerUrl: config.INTERNAL_SERVER_URL,
+      localToolsServerUrl: config.INTERNAL_SERVER_URL || config.LOCAL_TOOLS_SERVER_URL,
       encryptionKey: config.ENCRYPTION_KEY,
       egressEnforcement: config.EGRESS_ENFORCEMENT,
       egressProxyNetwork: config.EGRESS_PROXY_NETWORK,

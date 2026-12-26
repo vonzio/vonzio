@@ -219,6 +219,8 @@ The full env var reference is in [packages/core-server/src/config.ts](../package
 | `PROMPT_PREREAD` | `on` | While a workspace is prepared, have a self-hosted model (an OpenAI-type key with its own URL) read the agent's instructions, so they are cached when the message arrives. `off` if that endpoint bills per token |
 | `EGRESS_ENFORCEMENT` | `1` (new installs) | Agents reach the internet only through the egress proxy (model endpoint + built-in registries/git hosts + allowlists). `0` = unrestricted. Upgraded installs are pinned to `0` — see [HARDENING.md](HARDENING.md#restrict-agent-egress). |
 | `EGRESS_ALLOWED_HOSTS` | unset | Comma-separated extra hosts every agent may reach (subdomains included) |
+| `LOCAL_TOOLS_SERVER_URL` | `http://server:3000` in Docker | Where agent containers reach the server for `vonzio chat --local`. Unset: `--local` is refused |
+| `INTERNAL_SERVER_URL` | unset | Same address for the other built-in tools (memory, notifications, mail, calendar, platform, plugins). Set it to `http://server:3000` to turn them on |
 | `EGRESS_BUILTIN_ALLOWLIST` | `true` | `false` drops the built-in list of model providers, package registries and git hosts |
 
 OAuth integrations (GitHub, Google, Slack, etc.) require their client id/secret pairs — see `config.ts` for the variable names.

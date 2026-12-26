@@ -112,6 +112,9 @@ All notable changes to vonzio OSS core are recorded here. Releases are cut as
 
 ### Fixed
 
+- **`vonzio chat --local` works on self-hosted installs.** The server's address
+  for it was missing from the Docker setup, so the agent was told to use your
+  computer without the tools to do it. A server that can't do it now says so.
 - **Accents typed in a chat's terminal were dropped.**
 - **`vonzio chat --local` waited only a minute for your machine.** An answer to
   "Run this?" can now take 5 minutes, and a command its full 2 minutes.
