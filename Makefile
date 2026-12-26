@@ -65,7 +65,7 @@ dev-oss: ## Same as `make dev` but with REGISTRATION_ENABLED=false (OSS single-u
 # verification before `make dev-oss` will boot past migration 9.
 # Requires DATABASE_URL + BETTER_AUTH_SECRET in .env (or env).
 better-auth-migrate: ## Create Better Auth tables on a fresh DB (run once after `docker run vonzio-pg`)
-	npx @better-auth/cli@latest migrate -y
+	npx tsx packages/core-server/src/auth/migrate.ts
 
 docker-dev-oss: ## Like `make docker-dev` but OSS single-user mode + egress enforcement ON (dogfood the secure path; builds the egress-proxy service)
 	REGISTRATION_ENABLED=false EGRESS_ENFORCEMENT=1 $(MAKE) docker-dev

@@ -139,6 +139,8 @@ jobs:
             packages/core-server/src/routes/tasks-session-owner.test.ts \
             packages/core-server/src/routes/workspace-get.test.ts \
             packages/core-server/src/events \
+            packages/core-server/src/container/session-volumes.test.ts \
+            packages/core-server/src/services/workspace-delete.test.ts \
             packages/core-server/src/container/ensure-running.test.ts \
             packages/core-server/src/services/anthropic-oauth-service.test.ts \
             packages/core-server/src/services/opencode-oauth-service.test.ts \
