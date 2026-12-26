@@ -122,6 +122,7 @@ export async function buildMcpServers(
           type: "http",
           url: server.url,
           headers: server.headers ?? {},
+          ...(server.timeout && { timeout: server.timeout }),
         };
         hasServers = true;
       }

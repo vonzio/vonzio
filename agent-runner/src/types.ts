@@ -7,6 +7,8 @@ export interface McpServerConfig {
   env?: Record<string, string>;
   url?: string;
   headers?: Record<string, string>;
+  /** How long one tool call may take, in ms (a minute without it). */
+  timeout?: number;
 }
 
 export interface ToolFilePayload {

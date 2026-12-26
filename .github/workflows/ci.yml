@@ -136,6 +136,7 @@ jobs:
             packages/core-server/src/orchestrator/agent-comms.test.ts \
             packages/core-server/src/container/session-registry-sweep.test.ts \
             packages/core-server/src/routes/tasks-session-owner.test.ts \
+            packages/core-server/src/routes/workspace-get.test.ts \
             packages/core-server/src/events \
             packages/core-server/src/container/ensure-running.test.ts \
             packages/core-server/src/services/anthropic-oauth-service.test.ts \
@@ -170,6 +171,7 @@ jobs:
             packages/core-server/src/dashboard-csp.test.ts \
             agent-runner/src/agent-tools.test.ts \
             agent-runner/src/ask-user.test.ts \
+            agent-runner/src/tool-loader.test.ts \
             packages/dashboard
       - name: llm-gateway unit tests
         run: npm ci --prefix packages/llm-gateway --no-audit --no-fund && npm test --prefix packages/llm-gateway

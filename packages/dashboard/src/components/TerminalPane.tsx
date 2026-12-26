@@ -1,7 +1,12 @@
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
+import { Confirm } from "../brand/components.js";
+import { workspaceArchiveUrl, workspaceFileUrl } from "../api/client.js";
+import { triggerDownload } from "../lib/download.js";
+import { parseGet, VZ_OSC, type GetRequest } from "../lib/terminal-get.js";
 
 /**
  * A single PTY pane: one xterm.js terminal wired to one shell on the
@@ -25,6 +30,21 @@ export function TerminalPane({
   const termRef = useRef<Terminal | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
+  // `vz get`: the file the shell offers. One at a time; others are dropped.
+  const [offer, setOffer] = useState<GetRequest | null>(null);
+  const answer = useCallback((yes: boolean) => {
+    if (yes && offer) {
+      triggerDownload(offer.folder
+        ? workspaceArchiveUrl(workspaceId, [offer.path], offer.name || "workspace")
+        : workspaceFileUrl(workspaceId, offer.path));
+    }
+    setOffer(null);
+    termRef.current?.focus();
+  }, [offer, workspaceId]);
+  const refuse = useCallback(() => answer(false), [answer]);
+  // It opens while the user types: Enter must not accept it, so Cancel comes first.
+  const offerRef = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (offer) offerRef.current?.querySelector("button")?.focus(); }, [offer]);
 
   useEffect(() => {
     if (!hostRef.current) return;
@@ -42,12 +62,17 @@ export function TerminalPane({
     termRef.current = term;
     fitRef.current = fit;
     safeFit(fit);
+    term.parser.registerOscHandler(VZ_OSC, (data) => {
+      const request = parseGet(data);
+      if (request) setOffer((open) => open ?? request);
+      return true;
+    });
 
     const token = localStorage.getItem("vonzio_admin_token") ?? "";
     const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
     const ws = new WebSocket(
       `${proto}//${window.location.host}/v1/workspaces/${workspaceId}/terminal` +
-        `?term=${encodeURIComponent(terminalId)}&token=${encodeURIComponent(token)}`,
+        `?term=${encodeURIComponent(terminalId)}&vz=1&token=${encodeURIComponent(token)}`,
     );
     ws.binaryType = "arraybuffer";
     wsRef.current = ws;
@@ -114,10 +139,30 @@ export function TerminalPane({
   }, [visible]);
 
   return (
-    <div
-      ref={hostRef}
-      style={{ display: visible ? "block" : "none", width: "100%", height: "100%", padding: 6 }}
-    />
+    <>
+      <div
+        ref={hostRef}
+        style={{ display: visible ? "block" : "none", width: "100%", height: "100%", padding: 6 }}
+      />
+      {offer && createPortal(
+        <div ref={offerRef}>
+          <Confirm
+            open
+            title={offer.folder ? "Download this folder?" : "Download this file?"}
+            body={
+              <span style={{ overflowWrap: "anywhere" }}>
+                The terminal wants to send you <strong>{offer.path.replace(/^\/workspace\/?/, "") || "the whole workspace"}</strong>{offer.folder ? ", as a .zip" : ""}.
+              </span>
+            }
+            confirmLabel="Download"
+            tone="primary"
+            onConfirm={() => answer(true)}
+            onCancel={refuse}
+          />
+        </div>,
+        document.body,
+      )}
+    </>
   );
 }
 

@@ -82,6 +82,8 @@ export interface TerminalSessionOptions {
   /** Initial PTY size. */
   cols?: number;
   rows?: number;
+  /** Extra environment variables. */
+  env?: Record<string, string>;
 }
 
 /** A process kept running inside a container, spoken to line by line. */

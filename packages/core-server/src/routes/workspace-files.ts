@@ -216,7 +216,8 @@ export const workspaceFilesRoutes = fp(
     });
 
     // Archive one or more paths inside /workspace/. Defaults to zip
-    // (cross-platform); pass ?format=tar for an uncompressed tar.
+    // (cross-platform); pass ?format=tar for an uncompressed tar, or ?format=raw
+    // for one file as it is.
     server.get<{
       Params: { id: string };
       Querystring: { paths?: string | string[]; name?: string; format?: string };
@@ -245,6 +246,22 @@ export const workspaceFilesRoutes = fp(
         }
         const rel = abs.replace(/^\/workspace\/?/, "") || ".";
         relPaths.push(rel);
+      }
+
+      if (request.query.format === "raw") {
+        const file = relPaths.length === 1 ? `/workspace/${relPaths[0]}` : "";
+        let found = "";
+        if (file) {
+          for await (const chunk of containerManager.execInContainer(workspace.container_id, ["sh", "-c", `[ -f ${shellQuote(file)} ] && echo yes`])) found += chunk;
+        }
+        if (!found.includes("yes")) {
+          return reply.code(404).send(errorResponse(ErrorCodes.NOT_FOUND, "No such file"));
+        }
+        const buf = await containerManager.readFile(workspace.container_id, file);
+        const base = file.slice(file.lastIndexOf("/") + 1);
+        reply.header("Content-Type", "application/octet-stream");
+        reply.header("Content-Disposition", `attachment; filename="${base.replace(/[^a-zA-Z0-9._-]/g, "_")}"; filename*=UTF-8''${encodeURIComponent(base).replace(/['()*]/g, (c) => `%${c.charCodeAt(0).toString(16)}`)}`);
+        return reply.send(buf);
       }
 
       const format = request.query.format === "tar" ? "tar" : "zip";

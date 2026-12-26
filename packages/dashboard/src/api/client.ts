@@ -270,6 +270,11 @@ export function workspaceArchiveUrl(workspaceId: string, paths: string[], name?:
   return `/v1/workspaces/${workspaceId}/archive?${qs}${named}`;
 }
 
+/** One file, as it is. */
+export function workspaceFileUrl(workspaceId: string, path: string): string {
+  return `/v1/workspaces/${workspaceId}/archive?format=raw&paths=${encodeURIComponent(path)}`;
+}
+
 export async function uploadFiles(workspaceId: string, files: File[], dest?: string): Promise<{ uploaded: { name: string; size: number }[] }> {
   const formData = new FormData();
   // Append the destination FIRST so the streaming multipart parser sees it

@@ -4,6 +4,7 @@ import fp from "fastify-plugin";
 import type { SessionRegistry } from "../container/session-registry.js";
 import type { ContainerManager, TerminalSession } from "@vonzio/shared";
 import { authorizeTenantAccess } from "../auth/user-auth.js";
+import { VZ_ENV } from "./terminal-vz.js";
 
 export interface WorkspaceTerminalRoutesOptions {
   sessionRegistry: SessionRegistry;
@@ -31,6 +32,8 @@ const MAX_TERMINALS_PER_WORKSPACE = 12;
  *   server → client
  *     binary frames                          raw PTY output (xterm writes them)
  *     { type: "exit", code: number|null }    shell exited (then socket closes)
+ *
+ * `&vz=1` says that the client understands `vz get` (see terminal-vz.ts).
  */
 export const workspaceTerminalRoutes = fp(
   async (server: FastifyInstance, opts: WorkspaceTerminalRoutesOptions) => {
@@ -58,6 +61,7 @@ export const workspaceTerminalRoutes = fp(
       const termId = ((request.query as { term?: string } | undefined)?.term ?? "default")
         .replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 64) || "default";
       const key = `${id}::${termId}`;
+      const hasVz = (request.query as { vz?: string } | undefined)?.vz === "1";
       const workspace = sessionRegistry.get(id);
       if (!user || !workspace || !workspace.container_id || !authorizeTenantAccess(request, workspace)) {
         socket.close(4001, "Unauthorized");
@@ -124,6 +128,7 @@ export const workspaceTerminalRoutes = fp(
             cwd: "/workspace",
             cols: pendingResize?.cols,
             rows: pendingResize?.rows,
+            ...(hasVz && { env: VZ_ENV }),
           });
         } catch {
           socket.close(4011, "Failed to start shell");

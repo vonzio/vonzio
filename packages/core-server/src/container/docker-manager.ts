@@ -331,8 +331,9 @@ export class DockerManager implements ContainerManager {
       Tty: true,
       User: opts.user,
       WorkingDir: opts.cwd ?? "/workspace",
-      // TERM lets the shell + curses apps (vim, htop) emit proper escapes.
-      Env: ["TERM=xterm-256color"],
+      // TERM lets the shell + curses apps (vim, htop) emit proper escapes; without
+      // a UTF-8 locale, bash drops the accents typed.
+      Env: ["TERM=xterm-256color", "LANG=C.UTF-8", ...Object.entries(opts.env ?? {}).map(([k, v]) => `${k}=${v}`)],
     });
 
     // With Tty:true the hijacked stream is a single RAW duplex — Docker does
