@@ -112,6 +112,15 @@ All notable changes to vonzio OSS core are recorded here. Releases are cut as
 
 ### Fixed
 
+- **Disconnecting a sign-in account works again** (Settings → Account), and
+  says so when it fails.
+- **The server starts without downloading anything.** It fetched the sign-in
+  library's command-line tool from npm at every start, which failed offline and
+  could break a fresh developer setup. The tables are now created with the
+  installed library.
+- **Security updates**: sign-in library (better-auth 1.7), web server,
+  WebSocket, archive and routing libraries. No known critical or high severity
+  issue is left in the dependencies.
 - **Deleting a chat now deletes its data.** Its files, conversation log and
   documents stayed on the server. Work in progress is stopped first. If the
   files can't be removed, the chat stays in the list so you can try again.

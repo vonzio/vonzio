@@ -10,6 +10,8 @@
  *   GET  /v1/models               OpenAI-shaped list — core-server lists and
  *                                 validates the credential through byok's
  *                                 listModels(), which hits this.
+ *   POST /v1/chat/completions     OpenAI-shaped — byok's test that the model
+ *                                 answers, before an agent uses it.
  *   POST /v1/messages             Anthropic Messages API — streaming (SSE) and
  *                                 non-streaming. Returns a single canned text
  *                                 turn with stop_reason end_turn so the agent
@@ -94,6 +96,17 @@ const server = http.createServer((req, res) => {
       return sendJson(res, 200, {
         object: "list",
         data: [{ id: MODEL, object: "model", owned_by: "vonzio-e2e" }],
+      });
+    }
+
+    // OpenAI-shaped completion (core-server, via byok's model test).
+    if (req.method === "POST" && req.url.startsWith("/v1/chat/completions")) {
+      return sendJson(res, 200, {
+        id: "chatcmpl-e2e-mock",
+        object: "chat.completion",
+        model: MODEL,
+        choices: [{ index: 0, message: { role: "assistant", content: REPLY }, finish_reason: "stop" }],
+        usage: { prompt_tokens: 1, completion_tokens: 4, total_tokens: 5 },
       });
     }
 

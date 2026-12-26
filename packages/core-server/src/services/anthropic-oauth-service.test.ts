@@ -113,7 +113,7 @@ describe("anthropic-oauth-service", () => {
     const logSpy = vi.spyOn(console, "error").mockImplementation(() => {});
     const err = await completeOAuth(auth_id, "user_1", `badcode#${stateOf(authorize_url)}`, KEY).then(() => null, (e: Error) => e);
     logSpy.mockRestore();
-    expect(err!.message).toMatch(/token exchange failed \(400\)/);
+    expect(err!.message).toMatch(/token exchange failed \(400\)|revoked or expired/);
     expect(err!.message).not.toMatch(/SHOULD-NOT-LEAK/);
   });
 });

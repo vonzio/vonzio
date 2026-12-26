@@ -40,11 +40,9 @@ services:
       # plugin (so their frontends get bundled). Without it the built-ins are
       # refused at load and produce no frontend.
       - ../vonzio-plugins.builtins.json:/app/vonzio-plugins.builtins.json
-      # Startup wrapper (Better Auth migrate → server) + auth.ts the CLI
-      # reads. Mounted instead of COPY'd so script edits don't require an
+      # Startup wrapper (Better Auth migrate → server). Mounted instead of COPY'd so script edits don't require an
       # image rebuild.
       - ../scripts/start-dev.sh:/app/scripts/start-dev.sh:ro
-      - ../auth.ts:/app/auth.ts:ro
       # Teller is now the external @vonzio/plugin-teller plugin — mount its mTLS
       # cert + set TELLER_* per that plugin's README when you install it.
     # Override: run Better Auth schema migration, then API (watch) +

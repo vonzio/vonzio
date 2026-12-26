@@ -13,7 +13,7 @@ export const submitTaskSchema = z.object({
   profile_id: z.string().min(1).optional(),
   session_id: z.string().regex(SESSION_ID_PATTERN, "session_id may hold letters, digits, dots, dashes and underscores (128 at most)").optional(),
   allowed_tools: z.array(z.string()).optional(),
-  output_schema: z.record(z.unknown()).optional(),
+  output_schema: z.record(z.string(), z.unknown()).optional(),
   workspace: z
     .object({
       type: z.enum(["git", "files"]),
@@ -70,9 +70,9 @@ export const mcpServerSchema = z.object({
   tools: z.array(z.string()).optional(),
   command: z.string().optional(),
   args: z.array(z.string()).optional(),
-  env: z.record(z.string()).optional(),
+  env: z.record(z.string(), z.string()).optional(),
   url: z.string().optional(),
-  headers: z.record(z.string()).optional(),
+  headers: z.record(z.string(), z.string()).optional(),
 });
 
 export const subagentSchema = z.object({

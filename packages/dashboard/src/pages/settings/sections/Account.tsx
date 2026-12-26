@@ -38,7 +38,8 @@ export function AccountSection() {
     try {
       const account = accounts.find((a) => a.providerId === providerId);
       if (!account) return;
-      await authClient.unlinkAccount({ providerId });
+      const res = await authClient.unlinkAccount({ accountId: account.id });
+      if (res.error) throw new Error(res.error.message || "Failed to unlink");
       setAccounts((prev) => prev.filter((a) => a.providerId !== providerId));
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to unlink");
