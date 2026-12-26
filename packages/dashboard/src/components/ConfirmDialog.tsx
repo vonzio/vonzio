@@ -8,8 +8,6 @@ interface ConfirmDialogProps {
   message: string;
   confirmLabel?: string;
   confirmVariant?: "primary" | "danger";
-  /** Start on Cancel, when the dialog can open while the user is typing. */
-  focusCancel?: boolean;
   onConfirm: () => void;
   onCancel: () => void;
 }
@@ -20,12 +18,10 @@ export function ConfirmDialog({
   message,
   confirmLabel = "Confirm",
   confirmVariant = "danger",
-  focusCancel = false,
   onConfirm,
   onCancel,
 }: ConfirmDialogProps) {
   const confirmRef = useRef<HTMLButtonElement>(null);
-  const cancelRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -33,9 +29,10 @@ export function ConfirmDialog({
       if (e.key === "Escape") onCancel();
     };
     document.addEventListener("keydown", handler);
-    setTimeout(() => (focusCancel ? cancelRef : confirmRef).current?.focus(), 50);
+    // Focus confirm button when opened
+    setTimeout(() => confirmRef.current?.focus(), 50);
     return () => document.removeEventListener("keydown", handler);
-  }, [open, onCancel, focusCancel]);
+  }, [open, onCancel]);
 
   if (!open) return null;
 
@@ -51,15 +48,14 @@ export function ConfirmDialog({
             <div className={`p-2 rounded-lg shrink-0 ${confirmVariant === "danger" ? "bg-red-50 text-red-500" : "bg-accent/10 text-accent"}`}>
               <AlertTriangle className="w-5 h-5" />
             </div>
-            <div className="min-w-0">
+            <div>
               <h3 className="text-base font-semibold text-gray-900">{title}</h3>
-              <p className="text-sm text-gray-500 mt-1 break-words">{message}</p>
+              <p className="text-sm text-gray-500 mt-1">{message}</p>
             </div>
           </div>
 
           <div className="flex gap-2 justify-end">
             <button
-              ref={cancelRef}
               onClick={onCancel}
               className="px-4 py-2 text-sm text-gray-600 border border-gray-200 rounded-lg hover:bg-gray-50 cursor-pointer transition-colors"
             >

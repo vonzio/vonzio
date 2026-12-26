@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
-import { ConfirmDialog } from "./ConfirmDialog.js";
+import { Confirm } from "../brand/components.js";
 import { workspaceArchiveUrl, workspaceFileUrl } from "../api/client.js";
 import { triggerDownload } from "../lib/download.js";
 import { parseGet, VZ_OSC, type GetRequest } from "../lib/terminal-get.js";
@@ -42,6 +42,9 @@ export function TerminalPane({
     termRef.current?.focus();
   }, [offer, workspaceId]);
   const refuse = useCallback(() => answer(false), [answer]);
+  // It opens while the user types: Enter must not accept it, so Cancel comes first.
+  const offerRef = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (offer) offerRef.current?.querySelector("button")?.focus(); }, [offer]);
 
   useEffect(() => {
     if (!hostRef.current) return;
@@ -142,16 +145,21 @@ export function TerminalPane({
         style={{ display: visible ? "block" : "none", width: "100%", height: "100%", padding: 6 }}
       />
       {offer && createPortal(
-        <ConfirmDialog
-          open
-          title={offer.folder ? "Download this folder?" : "Download this file?"}
-          message={`The terminal wants to send you ${offer.path}${offer.folder ? ", as a .zip" : ""}.`}
-          confirmLabel="Download"
-          confirmVariant="primary"
-          focusCancel
-          onConfirm={() => answer(true)}
-          onCancel={refuse}
-        />,
+        <div ref={offerRef}>
+          <Confirm
+            open
+            title={offer.folder ? "Download this folder?" : "Download this file?"}
+            body={
+              <span style={{ overflowWrap: "anywhere" }}>
+                The terminal wants to send you <strong>{offer.path.replace(/^\/workspace\/?/, "") || "the whole workspace"}</strong>{offer.folder ? ", as a .zip" : ""}.
+              </span>
+            }
+            confirmLabel="Download"
+            tone="primary"
+            onConfirm={() => answer(true)}
+            onCancel={refuse}
+          />
+        </div>,
         document.body,
       )}
     </>
