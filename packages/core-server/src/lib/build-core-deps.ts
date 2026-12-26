@@ -16,7 +16,6 @@ export interface CoreDepsServices {
   secretVaultService: SecretVaultService;
   integrationService: IntegrationService;
   registrationEnabled: boolean;
-  embedEnabled?: boolean;
 }
 
 /**
@@ -39,7 +38,6 @@ export function buildDefaultCoreDeps(services: CoreDepsServices): CoreDeps {
     usageEmitter: new NoopUsageEmitter(),
     entitlementsProvider: new DefaultEntitlementsProvider({
       registrationEnabled: services.registrationEnabled,
-      embedEnabled: services.embedEnabled,
     }),
     vpnTunnelProvider: new NoopVpnTunnelProvider(),
   };

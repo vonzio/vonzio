@@ -3,7 +3,7 @@ import { cpus } from "node:os";
 import { existsSync, readFileSync } from "node:fs";
 import { LOG_REDACT_PATHS } from "./auth/log-redaction.js";
 import { join, dirname, resolve } from "node:path";
-import { serveDashboardIndex, widgetFrameAncestors, previewFrameSrc } from "./dashboard-csp.js";
+import { serveDashboardIndex, previewFrameSrc } from "./dashboard-csp.js";
 import { assertDashboardParity } from "./plugins/parity-check.js";
 import { fileURLToPath } from "node:url";
 import Fastify from "fastify";
@@ -330,7 +330,6 @@ export async function buildServer(deps: ServerDeps) {
     secretVaultService,
     integrationService,
     registrationEnabled: config.REGISTRATION_ENABLED,
-    embedEnabled: config.EMBED_ENABLED,
   });
 
   // Chat-surface presence registry: orchestrator + ask-user fallback +
@@ -1022,16 +1021,7 @@ export async function buildServer(deps: ServerDeps) {
     });
   }
 
-  // Serve widget JS
   const __dirname = dirname(fileURLToPath(import.meta.url));
-  const widgetDist = join(__dirname, "../../widget/dist");
-  if (existsSync(widgetDist)) {
-    server.register(fastifyStatic, {
-      root: widgetDist,
-      prefix: "/widget/",
-      decorateReply: false, // required for 2nd fastify-static
-    });
-  }
 
   // Serve dashboard static files if the build exists.
   // DASHBOARD_DIST env var overrides the default path — SaaS deployments
@@ -1081,16 +1071,14 @@ export async function buildServer(deps: ServerDeps) {
       }
       // API namespaces + /assets (a missing hashed asset must 404, not get the
       // SPA shell with text/html — which would surface as a confusing MIME
-      // error in the browser).
+      // error in the browser). /widget was the embeddable chat, removed in
+      // v0.6.0: a site still loading its script gets a 404, not a page.
       if (request.url.startsWith("/v1") || request.url.startsWith("/admin/") || request.url.startsWith("/api/") || request.url.startsWith("/preview") || request.url.startsWith("/widget") || request.url.startsWith("/assets/")) {
         return reply.code(404).send(errorResponse(ErrorCodes.NOT_FOUND, "Not found"));
       }
       if (!indexTemplate) {
         return reply.code(404).send(errorResponse(ErrorCodes.NOT_FOUND, "Not found"));
       }
-      // frame-ancestors: 'self' + any operator-listed widget origins, so the
-      // embeddable chat can be iframed on the vonzio origin (and approved
-      // external sites) but nowhere else.
       // frame-src: previews, plus the Cloudflare Turnstile challenge iframe
       // when captcha is configured — without it the login widget renders a
       // blocked frame and sign-in dead-ends with Turnstile error 300030.
@@ -1101,7 +1089,6 @@ export async function buildServer(deps: ServerDeps) {
       return serveDashboardIndex(
         reply,
         indexTemplate,
-        widgetFrameAncestors(config.WIDGET_ALLOWED_ORIGINS),
         frameSrc,
       );
     });

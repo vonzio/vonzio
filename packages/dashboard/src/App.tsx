@@ -17,7 +17,6 @@ import { AppConfigContext } from "./contexts/AppConfigContext.js";
 import { AppShell } from "./components/AppShell.js";
 import { track, initClickTracking } from "./lib/track.js";
 import { EntitlementsProvider, getRoutes, registerDefaults, useEntitlements } from "./registry/index.js";
-import { getPublicRoutes } from "./public-routes.js";
 import { currentReturnTo } from "./lib/return-to.js";
 
 registerDefaults();
@@ -68,24 +67,13 @@ export function App() {
     }).catch(() => {}).finally(() => setConfigLoaded(true));
   }, []);
 
-  // Public routes — no auth required. /invite + /reset-password are core OSS
-  // pages; any cloud-only public surface (e.g. the embeddable /chat page, now
-  // in cp-dashboard) registers via getPublicRoutes() — empty in OSS.
-  const extraPublicRoutes = getPublicRoutes();
-  const publicPaths = new Set<string>([
-    "/invite",
-    "/reset-password",
-    ...extraPublicRoutes.map((r) => r.path),
-  ]);
-  if (publicPaths.has(window.location.pathname)) {
+  // Public routes: no sign-in needed.
+  if (["/invite", "/reset-password"].includes(window.location.pathname)) {
     return (
       <BrowserRouter>
         <Routes>
           <Route path="/invite" element={<AcceptInvite />} />
           <Route path="/reset-password" element={<ResetPassword />} />
-          {extraPublicRoutes.map((r) => (
-            <Route key={r.path} path={r.path} element={r.element} />
-          ))}
         </Routes>
       </BrowserRouter>
     );

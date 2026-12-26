@@ -478,7 +478,7 @@ export function setupWsHandler(
           connectionManager.sendTo(connectionId, { type: "error", code: "RATE_LIMITED", message: `Rate limit exceeded — retry in ${startRate.retryAfter ?? 60}s` });
           return;
         }
-        // Default to user's first profile if none specified (e.g. chat widget without ?profile=)
+        // Default to user's first profile if none specified
         let profileId = msg.profile_id;
         if (!profileId) {
           const profileIds = await getUserProfileIds(user);

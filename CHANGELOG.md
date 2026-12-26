@@ -5,8 +5,18 @@ All notable changes to vonzio OSS core are recorded here. Releases are cut as
 
 ## [Unreleased]
 
+### Removed
+
+- **The embeddable chat widget.** `widget/vonzio.js`, the `/chat` page, the
+  Embed settings tab, `EMBED_ENABLED` and `WIDGET_ALLOWED_ORIGINS` are gone. A
+  site that still loads the script gets a 404: remove its `<script>` tag, and
+  revoke the API token it used, since any visitor could read it. API tokens
+  themselves stay, for the CLI and the API.
+
 ### Added
 
+- **"Open terminal" in a chat's menu.** Opens a shell in the chat's container,
+  which until now was only in the Deck, under Console.
 - **Follow-up messages start in a fraction of a second.** A chat's agent
   process now stays open between messages instead of being started again for
   each one. It closes after 10 idle minutes (`LIVE_AGENT_IDLE_SECS`), and

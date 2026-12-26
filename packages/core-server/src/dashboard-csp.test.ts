@@ -43,7 +43,7 @@ describe("buildCsp", () => {
 
   it("frame-src defaults to 'self' but admits preview subdomains when given", () => {
     expect(buildCsp("x")).toContain("frame-src 'self'");
-    const csp = buildCsp("x", "'none'", previewFrameSrc("vonz.localhost"));
+    const csp = buildCsp("x", previewFrameSrc("vonz.localhost"));
     expect(csp).toContain("frame-src 'self' http://*.vonz.localhost https://*.vonz.localhost");
   });
 });

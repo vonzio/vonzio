@@ -77,23 +77,22 @@ Full self-host guide — env reference, upgrade path, troubleshooting:
 
 ## How it works
 
-On your machine: **core-server** (which also serves the dashboard + widget),
+On your machine: **core-server** (which also serves the dashboard),
 **Postgres**, a **docker-socket-proxy**, an **egress proxy**, and **one fresh
 agent container per conversation**. The *same* agent is reachable from the
-dashboard, an embedded widget, **Slack, or Telegram** — and notifies you back
+dashboard, **Slack, or Telegram** — and notifies you back
 over Slack, Telegram, email, or a webhook.
 
 ```mermaid
 flowchart TB
   subgraph SURFACES["Surfaces — all drive the same agent"]
     DASH["Dashboard SPA"]
-    EMBED["Embedded chat<br/>(widget → /chat)"]
     SLACK["Slack"]
     TG["Telegram"]
   end
 
   subgraph HOST["Your machine"]
-    CS["<b>core-server</b> · Fastify<br/>Better Auth · Drizzle · Orchestrator<br/>Container pool · MCP runtime · plugins<br/><i>also serves the dashboard + widget</i>"]
+    CS["<b>core-server</b> · Fastify<br/>Better Auth · Drizzle · Orchestrator<br/>Container pool · MCP runtime · plugins<br/><i>also serves the dashboard</i>"]
     PG[("Postgres")]
     DSP["docker-socket-proxy"]
     EG["egress-proxy<br/><i>host allowlist<br/>(on by default)</i>"]
@@ -108,7 +107,6 @@ flowchart TB
   NOTIFY["Notifications<br/>Slack · Telegram · Email · webhook"]
 
   DASH <-->|"HTTP / WS · stream"| CS
-  EMBED <-->|"HTTP / WS · stream"| CS
   SLACK -->|"webhook"| CS
   TG -->|"webhook"| CS
   CS <--> PG
@@ -123,7 +121,7 @@ flowchart TB
 
 **The path of a message.**
 
-1. The dashboard or your widget embed opens a WebSocket to `core-server` and posts a message.
+1. The dashboard opens a WebSocket to `core-server` and posts a message.
 2. The orchestrator resolves the user's **profile** — model, system prompt, tools, MCP
    servers, container image — then asks the pool for a container (warm, or a fresh one).
    core-server talks to Docker through a **socket-proxy**, never the raw daemon socket. The
@@ -147,9 +145,6 @@ flowchart TB
 - **Container pool** — warm containers are reused across conversations of the same profile;
   cold ones are torn down after a configurable idle window.
 - **MCP runtime** — first-class stdio + HTTP MCP servers, scoped per profile.
-- **Embeddable chat (opt-in)** — the `/chat` page + drop-in `widget/vonzio.js`, authenticated
-  by a scoped, rate-limited, revocable API token and gated to allowed origins. Off by
-  default; set `EMBED_ENABLED=true` to show Settings → Embed.
 - **Playbooks** — scheduled or webhook-triggered agent chains with budget caps and success
   criteria; runs are first-class observable workspaces.
 
@@ -157,8 +152,7 @@ flowchart TB
 
 - `@vonzio/shared` — types + cross-package interfaces
 - `@vonzio/core-server` — Fastify API, orchestrator, container lifecycle, MCP runtime, integrations
-- `@vonzio/dashboard` — customer SPA (React + Vite), including the embeddable `/chat` page
-- `@vonzio/widget` — the embeddable chat widget
+- `@vonzio/dashboard` — customer SPA (React + Vite)
 - `agent-runner/` — the in-container process that drives the LLM and tool / MCP surface
 
 ---

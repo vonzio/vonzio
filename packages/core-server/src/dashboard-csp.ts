@@ -27,7 +27,7 @@ export const NONCE_PLACEHOLDER = "__VONZIO_NONCE__";
  * shiki/mermaid — which CSP otherwise blocks). `style-src`/`font-src` admit the
  * Google Fonts the built `index.html` references; everything else is `'self'`.
  */
-export function buildCsp(nonce: string, frameAncestors = "'none'", frameSrc = "'self'"): string {
+export function buildCsp(nonce: string, frameSrc = "'self'"): string {
   return [
     "default-src 'self'",
     `script-src 'nonce-${nonce}' 'strict-dynamic' 'wasm-unsafe-eval'`,
@@ -41,7 +41,7 @@ export function buildCsp(nonce: string, frameAncestors = "'none'", frameSrc = "'
     // subdomains, so without an explicit frame-src they'd fall back to
     // default-src 'self' and Chrome blocks the iframe ("blocked by Chrome").
     `frame-src ${frameSrc}`,
-    `frame-ancestors ${frameAncestors}`,
+    "frame-ancestors 'none'",
     "object-src 'none'",
     "base-uri 'self'",
   ].join("; ");
@@ -59,25 +59,13 @@ export function previewFrameSrc(previewDomain?: string): string {
 }
 
 /**
- * CSP `frame-ancestors` value for the dashboard/chat surface. Always allows
- * `'self'` (same-origin embedding — the widget on the vonzio origin's own
- * pages) plus any operator-listed external origins (WIDGET_ALLOWED_ORIGINS).
- * No external origins → `'self'` only, so a third-party site can't iframe the
- * chat (and thus can't reuse a leaked widget key from its page) unless the
- * operator explicitly lists it.
- */
-export function widgetFrameAncestors(allowedOrigins: string[]): string {
-  return ["'self'", ...allowedOrigins].join(" ");
-}
-
-/**
  * Baseline CSP for a dashboard build that did NOT run the vonzio Vite plugin
  * (no nonce placeholder — e.g. the SaaS cp-dashboard). It can't use the strict
  * nonce policy (its scripts carry no nonce), but it must NOT fail open to zero
  * CSP: this keeps frame-ancestors/object-src/base-uri lockdown and only relaxes
  * script-src to `'self'`.
  */
-export function buildBaselineCsp(frameAncestors = "'none'", frameSrc = "'self'"): string {
+export function buildBaselineCsp(frameSrc = "'self'"): string {
   return [
     "default-src 'self'",
     "script-src 'self' 'wasm-unsafe-eval'",
@@ -87,7 +75,7 @@ export function buildBaselineCsp(frameAncestors = "'none'", frameSrc = "'self'")
     "connect-src 'self'",
     "worker-src 'self' blob:",
     `frame-src ${frameSrc}`,
-    `frame-ancestors ${frameAncestors}`,
+    "frame-ancestors 'none'",
     "object-src 'none'",
     "base-uri 'self'",
   ].join("; ");
@@ -102,16 +90,15 @@ export function buildBaselineCsp(frameAncestors = "'none'", frameSrc = "'self'")
 export function serveDashboardIndex(
   reply: FastifyReply,
   template: string,
-  frameAncestors = "'none'",
   frameSrc = "'self'",
 ): FastifyReply {
   reply.header("cache-control", "no-cache");
   reply.type("text/html");
   if (!template.includes(NONCE_PLACEHOLDER)) {
-    reply.header("content-security-policy", buildBaselineCsp(frameAncestors, frameSrc));
+    reply.header("content-security-policy", buildBaselineCsp(frameSrc));
     return reply.send(template);
   }
   const nonce = randomBytes(16).toString("base64url");
-  reply.header("content-security-policy", buildCsp(nonce, frameAncestors, frameSrc));
+  reply.header("content-security-policy", buildCsp(nonce, frameSrc));
   return reply.send(template.split(NONCE_PLACEHOLDER).join(nonce));
 }
