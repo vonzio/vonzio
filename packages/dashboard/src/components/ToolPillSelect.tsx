@@ -9,10 +9,10 @@
  * selected state (sodium fill), one source of truth.
  *
  * Layout:
- *   - Header row: count + bulk actions (Select all / Clear / Core only)
+ *   - Header row: count + bulk actions (Select all / Standard set)
  *   - Search input that filters chips across all categories live
  *   - Tools grouped by semantic category (File I/O, Web, Plan…) so a
- *     38-tool list reads as ~10 small clusters instead of one wall
+ *     long list reads as ~10 small clusters instead of one wall
  *   - Custom category at the bottom for anything not in the built-in
  *     list (e.g. MCP-server-provided tools), with an add input
  *
@@ -21,10 +21,9 @@
  */
 import { useMemo, useState } from "react";
 import { X } from "lucide-react";
-import { AGENT_TOOL_GROUPS, STANDARD_AGENT_TOOLS } from "@vonzio/shared";
+import { flip, isCustomTool, toolsInUse, toSave, TOOL_SWITCHES } from "../lib/tool-choice.js";
 
-const ALL_TOOLS = AGENT_TOOL_GROUPS.flatMap((c) => c.tools);
-const ALL_NAMES = new Set(ALL_TOOLS.map((t) => t.name));
+const ALL = TOOL_SWITCHES.flatMap((g) => g.switches);
 
 interface Props {
   label?: string;
@@ -33,35 +32,28 @@ interface Props {
   onChange: (tools: string[]) => void;
 }
 
-/** What an empty list means; also true for team agents. */
-const DEFAULT_HINT = "Empty = the standard set: files, shell, web, skills and questions. Every tool you add makes the first reply slower on small or self-hosted models.";
+const DEFAULT_HINT = "An agent starts with the standard set: files, shell, web, skills and questions. Every tool you add makes the first reply slower on small or self-hosted models.";
 
 export function ToolPillSelect({ label, hint = DEFAULT_HINT, value, onChange }: Props) {
   const [query, setQuery] = useState("");
   const [customInput, setCustomInput] = useState("");
 
-  const valueSet = useMemo(() => new Set(value), [value]);
-  const customTools = useMemo(
-    () => value.filter((t) => !ALL_NAMES.has(t)),
-    [value],
-  );
+  const inUse = useMemo(() => new Set(toolsInUse(value)), [value]);
+  const customTools = useMemo(() => value.filter(isCustomTool), [value]);
+  const isOn = (tools: string[]) => tools.every((t) => inUse.has(t));
 
   // Filtered view: search query narrows the visible chip set across all
   // categories. Empty categories disappear. Built-ins use name OR
   // description, so "test" matches anything test-adjacent.
   const filteredCategories = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return AGENT_TOOL_GROUPS;
-    return AGENT_TOOL_GROUPS
+    if (!q) return TOOL_SWITCHES;
+    return TOOL_SWITCHES
       .map((c) => ({
         label: c.label,
-        tools: c.tools.filter(
-          (t) =>
-            t.name.toLowerCase().includes(q) ||
-            t.description.toLowerCase().includes(q),
-        ),
+        switches: c.switches.filter((t) => [t.label, t.description, ...t.tools].some((text) => text.toLowerCase().includes(q))),
       }))
-      .filter((c) => c.tools.length > 0);
+      .filter((c) => c.switches.length > 0);
   }, [query]);
 
   const matchingCustom = useMemo(() => {
@@ -70,29 +62,22 @@ export function ToolPillSelect({ label, hint = DEFAULT_HINT, value, onChange }: 
     return customTools.filter((t) => t.toLowerCase().includes(q));
   }, [customTools, query]);
 
-  function toggle(name: string) {
-    if (valueSet.has(name)) onChange(value.filter((t) => t !== name));
-    else onChange([...value, name]);
-  }
-
   function selectAll() {
-    onChange([...Array.from(ALL_NAMES), ...customTools]);
+    onChange([...ALL.flatMap((t) => t.tools), ...customTools]);
   }
-  function clearAll() {
-    onChange([]);
-  }
-  function coreOnly() {
-    onChange([...STANDARD_AGENT_TOOLS, ...customTools]);
+  function standardSet() {
+    onChange(customTools.length > 0 ? [...toolsInUse([]), ...customTools] : []);
   }
 
   function addCustom() {
     const trimmed = customInput.trim();
     if (!trimmed) return;
-    if (!valueSet.has(trimmed)) onChange([...value, trimmed]);
+    if (!inUse.has(trimmed)) onChange(toSave([...inUse, trimmed]));
     setCustomInput("");
   }
 
-  const totalCount = ALL_TOOLS.length + customTools.length;
+  const totalCount = ALL.length + customTools.length;
+  const onCount = ALL.filter((t) => isOn(t.tools)).length + customTools.length;
 
   return (
     <div>
@@ -131,11 +116,10 @@ export function ToolPillSelect({ label, hint = DEFAULT_HINT, value, onChange }: 
             fontWeight: 500,
           }}
         >
-          {value.length} of {totalCount} selected
+          {onCount} of {totalCount} on
         </span>
         <BulkAction onClick={selectAll}>Select all</BulkAction>
-        <BulkAction onClick={clearAll}>Clear</BulkAction>
-        <BulkAction onClick={coreOnly}>Core only</BulkAction>
+        <BulkAction onClick={standardSet}>Standard set</BulkAction>
         <input
           type="text"
           className="vz-input"
@@ -163,14 +147,15 @@ export function ToolPillSelect({ label, hint = DEFAULT_HINT, value, onChange }: 
               {cat.label}
             </div>
             <div className="vz-chip-row">
-              {cat.tools.map((t) => {
-                const selected = valueSet.has(t.name);
+              {cat.switches.map((t) => {
+                const selected = isOn(t.tools);
                 return (
                   <button
-                    key={t.name}
+                    key={t.label}
                     type="button"
+                    aria-pressed={selected}
                     title={t.description}
-                    onClick={() => toggle(t.name)}
+                    onClick={() => onChange(flip(value, t.tools))}
                     className="vz-chip"
                     data-active={selected ? "true" : undefined}
                     style={{ cursor: "pointer", fontFamily: "var(--vz-font-sans)", fontSize: 12 }}
@@ -178,7 +163,7 @@ export function ToolPillSelect({ label, hint = DEFAULT_HINT, value, onChange }: 
                     {selected && (
                       <span style={{ fontSize: 10, opacity: 0.7 }}>✓</span>
                     )}
-                    {t.name}
+                    {t.label}
                   </button>
                 );
               })}
@@ -214,7 +199,7 @@ export function ToolPillSelect({ label, hint = DEFAULT_HINT, value, onChange }: 
                   {name}
                   <button
                     type="button"
-                    onClick={() => toggle(name)}
+                    onClick={() => onChange(toSave(toolsInUse(value).filter((t) => t !== name)))}
                     title={`Remove ${name}`}
                     style={{
                       display: "inline-flex",
