@@ -126,6 +126,8 @@ describe("questions and plans", () => {
     expect(requests).toHaveLength(5);
     expect(existsSync(early)).toBe(false);
     const list = events();
+    // The plan is shown once, not also as the file it was drafted in.
+    expect(out.split("1. Write the file")).toHaveLength(3); // the text, and the copy that goes with the question
     const shown = list.findIndex((e) => e.type === "token" && String(e.text).includes("1. Write the file"));
     const ask = list.findIndex((e) => e.tool === "AskUserQuestion");
     expect(shown).toBeGreaterThan(-1);

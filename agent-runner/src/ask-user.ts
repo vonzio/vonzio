@@ -1,3 +1,5 @@
+import { homedir } from "node:os";
+import { join } from "node:path";
 import { emit } from "./emit.js";
 
 /**
@@ -14,6 +16,14 @@ const ASK_TOOL = "AskUserQuestion";
 
 /** Calls that this file reports itself, once the SDK has accepted them. */
 export const isAsking = (tool: string) => tool === ASK_TOOL || tool === PLAN_TOOL;
+
+/** The agent's own draft of a plan. The user gets the plan itself. */
+export function isPlanDraft(tool: string, input: unknown): boolean {
+  const path = (input as { file_path?: unknown } | undefined)?.file_path;
+  return (tool === "Write" || tool === "Edit") && typeof path === "string" && /\/plans\/[^/]+\.md$/.test(path) && path.startsWith(configDir());
+}
+
+const configDir = () => process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude");
 
 const PLAN_QUESTION = {
   question: "Go ahead with this plan? You can also write what to change.",

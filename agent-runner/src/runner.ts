@@ -1,7 +1,7 @@
 import { READ_PAGE_TOOL, WEB_SERVER, webServer } from "./page-reader.js";
 import { webSearchAvailable } from "./web-search.js";
 import type { TaskPayload } from "./types.js";
-import { askingOptions, isAsking } from "./ask-user.js";
+import { askingOptions, isAsking, isPlanDraft } from "./ask-user.js";
 import { emit } from "./emit.js";
 import { readableCopy, withImages, type ContentBlock } from "./images.js";
 import { ReplyText } from "./reply-text.js";
@@ -79,6 +79,7 @@ export async function buildOptions(payload: TaskPayload): Promise<Record<string,
           const toolName = shownName(input.tool_name as string);
           const id = input.tool_use_id as string | undefined;
           const toolInput = input.tool_input;
+          if (isPlanDraft(toolName, toolInput)) return {};
           const toolResponse = input.tool_response;
 
           // Emit tool_use with input (captures MCP tool args that aren't in the stream)
@@ -288,7 +289,7 @@ export class TurnReader {
           if (block.type === "tool_use") {
             if (!m.parent_tool_use_id) this.reply.settled();
             // Shown by ask-user.ts, if the SDK accepts the call.
-            if (isAsking(block.name as string)) continue;
+            if (isAsking(block.name as string) || isPlanDraft(block.name as string, block.input)) continue;
             this.toolNames.set(block.id as string, shownName(block.name as string));
             emit({
               type: "tool_use",
