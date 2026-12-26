@@ -578,6 +578,7 @@ export function MessageList({
             budget: "Stopped — budget limit reached",
             no_progress: "Stopped — no further progress",
             judge_error: "Stopped — completion check unavailable",
+            waiting_for_user: "Paused — waiting for your answer",
             agent_error: "Stopped — a turn failed",
           };
           const ok = g.done === true;

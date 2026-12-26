@@ -17,6 +17,11 @@ describe("builtinToolsFor", () => {
     expect(builtinToolsFor(["mcp__crm__find", "my_tool"], ["my_tool"])).toEqual(STANDARD_AGENT_TOOLS);
     expect(builtinToolsFor(["mcp__crm__find", "Read"])).toEqual(["Read"]);
   });
+
+  it("leaves out questions and plans when nobody can answer", () => {
+    expect(builtinToolsFor([], [], true)).toContain("AskUserQuestion");
+    expect(builtinToolsFor(["Read", "AskUserQuestion", "EnterPlanMode", "ExitPlanMode"], [], false)).toEqual(["Read"]);
+  });
 });
 
 describe("isToolEnabled", () => {

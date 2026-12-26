@@ -1,6 +1,7 @@
 import { READ_PAGE_TOOL, WEB_SERVER, webServer } from "./page-reader.js";
 import { webSearchAvailable } from "./web-search.js";
 import type { TaskPayload } from "./types.js";
+import { askingOptions, isAsking } from "./ask-user.js";
 import { emit } from "./emit.js";
 import { readableCopy, withImages, type ContentBlock } from "./images.js";
 import { ReplyText } from "./reply-text.js";
@@ -24,6 +25,7 @@ export async function buildOptions(payload: TaskPayload): Promise<Record<string,
   if (!disallowedTools.includes("WebFetch")) disallowedTools.push("WebFetch");
   const withPageReader = (names: string[]) => names.map((t) => (t === "WebFetch" ? READ_PAGE_TOOL : t));
 
+  const asking = askingOptions();
   const options: Record<string, unknown> = {
     allowedTools: payload.allowed_tools && withPageReader(payload.allowed_tools),
     ...(tools ? { tools: tools.filter((t) => t !== "WebFetch") } : {}),
@@ -31,17 +33,18 @@ export async function buildOptions(payload: TaskPayload): Promise<Record<string,
     maxTurns: payload.max_turns ?? 200,
     // Containers are sandboxed in Docker — bypass interactive permission prompts
     permissionMode: "bypassPermissions",
+    canUseTool: asking.canUseTool,
     // Send text as the model writes it; without this it only arrives once the
     // whole message is finished, which on a slow model looks like a hang.
     includePartialMessages: true,
-    // Hooks to capture tool results and intercept AskUserQuestion
+    // Hooks to capture tool results, and to show questions and plans
     hooks: {
       // Guard image reads on models that can't accept image input. Without this
       // a non-vision model hard-fails the whole turn ("does not support image
       // input") the moment Read returns an image. Deny with a helpful reason so
       // the agent keeps going and extracts what it needs another way.
       ...(payload.supports_images === false ? {
-        PreToolUse: [{
+        PreToolUse: [asking.preToolUse, {
           hooks: [async (input: Record<string, unknown>) => {
             if (input.tool_name !== "Read") return {};
             const path = (input.tool_input as { file_path?: string } | undefined)?.file_path ?? "";
@@ -61,7 +64,7 @@ export async function buildOptions(payload: TaskPayload): Promise<Record<string,
       } : {
         // Read hands pictures over as they are, and not every provider takes
         // every format: open a converted copy instead.
-        PreToolUse: [{
+        PreToolUse: [asking.preToolUse, {
           matcher: "Read",
           hooks: [async (input: Record<string, unknown>) => {
             const toolInput = input.tool_input as { file_path?: string } | undefined;
@@ -283,8 +286,10 @@ export class TurnReader {
         }
         for (const block of blocks) {
           if (block.type === "tool_use") {
-            this.toolNames.set(block.id as string, shownName(block.name as string));
             if (!m.parent_tool_use_id) this.reply.settled();
+            // Shown by ask-user.ts, if the SDK accepts the call.
+            if (isAsking(block.name as string)) continue;
+            this.toolNames.set(block.id as string, shownName(block.name as string));
             emit({
               type: "tool_use",
               id: block.id as string | undefined,

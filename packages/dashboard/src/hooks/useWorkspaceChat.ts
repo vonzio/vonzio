@@ -391,6 +391,7 @@ export function useWorkspaceChat({ sessionId, profileId, onContainerIdChange, on
           budget: "Stopped — reached the budget limit",
           no_progress: "Stopped — no further progress",
           judge_error: "Stopped — completion check unavailable",
+          waiting_for_user: "Paused — waiting for your answer",
           agent_error: "Stopped — a turn failed",
         };
         const detail = typeof msg.detail === "string" ? msg.detail : undefined;

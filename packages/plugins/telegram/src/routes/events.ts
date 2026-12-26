@@ -2108,6 +2108,10 @@ function setupTelegramRelay(opts: TelegramEventsRoutesOptions, server: FastifyIn
 
     try {
       const inputData = input as Record<string, unknown>;
+      // Asked from a dashboard chat nobody has open: the plan was not sent here.
+      if (!answer && typeof inputData.plan === "string") {
+        await createLiveAnswer(opts, server, ctx, sessionId).finish(inputData.plan);
+      }
       const questions = (inputData.questions as Array<Record<string, unknown>>) ?? [];
       const question = questions[0] ?? inputData;
       const questionText = (question.question as string) ?? "The agent needs your input:";

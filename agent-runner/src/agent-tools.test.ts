@@ -15,10 +15,6 @@ const LEFT_OUT = [
   "DesignSync", "ListAgents", "PushNotification", "ReadMcpResourceDirTool", "ReportFindings", "ScheduleWakeup", "SendMessage", "Workflow",
 ];
 
-/** Listed, but not given to our agents today: this SDK holds them back unless
- *  the caller can answer them, and the runner does not say it can. */
-const NOT_GIVEN_YET = ["EnterPlanMode", "ExitPlanMode", "AskUserQuestion"];
-
 const OURS = AGENT_TOOL_GROUPS.flatMap((g) => g.tools.map((t) => t.name));
 
 const home = mkdtempSync(join(tmpdir(), "agent-tools-"));
@@ -70,7 +66,7 @@ async function toolsGiven(tools: Options["tools"]): Promise<string[]> {
 describe("the tools an agent can be given", () => {
   it("are all tools the SDK gives", async () => {
     const given = await toolsGiven(OURS);
-    expect(OURS.filter((t) => !given.includes(t))).toEqual(NOT_GIVEN_YET);
+    expect(OURS.filter((t) => !given.includes(t))).toEqual([]);
   }, 45_000);
 
   it("leave out no tool the SDK has, except on purpose", async () => {

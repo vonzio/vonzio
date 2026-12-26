@@ -6,6 +6,13 @@ import { emit } from "./emit.js";
 // Nothing here uses that name, and on a local model it delays the answer.
 process.env.CLAUDE_CODE_DISABLE_TERMINAL_TITLE ??= "1";
 
+// The SDK warns that canUseTool goes unused next to bypassPermissions. We pass
+// it for the question and plan tools, which it does decide (see ask-user.ts).
+process.removeAllListeners("warning");
+process.on("warning", (w: Error & { code?: string }) => {
+  if (w.code !== "CLAUDE_SDK_CAN_USE_TOOL_SHADOWED") console.error(`${w.name}: ${w.message}`);
+});
+
 async function main() {
   // The first line is the whole request. Only a live agent reads further ones.
   const rl = createInterface({ input: process.stdin });
