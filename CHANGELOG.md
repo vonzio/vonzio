@@ -26,9 +26,9 @@ All notable changes to vonzio OSS core are recorded here. Releases are cut as
 
 ### Changed
 
-- **Telegram shows the work as it happens.** "Working on it…" appears at once,
-  then the step the agent is on, until the first words of the answer. Answers
-  update twice as often, and wait when Telegram limits the rate.
+- **Telegram answers grow more smoothly.** The chat shows "typing…" until the
+  turn is over, and no "thinking" message before the answer. Answers update
+  twice as often, and wait when Telegram limits the rate.
 - **Attached pictures are part of the message.** The model sees them at once;
   before, it had to open each one with a tool call first. WebP, GIF, HEIC
   (iPhone), AVIF, BMP and TIFF are converted to PNG or JPEG, and very large

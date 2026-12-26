@@ -2086,7 +2086,7 @@ function setupTelegramRelay(opts: TelegramEventsRoutesOptions, server: FastifyIn
   }
 
   sessionEvents.on("task:token", (taskId, _sessionId, text) => liveAnswers.get(taskId)?.push(text));
-  sessionEvents.on("task:tool_use", (taskId, _sessionId, tool) => liveAnswers.get(taskId)?.step(tool));
+  sessionEvents.on("task:tool_use", (taskId) => liveAnswers.get(taskId)?.step());
 
   sessionEvents.on("task:ask_user", async (taskId: string, sessionId: string | undefined, input: unknown) => {
     if (!sessionId) return;
@@ -2228,7 +2228,6 @@ function createLiveAnswer(
       text,
       disable_web_page_preview: true,
       ...(o?.html ? { parse_mode: "HTML" as const } : {}),
-      ...(o?.silent ? { disable_notification: true } : {}),
     })).message_id,
     edit: (id, text, o) => tg.editMessageText(botToken, chatId, id, text, o?.html ? { parse_mode: "HTML" } : undefined),
     remove: (id) => tg.deleteMessage(botToken, chatId, id),

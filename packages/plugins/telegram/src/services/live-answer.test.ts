@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { EDIT_INTERVAL_MS, LiveAnswer, WORKING_TEXT, stepText, type RenderedBlock } from "./live-answer.js";
+import { EDIT_INTERVAL_MS, LiveAnswer, type RenderedBlock } from "./live-answer.js";
 
 /** A chat that keeps what a user would see, and every call made. */
 function fakeChat() {
@@ -18,8 +18,8 @@ function fakeChat() {
     slow: (ms: number) => { delay = ms; },
     shown: () => [...messages.values()],
     api: {
-      send: async (text: string, o?: { html?: boolean; silent?: boolean }) => {
-        calls.push(`send${o?.silent ? " silent" : ""}: ${text}`);
+      send: async (text: string, o?: { html?: boolean }) => {
+        calls.push(`send: ${text}`);
         await step("send");
         messages.set(next, o?.html ? `<html>${text}` : text);
         return next++;
@@ -55,22 +55,23 @@ beforeEach(() => { vi.useFakeTimers(); });
 afterEach(() => { vi.useRealTimers(); });
 
 describe("LiveAnswer", () => {
-  it("says it is working at once, then the step, then only the answer", async () => {
+  it("shows only \"typing…\" until the answer, and for as long as the turn runs", async () => {
     const chat = fakeChat();
     const { answer, sent } = live(chat);
     answer.start();
     await vi.advanceTimersByTimeAsync(0);
-    expect(chat.calls).toEqual([`send silent: ${WORKING_TEXT}`]);
-    answer.step("Bash");
-    await vi.advanceTimersByTimeAsync(EDIT_INTERVAL_MS);
-    expect(chat.shown()).toEqual(["Running a command…"]);
+    expect(chat.api.typing).toHaveBeenCalledTimes(1);
+    answer.step();
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(chat.calls).toEqual([]);
+    expect(chat.api.typing).toHaveBeenCalledTimes(6);
     answer.push("Hello ");
     answer.push("there");
     await vi.advanceTimersByTimeAsync(EDIT_INTERVAL_MS);
     expect(chat.shown()).toEqual(["Hello there"]);
     await settle(answer.finish("Hello there, Amen"));
     expect(chat.shown()).toEqual(["<html>Hello there, Amen"]);
-    expect(sent).toEqual([[2]]);
+    expect(sent).toEqual([[1]]);
   });
 
   it("edits at most once per interval", async () => {
@@ -92,9 +93,9 @@ describe("LiveAnswer", () => {
     answer.start();
     answer.push("First.");
     await vi.advanceTimersByTimeAsync(3000);
-    answer.step("Read");
+    answer.step();
     await vi.advanceTimersByTimeAsync(3000);
-    expect(chat.shown()).toEqual(["<html>First.", "Reading a file…"]);
+    expect(chat.shown()).toEqual(["<html>First."]);
     answer.push("Second.");
     await vi.advanceTimersByTimeAsync(3000);
     await settle(answer.finish("Second."));
@@ -106,7 +107,7 @@ describe("LiveAnswer", () => {
     const { answer } = live(chat);
     answer.start();
     answer.push("Done.");
-    answer.step("Write");
+    answer.step();
     await vi.advanceTimersByTimeAsync(5000);
     await settle(answer.finish("Done."));
     expect(chat.shown()).toEqual(["<html>Done."]);
@@ -130,7 +131,7 @@ describe("LiveAnswer", () => {
     answer.start();
     answer.push("One");
     await vi.advanceTimersByTimeAsync(4500);
-    answer.step("Bash");
+    answer.step();
     answer.push("Two");
     await vi.advanceTimersByTimeAsync(20_000);
     await settle(answer.finish("Two"));
@@ -194,7 +195,7 @@ describe("LiveAnswer", () => {
     await vi.advanceTimersByTimeAsync(3000);
     await settle(answer.stop("Stopped."));
     answer.push("wer");
-    answer.step("Bash");
+    answer.step();
     await settle(answer.finish("Half an answer"));
     expect(chat.shown()).toEqual(["<html>Half an ans", "Stopped."]);
   });
@@ -248,14 +249,5 @@ describe("LiveAnswer", () => {
     await settle(answer.finish("x"));
     expect(chat.calls).toEqual(["send: one", "send: two", "photo"]);
     expect(sent).toEqual([[1, 2]]);
-  });
-});
-
-describe("stepText", () => {
-  it("names tools in words, and never by their id", () => {
-    expect(stepText("Bash")).toBe("Running a command…");
-    expect(stepText("mcp__vonzio-web__web_search")).toBe("Searching the web…");
-    expect(stepText("mcp__google_drive__list_files")).toBe("Using google drive…");
-    expect(stepText("SomethingNew")).toBe(WORKING_TEXT);
   });
 });
