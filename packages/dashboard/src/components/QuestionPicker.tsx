@@ -83,8 +83,9 @@ export function QuestionPicker({ questions, onAnswer, skipText = "skip" }: {
                   role="tab"
                   aria-selected={i === at}
                   onClick={() => show(i)}
-                  className="flex items-center gap-1.5 px-3 py-2 text-xs shrink-0 cursor-pointer whitespace-nowrap"
+                  className="flex items-center gap-1.5 px-3 py-2 shrink-0 cursor-pointer whitespace-nowrap"
                   style={{
+                    fontSize: 12.5,
                     color: i === at ? "var(--vz-ink)" : "var(--vz-muted)",
                     fontWeight: i === at ? 600 : 400,
                     borderBottom: `2px solid ${i === at ? "var(--vz-sodium)" : "transparent"}`,
@@ -118,8 +119,9 @@ export function QuestionPicker({ questions, onAnswer, skipText = "skip" }: {
                   aria-pressed={multiSelect ? ticked : undefined}
                   onClick={() => choose(label)}
                   onMouseEnter={() => setFocused(idx)}
-                  className="w-full flex items-center gap-3 px-4 py-2 text-sm text-left transition-colors cursor-pointer"
+                  className="w-full flex items-center gap-3 px-4 py-2 text-left transition-colors cursor-pointer"
                   style={{
+                    fontSize: 14,
                     background: on ? tint(10) : "transparent",
                     color: on || ticked ? "var(--vz-sodium)" : "var(--vz-ink-2)",
                     fontWeight: on || ticked ? 500 : 400,
@@ -157,8 +159,8 @@ export function QuestionPicker({ questions, onAnswer, skipText = "skip" }: {
                 <button
                   type="button"
                   onClick={() => answer(composed)}
-                  className="px-3 py-1 rounded text-xs font-medium cursor-pointer shrink-0"
-                  style={{ background: "var(--vz-sodium)", color: "#fff" }}
+                  className="px-3 py-1 rounded font-medium cursor-pointer shrink-0"
+                  style={{ fontSize: 12.5, background: "var(--vz-sodium)", color: "#fff" }}
                 >
                   {nextOpen(answers.map((a, i) => (i === at ? composed : a)), at) === null ? "Send" : "Next"}
                 </button>
