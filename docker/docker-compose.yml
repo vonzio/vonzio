@@ -139,6 +139,12 @@ services:
       # server's config default ("vonzio-egress") diverges from the network
       # compose actually created below.
       - EGRESS_PROXY_NETWORK=${EGRESS_PROXY_NETWORK:-vonzio-egress}
+      # Where agent containers reach this server for `vonzio chat --local`, whose
+      # tools act on the user's computer.
+      - LOCAL_TOOLS_SERVER_URL=${LOCAL_TOOLS_SERVER_URL:-http://server:3000}
+      # Set to http://server:3000 to also give agents the other built-in tools:
+      # memory, notifications, mail, calendar, platform and plugin tools.
+      - INTERNAL_SERVER_URL=${INTERNAL_SERVER_URL:-}
       # Egress enforcement (feature 0005) — ON by default: agents sit on the
       # internal network above and reach the internet only through the
       # egress-proxy service below, which permits the agent's model endpoint,

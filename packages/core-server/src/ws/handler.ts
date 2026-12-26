@@ -58,6 +58,12 @@ export interface WsHandlerOptions {
   ) => Promise<Set<string> | null>;
 }
 
+const LOCAL_TOOLS_UNSUPPORTED = {
+  type: "error",
+  code: "LOCAL_TOOLS_UNSUPPORTED",
+  message: "This vonzio server can't run tools on your computer. Its administrator can turn that on with LOCAL_TOOLS_SERVER_URL. Without --local, the agent works in its own container.",
+} as const;
+
 const ORCHESTRATOR_EVENTS = [
   "task:system_prompt",
   "task:token",
@@ -493,6 +499,10 @@ export function setupWsHandler(
           }
         }
         const localExec = msg.capabilities?.includes("local-exec") ?? false;
+        if (localExec && !orchestrator.supportsLocalTools) {
+          connectionManager.sendTo(connectionId, LOCAL_TOOLS_UNSUPPORTED);
+          break;
+        }
         const preparedId = localExec ? null : await opts.preparedWorkspaces?.take(connectionId, user.id, profileId);
         if (preparedId) {
           connectionManager.sendTo(connectionId, { type: "session.ready", session_id: preparedId, container_id: "pending" });
@@ -547,6 +557,10 @@ export function setupWsHandler(
             code: ErrorCodes.SESSION_NOT_FOUND,
             message: "Session not found",
           });
+          break;
+        }
+        if (session && msg.capabilities?.includes("local-exec") && !orchestrator.supportsLocalTools) {
+          connectionManager.sendTo(connectionId, { ...LOCAL_TOOLS_UNSUPPORTED, session_id: msg.session_id });
           break;
         }
         // Only now: a subscriber receives everything the session streams.

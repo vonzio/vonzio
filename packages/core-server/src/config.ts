@@ -301,6 +301,10 @@ const configSchema = z.object({
 
   // Internal server URL (for MCP callbacks from agent containers)
   INTERNAL_SERVER_URL: z.string().optional(),
+  // The same address, but only for `vonzio chat --local`: agents get the tools
+  // that act on the user's computer, without the other built-in MCP servers.
+  // INTERNAL_SERVER_URL wins when both are set.
+  LOCAL_TOOLS_SERVER_URL: z.string().optional(),
 
   // CORS
   CORS_ORIGIN: z.string().default("*"),

@@ -112,6 +112,9 @@ All notable changes to vonzio OSS core are recorded here. Releases are cut as
 
 ### Fixed
 
+- **`vonzio chat --local` works on self-hosted installs.** The server's address
+  for it was missing from the Docker setup, so the agent was told to use your
+  computer without the tools to do it. A server that can't do it now says so.
 - **Slack: answering an agent's notification in its thread continues the chat
   that sent it**, instead of starting a new one. When a chat has several
   threads, its answers go to the one you wrote in last. Expired chats come
