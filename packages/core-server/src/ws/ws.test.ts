@@ -41,6 +41,18 @@ describe("ConnectionManager", () => {
     expect(manager.count).toBe(0);
   });
 
+  it("knows when everyone reading a session sees LaTeX typeset", () => {
+    const page = manager.add(createMockWs(), "key_1", { showsMath: true })!;
+    expect(manager.showsMath("s")).toBe(false);
+    manager.subscribeSession(page, "s");
+    expect(manager.showsMath("s")).toBe(true);
+    const terminal = manager.add(createMockWs(), "key_1")!;
+    manager.subscribeSession(terminal, "s");
+    expect(manager.showsMath("s")).toBe(false);
+    manager.remove(terminal);
+    expect(manager.showsMath("s")).toBe(true);
+  });
+
   it("sends messages to task subscribers", () => {
     const ws1 = createMockWs();
     const ws2 = createMockWs();

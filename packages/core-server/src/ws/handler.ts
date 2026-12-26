@@ -296,7 +296,9 @@ export function setupWsHandler(
     // leaves it undefined → register() falls back to org_id=null.
     const connectionOrgId = request.orgContext?.org_id ?? null;
 
-    const connectionId = connectionManager.add(socket, user.id);
+    const connectionId = connectionManager.add(socket, user.id, {
+      showsMath: (request.query as { math?: string } | undefined)?.math === "1",
+    });
     if (!connectionId) {
       wsLog?.warn({ userId: user.id }, "Connection limit reached");
       socket.close(4029, "Too many connections");

@@ -11,8 +11,9 @@ const TEX = String.raw`(?:(?!\n[ \t>]*\n)[\s\S])+?`;
 const MATH = String.raw`\$\$(?<dollars>${TEX})\$\$|\\\[(?<brackets>${TEX})\\\]|\\\((?<parens>${TEX})\\\)|(?<![\w$])\$(?<single>[^\s$](?:[^$\n]*[^\s$\\])?)\$(?![\w$])`;
 const TOKENS = new RegExp(String.raw`(?<code>${CODE})|(?<skip>\\[\\$]|\]\([^)\s]*\))|${MATH}|(?<open>\$\$)`, "g");
 
-/** `$x$`, `$2^{30}$`, `$a = b$`; not `$5M and 10$`. */
-const looksLikeMath = (tex: string) => /^[A-Za-z]{1,2}$|[\\^_=<>+]/.test(tex) && !/^\d[\d.,]*\s+[a-z]{2,}\b/i.test(tex);
+/** `$x$`, `$2$`, `$P(x)$`, `$a = b$`, `$n - 1$`; not `$5M and 10$`. */
+const looksLikeMath = (tex: string) =>
+  !/\s/.test(tex) || (!/^\d[\d.,]*[a-z]?\s+[a-z]{2,}\b/i.test(tex) && (/[\\^_=<>+]/.test(tex) || !/[a-z]{2,}/i.test(tex)));
 
 export function normalizeMath(markdown: string): string {
   if (!/\$|\\[[(]/.test(markdown)) return markdown;

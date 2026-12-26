@@ -234,6 +234,7 @@ export async function buildServer(deps: ServerDeps) {
 
   // Connected WS sessions should never go idle
   sessionRegistry.getConnectedSessionIds = () => connectionManager.connectedSessionIds;
+  sessionRegistry.showsMath = (sessionId) => connectionManager.showsMath(sessionId);
 
   const apiKeyService = new ApiKeyService(db, config.ENCRYPTION_KEY);
   const profileService = new ProfileService(db, config.ENCRYPTION_KEY, apiKeyService, config.CONTAINER_MEMORY_LIMIT_MAX);

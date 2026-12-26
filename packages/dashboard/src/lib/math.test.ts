@@ -22,6 +22,12 @@ describe("normalizeMath", () => {
     expect(normalizeMath("> \\[\n> x\n> \\]")).toBe("> $$\n> x\n> $$");
   });
 
+  it("takes short formulas between single dollars", () => {
+    expect(normalizeMath("of $x^s$ in $P(x)$ is $0$, each $2$, $n - 1$, $\\equiv 4 \\pmod 7$."))
+      .toBe("of $$x^s$$ in $$P(x)$$ is $$0$$, each $$2$$, $$n - 1$$, $$\\equiv 4 \\pmod 7$$.");
+    expect(normalizeMath("It costs $5 and the odds are $0$.")).toBe("It costs $5 and the odds are $$0$$.");
+  });
+
   it("leaves prices and shell variables alone", () => {
     same("It costs $5 and $10, or $5-$10, or US$5 (CA$7).");
     same("Between $5M and 10$ a year, $20/month + $3.");

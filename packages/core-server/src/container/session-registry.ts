@@ -49,6 +49,8 @@ export class SessionRegistry {
   private containerManager: ContainerManager | null = null;
   /** Callback to get session IDs with live WS connections. Injected by server. */
   getConnectedSessionIds: () => Set<string> = () => new Set();
+  /** Whether the clients that have a session open typeset LaTeX. Injected by server. */
+  showsMath: (sessionId: string) => boolean = () => false;
   /** Whether a session may be idle-paused. Injected by server to exempt
    *  playbook sessions (pb-*) and sessions with a task currently dispatching —
    *  a playbook sitting in a chain_delay_ms gap has no WS connection and no

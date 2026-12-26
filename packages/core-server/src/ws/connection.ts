@@ -5,6 +5,8 @@ interface ConnectionEntry {
   callerKeyId: string;
   subscribedTasks: Set<string>;
   subscribedSessions: Set<string>;
+  /** The client typesets LaTeX: the web page does, a terminal doesn't. */
+  showsMath: boolean;
 }
 
 export class ConnectionManager {
@@ -32,7 +34,7 @@ export class ConnectionManager {
     this.connections.clear();
   }
 
-  add(ws: WebSocket, callerKeyId: string): string | null {
+  add(ws: WebSocket, callerKeyId: string, opts?: { showsMath?: boolean }): string | null {
     // Enforce per-caller connection limit
     let callerCount = 0;
     for (const entry of this.connections.values()) {
@@ -46,6 +48,7 @@ export class ConnectionManager {
       callerKeyId,
       subscribedTasks: new Set(),
       subscribedSessions: new Set(),
+      showsMath: opts?.showsMath ?? false,
     });
     return id;
   }
@@ -106,6 +109,12 @@ export class ConnectionManager {
       }
     }
     return ids;
+  }
+
+  /** Whether every client that has this session open typesets LaTeX. */
+  showsMath(sessionId: string): boolean {
+    const open = [...this.connections.values()].filter((e) => e.ws.readyState === 1 && e.subscribedSessions.has(sessionId));
+    return open.length > 0 && open.every((e) => e.showsMath);
   }
 
   private pingAll(): void {

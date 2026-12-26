@@ -11,6 +11,13 @@ const SLACK: Presence["surfaces"][number] = {
 };
 
 describe("buildPresenceSection", () => {
+  it("asks for LaTeX only where every reader sees it typeset", () => {
+    expect(buildPresenceSection({ dashboard: true, surfaces: [], any: true, math: true })).toMatch(/Write formulas in LaTeX.*`\$\$…\$\$`.*`\\\(…\\\)`/);
+    expect(buildPresenceSection({ dashboard: true, surfaces: [], any: true, math: false })).toMatch(/formulas in plain text/);
+    expect(buildPresenceSection({ dashboard: false, surfaces: [SLACK], any: true })).toMatch(/formulas in plain text/);
+    expect(buildPresenceSection({ dashboard: false, surfaces: [], any: false })).not.toMatch(/LaTeX/);
+  });
+
   it("background task (no surface) → tells agent NOT to call AskUserQuestion", () => {
     const out = buildPresenceSection({ dashboard: false, surfaces: [], any: false });
     expect(out).toMatch(/^## Reachability\n/);
