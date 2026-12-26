@@ -40,7 +40,7 @@ import { fetchDockerImages, type DockerImageInfo } from "../api/admin.js";
 import { useUser } from "../contexts/UserContext.js";
 import { useApi } from "../hooks/useApi.js";
 import { slugify } from "../lib/utils.js";
-import { ToolPillSelect } from "../components/ToolPillSelect.js";
+import { ToolList } from "../components/ToolList.js";
 import { KnowledgeSection } from "../components/KnowledgeSection.js";
 import { OllamaModelPicker } from "../components/OllamaModelPicker.js";
 import { ProfileModelSelect } from "../components/ProfileModelSelect.js";
@@ -725,7 +725,7 @@ export function EditAgent() {
           {activeTab === "tools" && (
             <div style={{ display: "flex", flexDirection: "column", gap: 16, marginTop: 16 }}>
               <Panel title="Allowed tools">
-                <ToolPillSelect value={tools} onChange={setTools} />
+                <ToolList value={tools} onChange={setTools} />
               </Panel>
               <Panel title="MCP servers">
                 <McpServerEditor servers={mcpServers} onChange={setMcpServers} />

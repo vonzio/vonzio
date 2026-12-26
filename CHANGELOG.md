@@ -26,7 +26,7 @@ All notable changes to vonzio OSS core are recorded here. Releases are cut as
 
 ### Changed
 
-- **The tools screen of an agent shows what is really on.** The standard tools are lit from the start, and turning on one more adds to them instead of replacing them. Plan mode is a single switch.
+- **The tools screen of an agent shows what is really on.** It is a plain list of switches with readable names, such as "Run commands": the standard tools first and already on, the rest under "More tools". Turning on one more adds to the standard set instead of replacing it, and plan mode is a single switch.
 - **Agents go by their own name.** Replies and the message box name the agent
   you are talking to. The agent made for you on first use is called vonzio.
 - **Choosing an agent moved into the message box**, beside the model. With one

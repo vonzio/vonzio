@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { STANDARD_AGENT_TOOLS } from "@vonzio/shared";
-import { flip, toolsInUse, TOOL_SWITCHES } from "./tool-choice.js";
+import { AGENT_TOOL_GROUPS, STANDARD_AGENT_TOOLS } from "@vonzio/shared";
+import { flip, MORE_SWITCHES, STANDARD_SWITCHES, toolsInUse } from "./tool-choice.js";
 
 const PLAN = ["EnterPlanMode", "ExitPlanMode"];
 
@@ -29,9 +29,15 @@ describe("tool choice", () => {
     expect(flip(["Read", "my_tool"], ["Read"])).toEqual(["Read", "my_tool"]);
   });
 
-  it("offers plan mode as one switch", () => {
-    const labels = TOOL_SWITCHES.flatMap((g) => g.switches.map((s) => s.label));
-    expect(labels).toContain("Plan mode");
-    expect(labels).not.toContain("ExitPlanMode");
+  it("offers every tool once, plan mode as one switch", () => {
+    const all = [...STANDARD_SWITCHES, ...MORE_SWITCHES];
+    expect(all.flatMap((s) => s.tools).sort()).toEqual(AGENT_TOOL_GROUPS.flatMap((g) => g.tools.map((t) => t.name)).sort());
+    expect(MORE_SWITCHES[0]).toMatchObject({ label: "Plan mode", tools: PLAN });
+  });
+
+  it("has readable words for every tool", () => {
+    const all = [...STANDARD_SWITCHES, ...MORE_SWITCHES];
+    expect(all.filter((s) => s.tools.includes(s.label) || !s.description)).toEqual([]);
+    expect(new Set(all.map((s) => s.label)).size).toBe(all.length);
   });
 });
