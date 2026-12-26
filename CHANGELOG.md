@@ -112,6 +112,8 @@ All notable changes to vonzio OSS core are recorded here. Releases are cut as
 
 ### Fixed
 
+- **A question asked in Slack shows in the open web chat.** Only its answer
+  appeared there until you reloaded the page.
 - **Chats remember the conversation after a server restart or an update.** The
   chat still showed it, but the agent answered the next message as if it were
   the first. The same happened to a chat whose idle container had been removed.

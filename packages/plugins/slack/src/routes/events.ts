@@ -29,6 +29,7 @@ import type {
   PluginWorkspaceLookup,
   PluginOrchestrator,
   PluginEventLog,
+  PluginConnectionManager,
   PluginImageRewriter,
   PluginModelList,
   SessionEvents,
@@ -94,6 +95,8 @@ export interface SlackEventsRoutesOptions {
   workspaceService: PluginWorkspaceLookup;
   orchestrator: PluginOrchestrator;
   eventLog: PluginEventLog;
+  /** Shows what is written in Slack in the open web pages of the chat. */
+  connectionManager: PluginConnectionManager;
   // Runs inbound-webhook dispatch in the paired user's principal context
   // so any session/workspace this creates is org-tagged (SaaS). OSS:
   // pass-through. Without it, Slack workspace inserts hit cp-server's
@@ -171,9 +174,22 @@ function registerSlackRoutes(server: FastifyInstance, opts: SlackEventsRoutesOpt
     const {
       config, db, integrationService, slackService,
       taskService, profileService, sessionRegistry, workspaceService, orchestrator, eventLog,
+      connectionManager,
       modelListService,
       runForPrincipal,
     } = opts;
+
+    /** Save the user's message in the chat, and show it in its open web pages. */
+    function publishUserMessage(sessionId: string, text: string) {
+      const message = { type: "user_message", session_id: sessionId, text };
+      eventLog.append(sessionId, "user_message", message);
+      try {
+        connectionManager.sendToSession(sessionId, { ...message, ts: Date.now(), source: "slack" });
+      } catch (err) {
+        // A broken page must not stop the answer in Slack.
+        server.log.warn({ err, sessionId }, "Failed to show a Slack message in the web chat");
+      }
+    }
 
     // Resolve the paired user for (team, slackUser) and run `fn` inside
     // their principal context (org-pinned on SaaS). Unlinked senders have
@@ -324,7 +340,7 @@ function registerSlackRoutes(server: FastifyInstance, opts: SlackEventsRoutesOpt
               created_at: new Date().toISOString(),
             });
 
-            eventLog.append(sessionId, "user_message", { type: "user_message", session_id: sessionId, text: prompt });
+            publishUserMessage(sessionId, prompt);
             sessionBuffers.set(sessionId, { tokens: [], toolCalls: [] });
 
             await taskService.submit(
@@ -468,11 +484,7 @@ function registerSlackRoutes(server: FastifyInstance, opts: SlackEventsRoutesOpt
 
                 // Send as a session turn
                 sessionBuffers.set(mapping.session_id, { tokens: [], toolCalls: [] });
-                eventLog.append(mapping.session_id, "user_message", {
-                  type: "user_message",
-                  session_id: mapping.session_id,
-                  text: value,
-                });
+                publishUserMessage(mapping.session_id, value);
 
                 await taskService.submit(
                   { mode: "session", prompt: value, profile_id: mapping.profile_id, session_id: mapping.session_id },
@@ -637,11 +649,7 @@ function registerSlackRoutes(server: FastifyInstance, opts: SlackEventsRoutesOpt
         });
 
         // Strip the slug prefix from the logged/submitted message so the agent sees the real prompt
-        eventLog.append(sessionId, "user_message", {
-          type: "user_message",
-          session_id: sessionId,
-          text: parsedPrompt,
-        });
+        publishUserMessage(sessionId, parsedPrompt);
         sessionBuffers.set(sessionId, { tokens: [], toolCalls: [] });
         await taskService.submit(
           { mode: "session", prompt: parsedPrompt, profile_id: profileId, session_id: sessionId },
@@ -651,11 +659,7 @@ function registerSlackRoutes(server: FastifyInstance, opts: SlackEventsRoutesOpt
       }
 
       // Existing-thread continuation: profile is already bound via the mapping
-      eventLog.append(sessionId, "user_message", {
-        type: "user_message",
-        session_id: sessionId,
-        text,
-      });
+      publishUserMessage(sessionId, text);
 
       // Initialize token buffer for this session
       sessionBuffers.set(sessionId, { tokens: [], toolCalls: [] });

@@ -28,6 +28,9 @@ describe.skipIf(!url)("Slack chat, end to end", () => {
   let presence: ReturnType<typeof buildSlackPresenceProvider>;
   let ts: number;
   let posted: Array<{ channel: string; thread_ts?: string; text: string; ts: string }>;
+  /** In order: saved in the chat, shown in the web page, given to the agent. */
+  let steps: Array<[string, string, string]>;
+  let pageBroken: boolean;
   let submitted: Array<{ session_id: string; prompt: string; profile_id: string }>;
   /** What the server knows; an expired chat comes back, a deleted one doesn't. */
   let chats: Map<string, { session_id: string; user_id: string; profile_id: string; status: string }>;
@@ -53,6 +56,8 @@ describe.skipIf(!url)("Slack chat, end to end", () => {
     ts = 1000;
     posted = [];
     submitted = [];
+    steps = [];
+    pageBroken = false;
     chats = new Map();
     events = new EventEmitter();
     const http = {
@@ -87,7 +92,7 @@ describe.skipIf(!url)("Slack chat, end to end", () => {
       db,
       integrationService: integrations,
       slackService: new SlackService(http as never),
-      taskService: { submit: async (t: { session_id: string; prompt: string; profile_id: string }) => { submitted.push(t); return { task_id: randomUUID() }; } },
+      taskService: { submit: async (t: { session_id: string; prompt: string; profile_id: string }) => { submitted.push(t); steps.push(["agent", t.session_id, t.prompt]); return { task_id: randomUUID() }; } },
       profileService: { list: async () => [profile], getResolved: async () => profile },
       sessionRegistry: {
         register: async (session_id: string, user_id: string, profile_id: string) => { chats.set(session_id, { session_id, user_id, profile_id, status: "active" }); },
@@ -96,7 +101,13 @@ describe.skipIf(!url)("Slack chat, end to end", () => {
       },
       workspaceService: { get: (id: string) => chats.get(id) ?? null, update: async () => {} },
       orchestrator: { wakeWorkspaceContainer: async () => null },
-      eventLog: { append: () => {} },
+      eventLog: { append: (id: string, type: string, data: { text: string }) => { steps.push([`saved ${type}`, id, data.text]); } },
+      connectionManager: {
+        sendToSession: (id: string, m: { type: string; text: string }) => {
+          if (pageBroken) throw new Error("socket closed");
+          steps.push([`shown ${m.type}`, id, m.text]);
+        },
+      },
       imageRewriterService: { forSession: async () => null },
       sessionEvents: events,
       runForPrincipal: (_p: unknown, fn: () => Promise<unknown>) => fn(),
@@ -172,5 +183,39 @@ describe.skipIf(!url)("Slack chat, end to end", () => {
     const next = await say("Two", sent);
     expect(next.session_id).not.toBe("dash");
     expect((await say("Three", sent)).session_id).toBe(next.session_id);
+  });
+
+  it("shows the question in the open web chat, once, before the agent gets it", async () => {
+    chat("dash");
+    const sent = await notice("dash");
+    await say("Send it to me", sent);
+    expect(steps).toEqual([
+      ["saved user_message", "dash", "Send it to me"],
+      ["shown user_message", "dash", "Send it to me"],
+      ["agent", "dash", "Send it to me"],
+    ]);
+  });
+
+  it("shows the option chosen with a button", async () => {
+    chat("dash");
+    const sent = await notice("dash");
+    await say("Go", sent);
+    steps = [];
+    await server.inject({
+      method: "POST", url: "/api/slack/interactions", headers: { "content-type": "application/x-www-form-urlencoded" },
+      payload: `payload=${encodeURIComponent(JSON.stringify({
+        type: "block_actions", team: { id: TEAM }, channel: { id: DM }, user: { id: "U_amen" }, message: { ts: "5.0", thread_ts: sent },
+        actions: [{ action_id: "ask_user_0", value: "Blue" }],
+      }))}`,
+    });
+    await vi.waitFor(() => expect(steps.map((s) => s[0])).toEqual(["saved user_message", "shown user_message", "agent"]));
+    expect(steps[1]).toEqual(["shown user_message", "dash", "Blue"]);
+  });
+
+  it("still answers when the web page's connection is broken", async () => {
+    chat("dash");
+    const sent = await notice("dash");
+    pageBroken = true;
+    expect((await say("Send it to me", sent)).session_id).toBe("dash");
   });
 });
