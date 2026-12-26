@@ -1,5 +1,5 @@
 /**
- * Shared chat components used by both Playground and ChatEmbed.
+ * Shared chat components.
  * Extracted from Playground.tsx to avoid duplication.
  */
 import { useState, useEffect, useMemo, useRef } from "react";

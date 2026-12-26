@@ -50,9 +50,7 @@ provide. Bugs in any of these are in-scope for security reports.
   `BETTER_AUTH_SECRET`. Plaintext only exists in memory during request
   handling.
 - **Authentication on every data-plane route.** Better Auth gates all
-  routes except `/health`, `/setup` (one-time bootstrap), and the
-  public widget endpoint (which is scoped to a single profile and
-  bearer-protected).
+  routes except `/health` and `/setup` (one-time bootstrap).
 - **No default admin credentials.** First-run lands on `/setup`; no
   default username or password ships in the image.
 - **Agent egress enforcement (on by default).** Agent containers sit on
@@ -63,7 +61,6 @@ provide. Bugs in any of these are in-scope for security reports.
   addresses. Opt-out (`EGRESS_ENFORCEMENT=0`) and limits are in
   [HARDENING.md](./HARDENING.md#restrict-agent-egress).
 - **CSRF protection** on cookie-authenticated routes.
-- **Signed widget tokens** for embedded chat sessions, scoped per profile.
 - **Secret scanning in CI.** Every PR runs TruffleHog against the
   diff and fails on verified credentials plus high-confidence
   unverifiable patterns (SSH/PGP private keys, JWTs, custom service

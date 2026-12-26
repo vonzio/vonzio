@@ -5,12 +5,13 @@ import { answerMessage, nextOpen, type Question } from "../lib/questions.js";
 const mono: React.CSSProperties = { fontSize: 10, fontFamily: "var(--vz-font-mono)", letterSpacing: "0.08em", color: "var(--vz-muted-2)" };
 const tint = (percent: number) => `color-mix(in srgb, var(--vz-sodium) ${percent}%, transparent)`;
 
+const SKIP = "skip";
+
 /** Takes the place of the message box while the agent waits for an answer.
  *  Several questions are gone through one tab at a time and sent together. */
-export function QuestionPicker({ questions, onAnswer, skipText = "skip" }: {
+export function QuestionPicker({ questions, onAnswer }: {
   questions: Question[];
   onAnswer: (message: string) => void;
-  skipText?: string;
 }) {
   const [at, setAt] = useState(0);
   const [answers, setAnswers] = useState<Array<string | undefined>>(() => questions.map(() => undefined));
@@ -31,7 +32,7 @@ export function QuestionPicker({ questions, onAnswer, skipText = "skip" }: {
     setAt(index);
     setPicked(many ? chosen : []);
     setFocused(Math.max(0, chosen.length ? next.indexOf(chosen[0]) : 0));
-    setTyped(before !== undefined && before !== skipText && chosen.length === 0 ? before : "");
+    setTyped(before !== undefined && before !== SKIP && chosen.length === 0 ? before : "");
   }
 
   function answer(text: string) {
@@ -57,7 +58,7 @@ export function QuestionPicker({ questions, onAnswer, skipText = "skip" }: {
     else if (e.key === "ArrowDown") setFocused((f) => Math.min(options.length - 1, f + 1));
     else if (several && !inText && e.key === "ArrowLeft") show(Math.max(0, at - 1));
     else if (several && !inText && e.key === "ArrowRight") show(Math.min(questions.length - 1, at + 1));
-    else if (e.key === "Escape") answer(skipText);
+    else if (e.key === "Escape") answer(SKIP);
     else if (e.key === "Enter" && !onButton) {
       if (composed) answer(composed);
       else if (!inText && options[focused]) choose(options[focused]);
@@ -101,7 +102,7 @@ export function QuestionPicker({ questions, onAnswer, skipText = "skip" }: {
             <p className="text-sm font-medium" style={{ color: "var(--vz-ink)" }}>{question}</p>
             <button
               type="button"
-              onClick={() => answer(skipText)}
+              onClick={() => answer(SKIP)}
               className="px-2 py-0.5 rounded cursor-pointer shrink-0 uppercase"
               style={{ ...mono, border: "1px solid var(--vz-border)" }}
             >
