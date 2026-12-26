@@ -162,6 +162,10 @@ export interface ContainerManager {
   pauseContainer(id: string): Promise<void>;
   /** Unpause a paused container */
   unpauseContainer(id: string): Promise<void>;
+  /** True when the container is frozen for good: Docker calls it running, but
+   *  nothing in it runs and it can't be paused or resumed. Its status then
+   *  reads "exited", so that it gets replaced. */
+  isContainerFrozen?(id: string): Promise<boolean>;
   /** Verify a user-defined Docker network exists with the expected posture, or
    *  create it (idempotent). `internal: true` means NO external connectivity —
    *  the substrate for egress enforcement (feature 0005); a pre-existing

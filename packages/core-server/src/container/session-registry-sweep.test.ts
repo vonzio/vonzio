@@ -192,4 +192,32 @@ describe("SessionRegistry.resurrect ownership", () => {
     expect((await registry.resurrect("sess_1", "user_1"))?.session_id).toBe("sess_1");
     expect(await registry.resurrect("sess_1", "user_2")).toBeNull();
   });
+
+  describe("when pausing fails", () => {
+    const failing = async (frozen: boolean, persistent = false) => {
+      const { registry, callbacks } = makeRegistry(persistent ? { workstationIdlePauseSecs: 60 } : {});
+      callbacks.onIdlePause.mockRejectedValue(new Error("no"));
+      (callbacks as unknown as { isFrozen: unknown }).isFrozen = vi.fn(async () => frozen);
+      await registry.register("sess_1", "ctr_1", "user_1", "prof_1", persistent);
+      if (persistent) registry.setVolumeId("sess_1", "sess_1");
+      registry.get("sess_1")!.last_active_at = agoIso(persistent ? 120 : 80);
+      await runSweep(registry);
+      await runSweep(registry);
+      return { session: registry.get("sess_1")!, callbacks };
+    };
+
+    it.each([false, true])("replaces a frozen container and keeps the chat (persistent: %s)", async (persistent) => {
+      const { session, callbacks } = await failing(true, persistent);
+      expect(callbacks.onIdleExpiry).toHaveBeenCalledTimes(1);
+      expect(callbacks.onIdleExpiry).toHaveBeenCalledWith("sess_1", "ctr_1");
+      expect(session).toMatchObject({ status: "resumable", container_id: null, volume_id: persistent ? "sess_1" : null });
+    });
+
+    it("keeps a working container, and doesn't try again at every sweep", async () => {
+      const { session, callbacks } = await failing(false);
+      expect(callbacks.onIdlePause).toHaveBeenCalledTimes(1);
+      expect(callbacks.onIdleExpiry).not.toHaveBeenCalled();
+      expect(session).toMatchObject({ status: "active", container_id: "ctr_1" });
+    });
+  });
 });

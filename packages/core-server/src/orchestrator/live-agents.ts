@@ -275,6 +275,10 @@ export class LiveAgents {
     if (agent) agent.spec.fingerprint[part] = hash(JSON.stringify(value));
   }
 
+  isOpen(containerId: string): boolean {
+    return this.agents.has(containerId);
+  }
+
   /** Close the workspace's open agent, if any. */
   close(containerId: string): void {
     this.agents.get(containerId)?.close();

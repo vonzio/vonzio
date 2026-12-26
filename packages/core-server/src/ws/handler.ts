@@ -1,3 +1,4 @@
+import { wakeContainer } from "../container/ensure-running.js";
 import type { ApiKeyService } from "../services/api-key-service.js";
 import type { PreparedWorkspaces } from "../orchestrator/prepared-workspaces.js";
 import type { FastifyInstance, FastifyRequest } from "fastify";
@@ -346,7 +347,8 @@ export function setupWsHandler(
   async function resumeIfPaused(sessionId: string, session: Workspace): Promise<void> {
     if (session.status !== "paused" || !session.container_id) return;
     try {
-      await opts.containerManager.unpauseContainer(session.container_id);
+      // One that can't be resumed is replaced by the next message.
+      await wakeContainer(opts.containerManager, session.container_id);
     } catch (err) {
       wsLog?.error({ sessionId, containerId: session.container_id, err }, "Failed to unpause container");
       throw err;

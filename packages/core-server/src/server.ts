@@ -226,6 +226,7 @@ export async function buildServer(deps: ServerDeps) {
       onExpired: async (sessionId) => {
         server.log.info({ sessionId }, "Session expired (24h)");
       },
+      isFrozen: async (containerId) => await containerManager.isContainerFrozen?.(containerId) ?? false,
     },
     db,
     server.log,

@@ -24,7 +24,7 @@ import { resolveSmallModel, resolveTaskModel } from "../lib/model-resolution.js"
 import { NoModelError, isAnthropicProvider, pickDefaultModel } from "../lib/default-model.js";
 import { humanizeProviderError, isAuthFailure, stripSdkErrorPrefix } from "../lib/provider-error.js";
 import { ContainerPool } from "../container/pool.js";
-import { ensureContainerRunning } from "../container/ensure-running.js";
+import { ensureContainerRunning, wakeContainer } from "../container/ensure-running.js";
 import { CONTAINER_MODE_LABEL, ContainerMode, AGENT_UID, AGENT_GID, parseMemory } from "../container/docker-manager.js";
 import { SessionRegistry, VOLUME_PREFIX_WORKSPACE, VOLUME_PREFIX_SDK, VOLUME_PREFIX_DOCKER } from "../container/session-registry.js";
 import { removeSessionVolumes } from "../container/session-volumes.js";
@@ -966,10 +966,10 @@ export class Orchestrator extends EventEmitter {
     env: Record<string, string>,
     containerId: string,
   ): Promise<string> {
-    const status = await this.deps.containerManager.getContainerStatus(containerId);
-    if (status === "running") return containerId;
-    if (status === "paused") {
-      await this.deps.containerManager.unpauseContainer(containerId);
+    const before = await this.deps.containerManager.getContainerStatus(containerId);
+    const status = await wakeContainer(this.deps.containerManager, containerId);
+    if (before === "running" && status === "running") return containerId;
+    if (status === "running") {
       // Sync the registry so the sweep doesn't act on a stale "paused" state.
       await this.deps.sessionRegistry.updateActivity(task.session_id!);
       return containerId;
@@ -984,6 +984,12 @@ export class Orchestrator extends EventEmitter {
       throw new Error("workspace container is not running and the session has no persistent volume to recover from");
     }
     return this.recoverPersistentContainer(task, session, profile, env);
+  }
+
+  /** A chat that got a new container without its volumes lost the agent's own
+   *  memory of it: have the next message carry the conversation so far. */
+  private replayIfForgotten(session: Workspace): void {
+    if (!session.volume_id && session.last_run_model) session.needs_context_replay = true;
   }
 
   /**
@@ -1040,18 +1046,15 @@ export class Orchestrator extends EventEmitter {
     if (session) await this.deps.sessionRegistry.updateActivity(task.session_id);
 
     if (session && session.container_id) {
-      const status = await this.deps.containerManager.getContainerStatus(session.container_id);
+      const status = await wakeContainer(this.deps.containerManager, session.container_id, {
+        probe: !this.agentComms.live.isOpen(session.container_id),
+      });
 
       if (status === "running") {
-        // Container is alive — reuse it. Refresh activity so a concurrent idle
-        // sweep doesn't pause/evict the container out from under this task in
+        // Container is alive (resumed if it was paused) — reuse it. Refresh
+        // activity so a concurrent idle sweep doesn't pause/evict the container out from under this task in
         // the window between here and the exec (the source of the 409
         // "container is not running" mid-task failures).
-        this.deps.sessionRegistry.updateActivity(task.session_id);
-        containerId = session.container_id;
-      } else if (status === "paused") {
-        // Container is paused — unpause and reuse
-        await this.deps.containerManager.unpauseContainer(session.container_id);
         this.deps.sessionRegistry.updateActivity(task.session_id);
         containerId = session.container_id;
       } else if (session.persistent && session.volume_id) {
@@ -1066,11 +1069,12 @@ export class Orchestrator extends EventEmitter {
         containerId = await this.createSessionContainer(task.session_id, profile, env);
         await this.deps.sessionRegistry.reassignContainer(task.session_id, containerId);
         session.container_id = containerId;
+        this.replayIfForgotten(session);
         needsInit = true;
       }
     } else {
       // No existing container — create from scratch
-      const volumeId = profile.persistent_sessions ? task.session_id : undefined;
+      const volumeId = session?.volume_id ?? (profile.persistent_sessions ? task.session_id : undefined);
       containerId = await this.createSessionContainer(task.session_id, profile, env, volumeId);
 
       if (!session) {
@@ -1096,6 +1100,7 @@ export class Orchestrator extends EventEmitter {
       } else {
         await this.deps.sessionRegistry.reassignContainer(task.session_id, containerId);
         session.container_id = containerId;
+        this.replayIfForgotten(session);
       }
       if (volumeId) {
         this.deps.sessionRegistry.setVolumeId(task.session_id, volumeId);
@@ -2437,12 +2442,10 @@ export class Orchestrator extends EventEmitter {
     const staleContainerId = session.container_id;
     if (session.container_id) {
       try {
-        const status = await this.deps.containerManager.getContainerStatus(session.container_id);
+        const status = await wakeContainer(this.deps.containerManager, session.container_id, {
+          probe: !this.agentComms.live.isOpen(session.container_id),
+        });
         if (status === "running") return session.container_id;
-        if (status === "paused") {
-          await this.deps.containerManager.unpauseContainer(session.container_id);
-          return session.container_id;
-        }
       } catch { /* container gone */ }
     }
 
@@ -2458,9 +2461,10 @@ export class Orchestrator extends EventEmitter {
     const env = await this.buildEnvFromProfile(profile);
 
     // Create container (with volumes if persistent)
-    const volumeId = profile.persistent_sessions ? sessionId : undefined;
+    const volumeId = session.volume_id ?? (profile.persistent_sessions ? sessionId : undefined);
     const containerId = await this.createSessionContainer(sessionId, profile, env, volumeId);
     await this.deps.sessionRegistry.reassignContainer(sessionId, containerId);
+    this.replayIfForgotten(session);
     if (volumeId) {
       this.deps.sessionRegistry.setVolumeId(sessionId, volumeId);
     }
