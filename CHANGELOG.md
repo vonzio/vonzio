@@ -116,6 +116,9 @@ All notable changes to vonzio OSS core are recorded here. Releases are cut as
 
 ### Fixed
 
+- **Answers no longer show up in another chat.** Switching chats while one was
+  still loading added its answers, without their questions, to the chat you
+  switched to. They were only displayed there, never saved.
 - **A saved memory with `$$` in it reaches the agent as written.** It arrived
   as `$`.
 - **Slack: tables, lists and headings show as such.** Tables were raw `| … |`

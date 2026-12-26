@@ -257,7 +257,7 @@ export function setupWsHandler(
   });
 
   orchestrator.on("task:failed", (taskId: string, sessionId: string | undefined, error: string) => {
-    const msg = { type: "error", task_id: taskId, code: ErrorCodes.TASK_FAILED, message: error };
+    const msg = { type: "error", task_id: taskId, session_id: sessionId, code: ErrorCodes.TASK_FAILED, message: error };
     // Use the shared relay so session-mode tasks reach the chat WS AND
     // persist to the event log — refreshing after a failed turn will
     // still show the error inline instead of a blank thread.
@@ -671,7 +671,9 @@ export function setupWsHandler(
               // a typeless message falls through the client switch — silently
               // dropping all streamed assistant text from replays. data spreads
               // after, so a data.type (present on most events) still wins.
-              connectionManager.sendTo(connectionId, { type: evt.type, ...data, _replay: true, _seq: evt.seq, _ts: evt.ts });
+              // session_id last: that bare text has none, and a page that has moved
+              // on to another chat would show it there.
+              connectionManager.sendTo(connectionId, { type: evt.type, ...data, session_id: msg.session_id, _replay: true, _seq: evt.seq, _ts: evt.ts });
             }
             connectionManager.sendTo(connectionId, {
               type: "session.replay_done",
