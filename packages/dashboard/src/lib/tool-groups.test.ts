@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { groupToolCalls, describeCalls, describeRunning, elapsed, isToolRunning, type ToolMessage, type ToolCall } from "./tool-groups.js";
+import { groupToolCalls, describeCalls, describeRunning, elapsed, runningCalls, type ToolMessage, type ToolCall } from "./tool-groups.js";
 
 let n = 0;
 const at = (s: number) => new Date(1_700_000_000_000 + s * 1000);
@@ -62,9 +62,9 @@ describe("the line a group shows", () => {
     const messages = [use("WebFetch", { url: "https://www.apple.com/shop" }, "1"), use("Bash", { command: "npm test\nls" }, "2")];
     expect(describeRunning(calls(messages))).toBe("Running npm test and 1 more");
     expect(describeRunning(calls([...messages, res("Bash", "", "2")]))).toBe("Reading apple.com");
-    expect(isToolRunning(messages, opts.hidden)).toBe(true);
-    expect(isToolRunning([...messages, res("Bash", "", "2"), res("WebFetch", "", "1")], opts.hidden)).toBe(false);
-    expect(isToolRunning([...messages, say("assistant", "hi")], opts.hidden)).toBe(false);
+    expect(runningCalls(messages, opts.hidden)).not.toBeNull();
+    expect(runningCalls([...messages, res("Bash", "", "2"), res("WebFetch", "", "1")], opts.hidden)).toBeNull();
+    expect(runningCalls([...messages, say("assistant", "hi")], opts.hidden)).toBeNull();
   });
 
   it("gives the time from the first call to the last result", () => {

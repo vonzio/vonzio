@@ -13,9 +13,10 @@ export interface UseWorkspaceChatOptions {
   sessionId: string | null;
   profileId: string;
   onContainerIdChange?: (containerId: string) => void;
-  onToolResult?: (tool: string, output: string) => void;
+  /** `live` is false for a past event, sent again when a chat is opened. */
+  onToolResult?: (tool: string, output: string, live: boolean) => void;
   onTitleUpdate?: (sessionId: string, name: string) => void;
-  onAssistantMessage?: (text: string) => void;
+  onAssistantMessage?: (text: string, live: boolean) => void;
   onTurnDone?: () => void;
   onLogEntry?: (entry: string) => void;
 }
@@ -98,7 +99,7 @@ export function useWorkspaceChat({ sessionId, profileId, onContainerIdChange, on
 
   const handleServerMessage = useCallback((msg: Record<string, unknown>) => {
     const isReplay = !!msg._replay;
-    const eventTime = () => new Date((msg._ts as number) ?? Date.now());
+    const eventTime = () => new Date((msg._ts as number) ?? (msg.ts as number) ?? Date.now());
     const log = (entry: string) => { if (!isReplay) onLogEntryRef.current?.(entry); };
     const ts = () => new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" });
 
@@ -156,7 +157,7 @@ export function useWorkspaceChat({ sessionId, profileId, onContainerIdChange, on
         // these fields are only populated for inbound third-party events.
         setMessages((prev) => [...prev, {
           id: nextId(), role: "user", content: (msg.text as string) ?? "",
-          timestamp: new Date(msg.ts as number ?? Date.now()),
+          timestamp: eventTime(),
           images: msg.images as string[] | undefined,
           files: msg.files as Array<{ name: string; type: "image" | "document" }> | undefined,
           acceptanceCriteria: msg.acceptance_criteria as string[] | undefined,
@@ -170,9 +171,9 @@ export function useWorkspaceChat({ sessionId, profileId, onContainerIdChange, on
         lastTextEventRef.current = textContent;
         setMessages((prev) => [...prev, {
           id: nextId(), role: "assistant", content: textContent,
-          timestamp: new Date(msg.ts as number ?? Date.now()),
+          timestamp: eventTime(),
         }]);
-        if (textContent) onAssistantMessageRef.current?.(textContent);
+        if (textContent) onAssistantMessageRef.current?.(textContent, !isReplay);
         break;
       }
       case "queued":
@@ -200,7 +201,10 @@ export function useWorkspaceChat({ sessionId, profileId, onContainerIdChange, on
         // turn whose final action is a tool call would re-append result_text
         // as a duplicate bubble of text already streamed. Only overwrite with
         // a non-empty segment so an empty boundary clear doesn't wipe it.
-        if (streamBufferRef.current) lastTextEventRef.current = streamBufferRef.current;
+        if (streamBufferRef.current) {
+          lastTextEventRef.current = streamBufferRef.current;
+          onAssistantMessageRef.current?.(streamBufferRef.current, !isReplay);
+        }
         streamBufferRef.current = "";
         streamingMsgIdRef.current = null;
         setStreaming(false);
@@ -261,7 +265,10 @@ export function useWorkspaceChat({ sessionId, profileId, onContainerIdChange, on
         // turn whose final action is a tool call would re-append result_text
         // as a duplicate bubble of text already streamed. Only overwrite with
         // a non-empty segment so an empty boundary clear doesn't wipe it.
-        if (streamBufferRef.current) lastTextEventRef.current = streamBufferRef.current;
+        if (streamBufferRef.current) {
+          lastTextEventRef.current = streamBufferRef.current;
+          onAssistantMessageRef.current?.(streamBufferRef.current, !isReplay);
+        }
         streamBufferRef.current = "";
         streamingMsgIdRef.current = null;
         setStreaming(false);
@@ -271,7 +278,7 @@ export function useWorkspaceChat({ sessionId, profileId, onContainerIdChange, on
           id: nextId(), role: "tool_result", content: toolOutput,
           tool: resultTool, toolId: msg.id as string | undefined, toolFailed: msg.is_error === true, timestamp: eventTime(),
         }]);
-        onToolResultRef.current?.(resultTool, toolOutput);
+        onToolResultRef.current?.(resultTool, toolOutput, !isReplay);
         const preview = toolOutput.replace(/\s+/g, " ").trim().slice(0, 120);
         log(`[${ts()}] ✓ ${resultTool}${preview ? `: ${preview}${toolOutput.length > 120 ? "…" : ""}` : ""}`);
         break;
@@ -322,7 +329,7 @@ export function useWorkspaceChat({ sessionId, profileId, onContainerIdChange, on
         log(`[${ts()}] Auto-continuing (${continuation}/${maxCont})`);
         // Flush current stream and add a system marker
         if (streamBufferRef.current) {
-          onAssistantMessageRef.current?.(streamBufferRef.current);
+          onAssistantMessageRef.current?.(streamBufferRef.current, !isReplay);
         }
         streamBufferRef.current = "";
         // Each continuation gets its own bubble.
@@ -343,7 +350,10 @@ export function useWorkspaceChat({ sessionId, profileId, onContainerIdChange, on
         // turn whose final action is a tool call would re-append result_text
         // as a duplicate bubble of text already streamed. Only overwrite with
         // a non-empty segment so an empty boundary clear doesn't wipe it.
-        if (streamBufferRef.current) lastTextEventRef.current = streamBufferRef.current;
+        if (streamBufferRef.current) {
+          lastTextEventRef.current = streamBufferRef.current;
+          onAssistantMessageRef.current?.(streamBufferRef.current, !isReplay);
+        }
         streamBufferRef.current = "";
         streamingMsgIdRef.current = null;
         setStreaming(false);
@@ -414,7 +424,7 @@ export function useWorkspaceChat({ sessionId, profileId, onContainerIdChange, on
         if (resultText && !streamBufferRef.current && !alreadyRendered) {
           // No streaming bubble — fresh assistant message (e.g. replay path).
           setMessages((prev) => [...prev, { id: nextId(), role: "assistant", content: resultText, timestamp: new Date(), usage }]);
-          onAssistantMessageRef.current?.(resultText);
+          onAssistantMessageRef.current?.(resultText, !isReplay);
         } else if (streamBufferRef.current) {
           // Replace the streamed bubble's content with the server's polished
           // result_text. The streamed version has raw image URLs the browser
@@ -436,7 +446,7 @@ export function useWorkspaceChat({ sessionId, profileId, onContainerIdChange, on
             // Fallback: streaming bubble disappeared (clear/replay). Append.
             return [...prev, { id: nextId(), role: "assistant", content: finalText, timestamp: new Date(), usage }];
           });
-          onAssistantMessageRef.current?.(finalText);
+          onAssistantMessageRef.current?.(finalText, !isReplay);
         }
         setStreaming(false);
         setAgentStatus({ state: "idle" });
@@ -698,6 +708,7 @@ export function useWorkspaceChat({ sessionId, profileId, onContainerIdChange, on
     // Clear old state
     setStreaming(false);
     setContainerId(null);
+    setContainerName(null);
     setPendingQuestion(null);
     setAgentStatus({ state: "idle" });
     streamBufferRef.current = "";

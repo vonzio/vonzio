@@ -1,19 +1,23 @@
 import { useState } from "react";
-import { Loader2, Pencil, PanelRightOpen, PanelRightClose, PanelLeftOpen, Plus, Download, Menu, Shield, Copy, Check, RotateCw, Wifi, WifiOff } from "lucide-react";
-import { Pill } from "@/brand/components.js";
+import { Pencil, PanelRightOpen, PanelRightClose, PanelLeftOpen, Plus, Download, EllipsisVertical, Menu, Shield, Copy, Check, RotateCw, WifiOff, Wrench } from "lucide-react";
+import { Confirm, Pill } from "@/brand/components.js";
 import { restartWorkspace } from "@/api/client.js";
 import { getWorkspaceHeaderSlots } from "@/registry/index.js";
 import { useEntitlements } from "@vonzio/dashboard-registry";
 import type { ChatMessage } from "./ChatCore.js";
+import {
+  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuShortcut, DropdownMenuTrigger,
+} from "./ui/dropdown-menu.js";
 
 interface Props {
   name: string | null;
   sessionId?: string;
   status: string;
   connected: boolean;
-  streaming: boolean;
   panelOpen: boolean;
   onTogglePanel: () => void;
+  toolsHidden: boolean;
+  onToggleTools: () => void;
   onToggleSidebar?: () => void;
   /** True when the desktop workspace-list rail is collapsed — surfaces the
    *  expand + New task controls at the front of the header. */
@@ -71,13 +75,15 @@ function exportAsMarkdown(messages: ChatMessage[], workspaceName: string) {
   URL.revokeObjectURL(url);
 }
 
+const MOD = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl+";
+
 function fmtTokens(n: number): string {
   return n >= 1000 ? `${(n / 1000).toFixed(n >= 10000 ? 0 : 1)}k` : `${n}`;
 }
 
 export function WorkspaceHeader({
-  name, sessionId, status, connected, streaming,
-  panelOpen, onTogglePanel, onToggleSidebar, onRename,
+  name, sessionId, status, connected,
+  panelOpen, onTogglePanel, toolsHidden, onToggleTools, onToggleSidebar, onRename,
   messages, workspaceName, profileName,
   attachedTunnel, profileIdForSlot,
   sidebarCollapsed, onExpandSidebar, onNewTask,
@@ -104,6 +110,24 @@ export function WorkspaceHeader({
     setEditing(false);
   }
 
+  async function restart() {
+    if (!sessionId) return;
+    setConfirmRestart(false);
+    setRestarting(true);
+    try {
+      await restartWorkspace(sessionId);
+    } catch { /* surfaced as a failed next-message if it didn't take */ }
+    setTimeout(() => setRestarting(false), 1500);
+  }
+
+  async function copyConversation() {
+    try {
+      await navigator.clipboard.writeText(buildMarkdown(messages, workspaceName));
+      setConvoCopied(true);
+      setTimeout(() => setConvoCopied(false), 1500);
+    } catch { /* clipboard unavailable (http origin) — no-op */ }
+  }
+
   const statusLabel = connected ? status : "disconnected";
 
   // Running session token/cost total (sum of per-turn usage on assistant
@@ -121,6 +145,7 @@ export function WorkspaceHeader({
   );
 
   return (
+    <>
     <div
       className="vz-wsh flex items-center justify-between gap-2"
       style={{
@@ -152,12 +177,13 @@ export function WorkspaceHeader({
             <button
               type="button"
               onClick={onNewTask}
-              className="vz-action-btn"
-              title="New task"
+              className="vz-new-task vz-new-task--bar"
+              title={`New task (${MOD}K)`}
               aria-label="New task"
-              style={{ background: "var(--vz-sodium)", color: "#fff" }}
             >
-              <Plus className="w-4 h-4" />
+              <span className="vz-new-task__plus"><Plus className="w-3 h-3" strokeWidth={2.5} /></span>
+              <span className="vz-wsh-label">New task</span>
+              <span className="vz-kbd vz-new-task__kbd">{MOD}K</span>
             </button>
           </>
         )}
@@ -222,27 +248,31 @@ export function WorkspaceHeader({
       </div>
 
       <div className="flex items-center gap-1.5 text-xs shrink-0">
-        {/* WebSocket/connection status — icon only, tooltip carries the label. */}
-        <span
-          className="vz-wsh-status"
-          title={statusLabel}
-          aria-label={`Status: ${statusLabel}`}
-          style={{ display: "inline-flex", alignItems: "center", color: pipColor(status, connected) }}
-        >
-          {connected
-            ? <Wifi className="w-3.5 h-3.5" />
-            : <WifiOff className="w-3.5 h-3.5" />}
-        </span>
+        {/* The pip beside the name says the rest; a lost connection says it twice. */}
+        {!connected && (
+          <span title="Disconnected" aria-label="Disconnected" style={{ display: "inline-flex", color: "var(--vz-fail)" }}>
+            <WifiOff className="w-3.5 h-3.5" />
+          </span>
+        )}
 
-        {(sessionUsage.in > 0 || sessionUsage.out > 0) && (
+        {profileName && (
           <span
-            className="vz-wsh-usage hidden sm:inline-flex items-center gap-1.5"
-            title={`Session total — input ${sessionUsage.in.toLocaleString()} · output ${sessionUsage.out.toLocaleString()} tokens${sessionUsage.cost > 0 ? ` · $${sessionUsage.cost.toFixed(sessionUsage.cost < 0.01 ? 4 : 2)}` : ""}`}
-            style={{ fontFamily: "var(--vz-font-mono)", fontSize: 10.5, color: "var(--vz-muted-2)", letterSpacing: "0.03em" }}
+            className="vz-wsh-profile"
+            title={`Agent: ${profileName}`}
+            style={{
+              fontFamily: "var(--vz-font-mono)",
+              fontSize: 11,
+              fontWeight: 600,
+              color: "var(--vz-sodium)",
+              background: "var(--vz-sodium-08)",
+              border: "1px solid var(--vz-sodium-25)",
+              padding: "2px 8px",
+              borderRadius: 5,
+              letterSpacing: "0.02em",
+              flexShrink: 0,
+            }}
           >
-            <span>↑ {fmtTokens(sessionUsage.in)}</span>
-            <span>↓ {fmtTokens(sessionUsage.out)}</span>
-            {sessionUsage.cost > 0 && <span>· ${sessionUsage.cost < 0.01 ? sessionUsage.cost.toFixed(4) : sessionUsage.cost.toFixed(2)}</span>}
+            {profileName}
           </span>
         )}
 
@@ -269,86 +299,20 @@ export function WorkspaceHeader({
           );
         })}
 
-        {streaming && <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" style={{ color: "var(--vz-sodium)" }} />}
-
-        {profileName && (
-          <span
-            className="vz-wsh-profile"
-            title={`Agent: ${profileName}`}
-            style={{
-              fontFamily: "var(--vz-font-mono)",
-              fontSize: 11,
-              fontWeight: 600,
-              color: "var(--vz-sodium)",
-              background: "var(--vz-sodium-08)",
-              border: "1px solid var(--vz-sodium-25)",
-              padding: "2px 8px",
-              borderRadius: 5,
-              letterSpacing: "0.02em",
-              flexShrink: 0,
-            }}
-          >
-            {profileName}
-          </span>
-        )}
-
         <button
           type="button"
-          onClick={async () => {
-            try {
-              await navigator.clipboard.writeText(buildMarkdown(messages, workspaceName));
-              setConvoCopied(true);
-              setTimeout(() => setConvoCopied(false), 1500);
-            } catch { /* clipboard unavailable (http origin) — no-op */ }
-          }}
-          className="vz-action-btn"
-          title={convoCopied ? "Copied" : "Copy conversation as Markdown"}
-          aria-label="Copy conversation as Markdown"
+          onClick={onToggleTools}
+          className="vz-action-btn vz-wsh-tools"
+          aria-pressed={!toolsHidden}
+          aria-label="Tool calls"
+          title={`${toolsHidden ? "Show" : "Hide"} tool calls (${MOD}.)`}
+          style={{ position: "relative" }}
         >
-          {convoCopied ? <Check className="w-3 h-3" style={{ color: "var(--vz-ok)" }} /> : <Copy className="w-3 h-3" />}
+          <Wrench className="w-3.5 h-3.5" />
+          {toolsHidden && (
+            <span aria-hidden="true" style={{ position: "absolute", width: 18, height: 1.5, borderRadius: 1, background: "currentColor", transform: "rotate(45deg)" }} />
+          )}
         </button>
-
-        <button
-          type="button"
-          onClick={() => exportAsMarkdown(messages, workspaceName)}
-          className="vz-action-btn"
-          title="Export as Markdown"
-          aria-label="Export as Markdown"
-        >
-          <Download className="w-3 h-3" />
-        </button>
-
-        {sessionId && (
-          <button
-            type="button"
-            onClick={async () => {
-              if (!confirmRestart) {
-                setConfirmRestart(true);
-                setTimeout(() => setConfirmRestart(false), 3000);
-                return;
-              }
-              setConfirmRestart(false);
-              setRestarting(true);
-              try {
-                await restartWorkspace(sessionId);
-              } catch { /* surfaced as a failed next-message if it didn't take */ }
-              setTimeout(() => setRestarting(false), 1500);
-            }}
-            className="vz-action-btn"
-            disabled={restarting}
-            style={{ color: confirmRestart ? "var(--vz-sodium)" : undefined }}
-            title={
-              restarting
-                ? "Restarting…"
-                : confirmRestart
-                  ? "Click again to confirm restart"
-                  : "Restart the container — applies network/egress changes; the conversation is kept and resumes on your next message"
-            }
-            aria-label="Restart container"
-          >
-            <RotateCw className={restarting ? "w-3 h-3 animate-spin" : "w-3 h-3"} />
-          </button>
-        )}
 
         <button
           type="button"
@@ -365,7 +329,64 @@ export function WorkspaceHeader({
           {panelOpen ? <PanelRightClose className="w-3 h-3" /> : <PanelRightOpen className="w-3 h-3" />}
           <span className="vz-wsh-label">Deck</span>
         </button>
+
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <button type="button" className="vz-action-btn" aria-label="More" title="More">
+              {convoCopied
+                ? <Check className="w-4 h-4" style={{ color: "var(--vz-ok)" }} />
+                : <EllipsisVertical className={restarting ? "w-4 h-4 animate-pulse" : "w-4 h-4"} />}
+            </button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="w-64">
+            <DropdownMenuItem onSelect={onToggleTools}>
+              <Wrench /> {toolsHidden ? "Show" : "Hide"} tool calls
+              <DropdownMenuShortcut className="hidden sm:inline">{MOD}.</DropdownMenuShortcut>
+            </DropdownMenuItem>
+            <DropdownMenuSeparator />
+            <DropdownMenuItem onSelect={() => void copyConversation()}>
+              <Copy /> Copy conversation
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => exportAsMarkdown(messages, workspaceName)}>
+              <Download /> Export as Markdown
+            </DropdownMenuItem>
+            {sessionId && (
+              <>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem disabled={restarting} onSelect={() => setConfirmRestart(true)}>
+                  <RotateCw /> {restarting ? "Restarting…" : "Restart container…"}
+                </DropdownMenuItem>
+              </>
+            )}
+            {(sessionUsage.in > 0 || sessionUsage.out > 0) && (
+              <>
+                <DropdownMenuSeparator />
+                <DropdownMenuLabel
+                  className="flex justify-between font-normal"
+                  title={`Input ${sessionUsage.in.toLocaleString()} · output ${sessionUsage.out.toLocaleString()} tokens`}
+                  style={{ fontFamily: "var(--vz-font-mono)", fontSize: 11, color: "var(--vz-muted)" }}
+                >
+                  <span>This chat</span>
+                  <span>
+                    ↑ {fmtTokens(sessionUsage.in)} ↓ {fmtTokens(sessionUsage.out)}
+                    {sessionUsage.cost > 0 && ` · $${sessionUsage.cost.toFixed(sessionUsage.cost < 0.01 ? 4 : 2)}`}
+                  </span>
+                </DropdownMenuLabel>
+              </>
+            )}
+          </DropdownMenuContent>
+        </DropdownMenu>
       </div>
     </div>
+    {/* Outside: a size container would hold a fixed dialog in the bar. */}
+    <Confirm
+      open={confirmRestart}
+      title="Restart the container?"
+      body="Programs running in it stop. The conversation is kept, and network changes apply. It resumes on your next message."
+      confirmLabel="Restart"
+      onConfirm={() => void restart()}
+      onCancel={() => setConfirmRestart(false)}
+    />
+    </>
   );
 }

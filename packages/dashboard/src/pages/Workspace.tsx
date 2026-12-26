@@ -1,6 +1,6 @@
 import { useState, useCallback, useRef, useEffect, useMemo } from "react";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
-import { Send, Loader2, Paperclip, X, FileText, ChevronDown, Sparkles, Code, MessageSquare, Menu, Key, Square, Target, Bot, Gamepad2, BarChart3, Search, Rocket, Globe, Plus, PanelLeftOpen, Mic, MicOff } from "lucide-react";
+import { Send, Loader2, Paperclip, X, FileText, ChevronDown, Sparkles, Code, MessageSquare, Menu, Key, Square, Target, Bot, Gamepad2, BarChart3, Search, Rocket, Globe, PanelLeftOpen, Mic, MicOff } from "lucide-react";
 import { useUser } from "../contexts/UserContext.js";
 import { useWorkspaces } from "../hooks/useWorkspaces.js";
 import { useWorkspaceChat } from "../hooks/useWorkspaceChat.js";
@@ -17,7 +17,9 @@ import { RightPanel, type TabId } from "../components/RightPanel.js";
 import { Sheet, SheetContent, SheetTitle } from "../components/ui/sheet.js";
 import { UserMenu } from "../components/UserMenu.js";
 import { MessageList } from "../components/MessageList.js";
-import { isToolRunning } from "../lib/tool-groups.js";
+import { describeRunning, runningCalls } from "../lib/tool-groups.js";
+import { opensForPreview, readDeck, saveDeck, pageUrlIn } from "../lib/deck.js";
+import { WorkingChip } from "../components/WorkingChip.js";
 import { ThreadNavigator } from "../components/ThreadNavigator.js";
 import { QuestionPicker, isHiddenTool } from "../components/ChatCore.js";
 import type { HomeHandoff } from "./Home.js";
@@ -55,37 +57,6 @@ type Attachment = {
   preview?: string;
 };
 
-// Extensions that, when loaded in the preview iframe, just dump source or
-// trigger a download instead of rendering a page. We never auto-open the
-// preview pane at one of these — otherwise an agent merely *mentioning*
-// `organize_files.py` hijacks the viewer into rendering raw script source.
-const NON_SERVABLE_PREVIEW_EXT = new Set([
-  "py", "rb", "sh", "bash", "zsh", "ts", "tsx", "jsx", "mjs", "cjs",
-  "go", "rs", "java", "kt", "c", "h", "cpp", "cc", "hpp", "php", "pl",
-  "lua", "swift", "scala", "clj", "ex", "exs", "r",
-  "md", "txt", "log", "yml", "yaml", "toml", "ini", "cfg", "conf",
-  "csv", "tsv", "sql", "env", "lock", "dockerfile", "makefile",
-]);
-
-// Only auto-open the preview pane for URLs that actually render as a page —
-// a server root, a directory, or HTML. A concrete source/script file is a
-// reference, not a running server, so we leave the pane where it is.
-function isServablePreviewTarget(url: string): boolean {
-  let pathname: string;
-  try {
-    pathname = new URL(url).pathname;
-  } catch {
-    // Schemeless or otherwise unparseable — strip host heuristically.
-    pathname = url.replace(/^[^/]*\/\/[^/]*/, "").split(/[?#]/)[0] || "/";
-  }
-  if (pathname === "" || pathname === "/" || pathname.endsWith("/")) return true;
-  const last = pathname.split("/").pop() ?? "";
-  const dot = last.lastIndexOf(".");
-  if (dot <= 0) return true; // no extension → treat as a route/page
-  const ext = last.slice(dot + 1).toLowerCase();
-  return !NON_SERVABLE_PREVIEW_EXT.has(ext);
-}
-
 // Minimal built-in starters — only used if config/prompt-suggestions.json is
 // missing/unreachable, so the new-chat strip is never empty.
 const SUGGESTION_FALLBACK: PromptSuggestion[] = [
@@ -102,7 +73,7 @@ export function Workspace() {
   const currentUser = useUser();
   const isAdmin = currentUser.role === "admin";
   const { id: routeId } = useParams<{ id: string }>();
-  const { data: profiles, refetch: refetchProfiles } = useApi<ProfileSummary[]>(() => fetchProfiles());
+  const { data: profiles, loading: profilesLoading, refetch: refetchProfiles } = useApi<ProfileSummary[]>(() => fetchProfiles());
 
   // Drop the no-key gating live when a key/profile is added (e.g. via the
   // welcome modal) — without this, profiles stay stale until a full reload.
@@ -190,50 +161,27 @@ export function Workspace() {
     onText: (next) => setInputWithDraft(next),
   });
 
-  // Auto-close right panel when viewport shrinks to narrow
-  useEffect(() => {
-    if (isNarrow && panelOpen) setPanelOpen(false);
-  }, [isNarrow]);
-
-  // Right panel state — restore from localStorage per workspace
-  const [panelOpen, setPanelOpen] = useState(() => {
-    if (!routeId) return true;
-    try {
-      const saved = localStorage.getItem(`vonzio_panel_${routeId}`);
-      if (saved) return JSON.parse(saved).open ?? true;
-    } catch {}
-    return true;
-  });
-  const [panelTab, setPanelTab] = useState<TabId>(() => {
-    if (!routeId) return "preview";
-    try {
-      const saved = localStorage.getItem(`vonzio_panel_${routeId}`);
-      if (saved) return JSON.parse(saved).tab ?? "preview";
-    } catch {}
-    return "preview";
-  });
-  const [previewUrl, setPreviewUrl] = useState<string | null>(() => {
-    if (!routeId) return null;
-    try {
-      const saved = localStorage.getItem(`vonzio_panel_${routeId}`);
-      if (saved) return JSON.parse(saved).previewUrl ?? null;
-    } catch {}
-    return null;
-  });
+  // Deck (right panel) state, remembered per workspace.
+  const [initialDeck] = useState(() => readDeck(routeId));
+  const [wideOpen, setWideOpen] = useState(initialDeck.open);
+  // On a narrow screen it covers the chat, so there it opens only by hand and
+  // says nothing about the wide one.
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const panelOpen = isNarrow ? sheetOpen : wideOpen;
+  const setPanelOpen = isNarrow ? setSheetOpen : setWideOpen;
+  useEffect(() => setSheetOpen(false), [isNarrow]);
+  const [panelTab, setPanelTab] = useState<TabId>(initialDeck.tab);
+  const [previewUrl, setPreviewUrl] = useState<string | null>(initialDeck.previewUrl);
+  const [deckDismissed, setDeckDismissed] = useState(initialDeck.dismissed);
+  // Ports it already opened for in this chat.
+  const deckOpenedFor = useRef(new Set<string>());
   const [logs, setLogs] = useState<string[]>([]);
   const [previewRefresh, setPreviewRefresh] = useState(0);
 
   // Panel resize state
   const PANEL_MIN = 300;
   const PANEL_DEFAULT = 400;
-  const [panelWidth, setPanelWidth] = useState(() => {
-    if (!routeId) return PANEL_DEFAULT;
-    try {
-      const saved = localStorage.getItem(`vonzio_panel_${routeId}`);
-      if (saved) return JSON.parse(saved).width ?? PANEL_DEFAULT;
-    } catch {}
-    return PANEL_DEFAULT;
-  });
+  const [panelWidth, setPanelWidth] = useState(initialDeck.width ?? PANEL_DEFAULT);
   // Which divider is being dragged, if any. Kept as a discriminator (not two
   // booleans) so each handle only highlights when it's the one in use — a
   // shared `isResizing` flag used to light up both the rail and Deck handles.
@@ -253,11 +201,12 @@ export function Workspace() {
     return SIDEBAR_DEFAULT;
   });
 
-  // Whether the workspace-list rail is collapsed (desktop only). When
+  // Whether the workspace-list rail is collapsed (desktop only): it is until
+  // the user opens it, and then stays as they left it. When
   // collapsed the rail (and its resize handle) is removed entirely and the
   // "New task" + expand controls relocate into the workspace header.
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
-    try { return localStorage.getItem("vonzio_sidebar_collapsed") === "1"; } catch { return false; }
+    try { return localStorage.getItem("vonzio_sidebar_collapsed") !== "0"; } catch { return true; }
   });
   const toggleSidebarCollapsed = useCallback(() => {
     setSidebarCollapsed((c) => {
@@ -313,18 +262,6 @@ export function Workspace() {
     document.addEventListener("mouseup", onMouseUp);
   }, [panelWidth]);
 
-  // Persist panel width alongside other panel state
-  useEffect(() => {
-    const wid = activeWorkspaceId;
-    if (!wid) return;
-    try {
-      const existing = localStorage.getItem(`vonzio_panel_${wid}`);
-      const parsed = existing ? JSON.parse(existing) : {};
-      parsed.width = panelWidth;
-      localStorage.setItem(`vonzio_panel_${wid}`, JSON.stringify(parsed));
-    } catch {}
-  }, [activeWorkspaceId, panelWidth]);
-
   // Save input draft to localStorage (called on every keystroke)
   function setInputWithDraft(value: string) {
     setInput(value);
@@ -346,33 +283,46 @@ export function Workspace() {
     } catch { setInput(""); }
   }
 
-  // Persist panel state to localStorage
+  // Runs before the save below, which must not put one chat's Deck in another.
+  const deckOf = useRef(activeWorkspaceId);
+  const applyDeck = useCallback((sessionId: string) => {
+    const deck = readDeck(sessionId);
+    deckOf.current = sessionId;
+    deckOpenedFor.current = new Set();
+    setWideOpen(deck.open);
+    setSheetOpen(false);
+    setPanelTab(deck.tab);
+    setPreviewUrl(deck.previewUrl);
+    setDeckDismissed(deck.dismissed);
+    setPanelWidth(deck.width ?? PANEL_DEFAULT);
+  }, []);
   useEffect(() => {
-    const wid = activeWorkspaceId;
-    if (!wid) return;
-    try {
-      localStorage.setItem(`vonzio_panel_${wid}`, JSON.stringify({ open: panelOpen, tab: panelTab, previewUrl }));
-    } catch {}
-  }, [activeWorkspaceId, panelOpen, panelTab, previewUrl]);
+    if (activeWorkspaceId && deckOf.current !== activeWorkspaceId) applyDeck(activeWorkspaceId);
+  }, [activeWorkspaceId, applyDeck]);
 
-  // Restore panel state on workspace change
+  const savedDeckOf = useRef(activeWorkspaceId);
   useEffect(() => {
-    if (!activeWorkspaceId) return;
-    try {
-      const saved = localStorage.getItem(`vonzio_panel_${activeWorkspaceId}`);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (typeof parsed.open === "boolean") setPanelOpen(parsed.open);
-        if (parsed.tab) setPanelTab(parsed.tab);
-        if (typeof parsed.width === "number") setPanelWidth(parsed.width);
-        setPreviewUrl(parsed.previewUrl ?? null);
-      } else {
-        setPreviewUrl(null);
-      }
-    } catch {
-      setPreviewUrl(null);
-    }
-  }, [activeWorkspaceId]);
+    // On the render that switches chats, the state is still the previous one's.
+    const switched = savedDeckOf.current !== activeWorkspaceId;
+    savedDeckOf.current = activeWorkspaceId;
+    if (!activeWorkspaceId || switched) return;
+    saveDeck(activeWorkspaceId, { open: wideOpen, tab: panelTab, previewUrl, width: panelWidth, dismissed: deckDismissed });
+  }, [activeWorkspaceId, wideOpen, panelTab, previewUrl, panelWidth, deckDismissed]);
+
+  // The user's own choice: a Deck closed by hand stays closed in this chat.
+  const chooseDeck = (open: boolean) => {
+    setPanelOpen(open);
+    if (!isNarrow) setDeckDismissed(!open);
+  };
+
+  // Tool calls shown in the chat or not, the same in every workspace.
+  const [toolsHidden, setToolsHidden] = useState(() => {
+    try { return localStorage.getItem("vonzio_tools_hidden") === "1"; } catch { return false; }
+  });
+  const toggleTools = useCallback(() => setToolsHidden((hidden) => !hidden), []);
+  useEffect(() => {
+    try { localStorage.setItem("vonzio_tools_hidden", toolsHidden ? "1" : "0"); } catch { /* ignore */ }
+  }, [toolsHidden]);
 
   // Auto-scroll state
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -460,19 +410,21 @@ export function Workspace() {
 
   const hasApiKey = activeProfile?.api_key_id ? true : false;
   // Only treat "no key" as actionable once profiles have actually loaded —
-  // `profiles` is undefined mid-fetch, which would otherwise flash the
+  // `profiles` is null mid-fetch, which would otherwise flash the
   // add-key CTA + disable the composer for users who DO have a key.
-  const keyMissing = profiles !== undefined && !hasApiKey;
+  const keyMissing = !!profiles && !hasApiKey;
 
   // Keys the user can actually use (own + shared/admin-granted). When the
   // active agent has no key but the user HAS an accessible one (e.g. an admin
   // shared a key with them), we offer a one-click "use this key" instead of
   // forcing them to add their own — the shared key is already usable.
-  const { data: availableApiKeys } = useApi<UserAnthropicKey[]>(() => fetchUserAnthropicKeys());
+  const { data: availableApiKeys, loading: keysLoading } = useApi<UserAnthropicKey[]>(() => fetchUserAnthropicKeys());
   const attachableKey: UserAnthropicKey | undefined =
     keyMissing && activeProfile && !activeProfile.team_owned
       ? (availableApiKeys ?? [])[0]
       : undefined;
+  // Too early to say what a new chat needs: say nothing rather than guess.
+  const settling = profilesLoading || (keyMissing && keysLoading);
   // Distinguish a key the user OWNS from one merely shared with them, so the
   // empty-state copy doesn't tell an owner their own key is "shared with you".
   const attachableKeyOwned = !!attachableKey && attachableKey.user_id === currentUser.id;
@@ -521,48 +473,35 @@ export function Workspace() {
   }, [previewUrlTemplate]);
 
 
-  // Scan text for a vonzio preview URL and open the Preview panel
-  const openPreviewFromText = useCallback((text: string) => {
-    const match = text.match(PREVIEW_URL_REGEX);
-    if (match && isServablePreviewTarget(match[0])) {
-      setPreviewUrl(match[0]);
-      setPanelTab("preview");
-      setPanelOpen(true);
-    }
-  }, [PREVIEW_URL_REGEX]);
+  // A server the agent runs: the Deck points at it, and opens for a new one.
+  const showPreview = (url: string, live: boolean) => {
+    setPreviewUrl(url);
+    const port = url.match(PREVIEW_URL_REGEX)?.[1] ?? null;
+    if (!opensForPreview({ live, narrow: isNarrow, dismissed: deckDismissed, port, openedFor: deckOpenedFor.current })) return;
+    deckOpenedFor.current.add(port ?? "");
+    setPanelTab("preview");
+    setPanelOpen(true);
+  };
 
-  // Auto-show panel on tool results
-  const handleToolResult = useCallback((tool: string, output: string) => {
-    // First check for a full vonzio preview URL in the output
-    const previewMatch = output.match(PREVIEW_URL_REGEX);
-    if (previewMatch && isServablePreviewTarget(previewMatch[0])) {
-      setPreviewUrl(previewMatch[0]);
-      setPanelTab("preview");
-      setPanelOpen(true);
-      return;
+  const previewUrlIn = (text: string) => pageUrlIn(text, PREVIEW_URL_REGEX);
+
+  const handleToolResult = (tool: string, output: string, live: boolean) => {
+    const url = previewUrlIn(output);
+    // Any command may mention an address or a port: ready in the Deck, no more.
+    if (url) setPreviewUrl(url);
+    const port = !url && tool === "Bash" ? output.match(/(?:localhost|0\.0\.0\.0):(\d{4,5})/)?.[1] : undefined;
+    if (port && activeWorkspace?.container_id) {
+      setPreviewUrl(buildPreviewUrl(containerNameRef.current || activeWorkspace.container_id.slice(0, 12), port));
     }
-    if (tool === "Bash" && (output.includes("localhost:") || output.includes("0.0.0.0:"))) {
-      const portMatch = output.match(/(?:localhost|0\.0\.0\.0):(\d{4,5})/);
-      if (portMatch && activeWorkspace?.container_id) {
-        const host = containerNameRef.current || activeWorkspace.container_id.slice(0, 12);
-        setPreviewUrl(buildPreviewUrl(host, portMatch[1]));
-        setPanelTab("preview");
-        setPanelOpen(true);
-        return;
-      }
-    }
-    if ((tool === "Write" || tool === "Edit") && output.includes("/workspace/")) {
-      setPanelTab("files");
-      setPanelOpen(true);
-      // Auto-refresh preview when files in www are modified
+    if (live && (tool === "Write" || tool === "Edit") && output.includes("/workspace/")) {
       setPreviewRefresh((n) => n + 1);
     }
-  }, [activeWorkspace?.container_id]);
+  };
 
-  // Scan assistant text messages for preview URLs
-  const handleAssistantMessage = useCallback((text: string) => {
-    openPreviewFromText(text);
-  }, [openPreviewFromText]);
+  const handleAssistantMessage = (text: string, live: boolean) => {
+    const url = previewUrlIn(text);
+    if (url) showPreview(url, live);
+  };
 
   // Chat hook
   const chat = useWorkspaceChat({
@@ -620,7 +559,7 @@ export function Workspace() {
     if (!userScrolledUp) {
       scrollToBottom(false);
     }
-  }, [chat.messages, userScrolledUp]);
+  }, [chat.messages, userScrolledUp, toolsHidden]);
 
   function handleScroll() {
     if (!scrollRef.current) return;
@@ -703,7 +642,7 @@ export function Workspace() {
     setPreviewUrl(buildPreviewUrl(previewHost, String(port)));
     setPanelTab("preview");
     setPanelOpen(true);
-  }, [previewHost, buildPreviewUrl]);
+  }, [previewHost, buildPreviewUrl, setPanelOpen]);
 
   const handleSetPortAccess = useCallback(async (port: number, mode: PreviewPortMode) => {
     if (!activeWorkspaceId) return;
@@ -802,18 +741,7 @@ export function Workspace() {
     // Restore draft for the selected workspace
     restoreDraft(workspace.session_id);
 
-    // Restore panel state for the selected workspace
-    try {
-      const saved = localStorage.getItem(`vonzio_panel_${workspace.session_id}`);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (typeof parsed.open === "boolean") setPanelOpen(parsed.open);
-        if (parsed.tab) setPanelTab(parsed.tab);
-        if (parsed.previewUrl) setPreviewUrl(parsed.previewUrl);
-        if (typeof parsed.width === "number") setPanelWidth(parsed.width);
-      }
-    } catch {}
-
+    applyDeck(workspace.session_id);
     navigate(`/w/${workspace.session_id}`, { replace: true });
   }
 
@@ -850,8 +778,10 @@ export function Workspace() {
     setAutoSendText(null);
     setActiveWorkspaceId(null);
     setPendingNew(true);
-    setPanelOpen(false);
+    setWideOpen(false);
+    setSheetOpen(false);
     setPanelTab("preview");
+    setDeckDismissed(false);
     setSelectedProfileId(defaultProfileId);
     setPendingModelOverride(null);
     setPendingKeyOverride(null);
@@ -862,7 +792,7 @@ export function Workspace() {
 
   // ⌘K / Ctrl+K → new task. (⌘N can't be used — browsers reserve it for "new
   // window" and a page can't preventDefault it.) Ref keeps the handler fresh
-  // without re-binding the listener every render.
+  // without re-binding the listener every render. ⌘. / Ctrl+. → tool calls.
   const handleCreateRef = useRef(handleNewTask);
   handleCreateRef.current = handleNewTask;
   useEffect(() => {
@@ -870,6 +800,10 @@ export function Workspace() {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         handleCreateRef.current();
+      }
+      if ((e.metaKey || e.ctrlKey) && e.key === ".") {
+        e.preventDefault();
+        toggleTools();
       }
     };
     window.addEventListener("keydown", onKey);
@@ -951,7 +885,7 @@ export function Workspace() {
     if (activeWorkspaceId) { setAutoSendText(null); return; }
     // Wait for an agent to resolve: the profile list can read as loaded but
     // empty for a render or two on mount, which used to drop the send.
-    if (profiles === undefined || !autoSendProfileId) return;
+    if (!profiles || !autoSendProfileId) return;
     if (keyMissing) { setAutoSendText(null); return; }
     if (!chat.connected || chat.streaming) return;
     autoSendFiredRef.current = true;
@@ -1065,13 +999,17 @@ export function Workspace() {
   }
 
   // ─── Agent status label ──────────────────────────────────────────
+  const askedAt = useMemo(() => {
+    for (let i = chat.messages.length - 1; i >= 0; i--) if (chat.messages[i].role === "user") return chat.messages[i].timestamp;
+  }, [chat.messages]);
+  const running = chat.agentStatus.state === "tool" ? runningCalls(chat.messages, isHiddenTool) : null;
   const statusLabel = chat.agentStatus.state === "waiting"
     ? "Working..."
     : chat.agentStatus.state === "thinking"
       ? "Thinking..."
       : chat.agentStatus.state === "tool"
-        // The call says so itself. Its result in, the agent is reading it.
-        ? isToolRunning(chat.messages, isHiddenTool) ? null : "Thinking..."
+        // Its result in, the agent is reading it.
+        ? running ? toolsHidden ? `${describeRunning(running)}...` : "Working..." : "Thinking..."
         : chat.agentStatus.state === "judging"
           ? "Checking goal..."
           : null;
@@ -1171,9 +1109,10 @@ export function Workspace() {
               sessionId={activeWorkspace.session_id}
               status={activeWorkspace.status}
               connected={chat.connected}
-              streaming={chat.streaming}
               panelOpen={panelOpen}
-              onTogglePanel={() => setPanelOpen(!panelOpen)}
+              onTogglePanel={() => chooseDeck(!panelOpen)}
+              toolsHidden={toolsHidden}
+              onToggleTools={toggleTools}
               onToggleSidebar={isNarrow ? () => setSidebarOpen(true) : undefined}
               sidebarCollapsed={!isNarrow && sidebarCollapsed}
               onExpandSidebar={toggleSidebarCollapsed}
@@ -1211,20 +1150,8 @@ export function Workspace() {
               >
                 {isNarrow ? <Menu className="w-4 h-4" /> : <PanelLeftOpen className="w-4 h-4" />}
               </button>
-              {!isNarrow && sidebarCollapsed && (
-                <button
-                  type="button"
-                  onClick={handleNewTask}
-                  className="vz-action-btn"
-                  aria-label="New task"
-                  title="New task"
-                  style={{ background: "var(--vz-sodium)", color: "#fff" }}
-                >
-                  <Plus className="w-4 h-4" />
-                </button>
-              )}
               <span style={{ fontSize: 13, fontWeight: 600, color: "var(--vz-ink)" }}>
-                {!isNarrow && sidebarCollapsed ? "New" : "Workspaces"}
+                {!isNarrow && sidebarCollapsed ? "New task" : "Workspaces"}
               </span>
             </div>
           )}
@@ -1242,7 +1169,7 @@ export function Workspace() {
               onDrop={handleDrop}
             >
               {chat.messages.length === 0 ? (
-                <div className="flex flex-col items-center justify-center min-h-full gap-6 px-4">
+                <div className="flex flex-col items-center justify-center min-h-full gap-6 px-4" style={{ visibility: settling ? "hidden" : undefined }}>
                   {!activeWorkspaceId || pendingNew ? (
                     <>
                       {/* Empty state — ready to start */}
@@ -1342,10 +1269,14 @@ export function Workspace() {
                   )}
                 </div>
               ) : (
-                <div className="max-w-3xl mx-auto py-4 px-4 space-y-1">
+                <div
+                  className="max-w-3xl mx-auto py-4 px-4 space-y-1"
+                  // Room for the navigator, when the column has none beside it.
+                  style={isMobile ? undefined : { paddingRight: "clamp(16px, calc(60px - (100% - 768px) / 2), 60px)" }}
+                >
                   <MessageList
                     messages={chat.messages}
-                    showTools={true}
+                    showTools={!toolsHidden}
                     streaming={chat.streaming}
                     working={chat.agentStatus.state !== "idle"}
                     containerId={chat.containerId}
@@ -1356,20 +1287,7 @@ export function Workspace() {
                       reads as the agent's next step and moves down as output
                       arrives (rather than floating in a fixed gutter). */}
                   {statusLabel && !chat.pendingQuestion && (
-                    <div className="flex pt-1">
-                      <div
-                        className="inline-flex items-center gap-2 px-2.5 py-1 rounded-full text-xs"
-                        style={{
-                          background: "var(--vz-card)",
-                          border: "1px solid var(--vz-border)",
-                          color: "var(--vz-muted)",
-                          boxShadow: "var(--vz-shadow-sm)",
-                        }}
-                      >
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" style={{ color: "var(--vz-sodium)" }} />
-                        {statusLabel}
-                      </div>
-                    </div>
+                    <WorkingChip label={statusLabel} since={askedAt} />
                   )}
                 </div>
               )}
@@ -1395,6 +1313,7 @@ export function Workspace() {
               scrollRef={scrollRef}
               turns={navTurns}
               onScrollToBottom={() => scrollToBottom()}
+              narrow={isMobile}
             />
 
             {/* Scroll to bottom button */}
@@ -1436,7 +1355,7 @@ export function Workspace() {
                 here); in an existing conversation we show a compact CTA banner
                 in the composer's place. */}
             {keyMissing ? (
-              (!activeWorkspaceId || pendingNew) ? null : (
+              (settling || !activeWorkspaceId || pendingNew) ? null : (
                 <div className="pt-2" style={{ pointerEvents: "auto" }}>
                   <div className="max-w-3xl mx-auto">
                     <div
@@ -1887,7 +1806,7 @@ export function Workspace() {
             main flex-row so its tabs row visually aligns with WorkspaceHeader. */}
         {panelOpen && activeWorkspaceId && (
           isNarrow ? (
-            <Sheet open={panelOpen} onOpenChange={setPanelOpen}>
+            <Sheet open={panelOpen} onOpenChange={chooseDeck}>
               <SheetContent side="right" showCloseButton={false} className="w-[85vw] sm:max-w-[480px] p-0">
                 <SheetTitle className="sr-only">Deck</SheetTitle>
                 <RightPanel
@@ -1914,7 +1833,7 @@ export function Workspace() {
                   logs={logs}
                   activeTab={panelTab}
                   onTabChange={setPanelTab}
-                  onClose={() => setPanelOpen(false)}
+                  onClose={() => chooseDeck(false)}
                 />
               </SheetContent>
             </Sheet>
@@ -1955,7 +1874,7 @@ export function Workspace() {
                   logs={logs}
                   activeTab={panelTab}
                   onTabChange={setPanelTab}
-                  onClose={() => setPanelOpen(false)}
+                  onClose={() => chooseDeck(false)}
                 />
               </div>
             </>

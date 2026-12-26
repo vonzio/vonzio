@@ -1335,6 +1335,10 @@ button.vz-menu__item:focus-visible { outline: 2px solid var(--vz-sodium); outlin
   border-color: color-mix(in srgb, var(--vz-brand-on-tile) 18%, transparent);
   color: color-mix(in srgb, var(--vz-brand-on-tile) 70%, transparent);
 }
+/* The same button in the chat header, while the list of chats is closed. */
+.vz-new-task--bar { width: auto; flex-shrink: 0; gap: 7px; height: 30px; padding: 0 7px; margin-right: 4px; font-size: 12.5px; white-space: nowrap; border-radius: var(--vz-radius-md, 8px); }
+.vz-new-task--bar .vz-new-task__plus { width: 17px; height: 17px; }
+.vz-new-task--bar .vz-new-task__kbd { height: 18px; min-width: 0; padding: 0 5px; font-size: 10px; line-height: 16px; }
 
 /* Header line of a group of tool calls */
 .vz-tool-row { background: transparent; transition: background var(--vz-fast) var(--vz-ease); }

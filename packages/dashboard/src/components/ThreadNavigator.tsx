@@ -18,14 +18,25 @@ export function ThreadNavigator({
   scrollRef,
   turns,
   onScrollToBottom,
+  narrow,
 }: {
   scrollRef: React.RefObject<HTMLElement | null>;
   turns: NavTurn[];
   onScrollToBottom: () => void;
+  narrow: boolean;
 }) {
   const [activeIndex, setActiveIndex] = useState(0);
   const [scrollable, setScrollable] = useState(false);
   const [outlineOpen, setOutlineOpen] = useState(false);
+  // Opened by hovering it closes when the mouse leaves; a click keeps it open.
+  const [outlinePinned, setOutlinePinned] = useState(false);
+  const hoverTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const afterHover = (ms: number, open: boolean) => {
+    clearTimeout(hoverTimer.current);
+    hoverTimer.current = setTimeout(() => setOutlineOpen(open), ms);
+  };
+  useEffect(() => () => clearTimeout(hoverTimer.current), []);
+  useEffect(() => { if (!outlineOpen) setOutlinePinned(false); }, [outlineOpen]);
   const rafRef = useRef<number | null>(null);
   const rootRef = useRef<HTMLDivElement | null>(null);
   // Latest turns read inside the scroll handler without re-subscribing the
@@ -123,14 +134,19 @@ export function ThreadNavigator({
     <div
       ref={rootRef}
       className="absolute z-20"
-      style={{ right: 14, bottom: 96, pointerEvents: "auto" }}
+      onPointerEnter={() => { if (outlineOpen) clearTimeout(hoverTimer.current); }}
+      // Time to cross the gap between the button and the list.
+      onPointerLeave={() => { if (!outlinePinned) afterHover(250, false); }}
+      // Halfway up what shows of the thread; on a phone, just above the message box.
+      style={{ right: 14, pointerEvents: "auto", ...(narrow ? { bottom: 192 } : { top: "calc(50% - 56px)", transform: "translateY(-50%)" }) }}
     >
       {outlineOpen && (
         <div
           className="absolute rounded-lg overflow-hidden"
           style={{
-            right: 0,
-            bottom: "calc(100% + 8px)",
+            ...(narrow
+              ? { right: 0, bottom: "calc(100% + 8px)" }
+              : { right: "calc(100% + 8px)", top: "50%", transform: "translateY(-50%)" }),
             width: 280,
             maxHeight: 320,
             background: "var(--vz-card)",
@@ -193,21 +209,32 @@ export function ThreadNavigator({
           gap: 1,
         }}
       >
-        <NavBtn label="Outline of questions" onClick={() => setOutlineOpen((o) => !o)} active={outlineOpen}>
+        <NavBtn label="Outline of questions" active={outlineOpen}
+          onHover={() => { if (!outlineOpen) afterHover(120, true); }}
+          onClick={() => {
+            clearTimeout(hoverTimer.current);
+            setOutlineOpen(!outlinePinned);
+            setOutlinePinned(!outlinePinned);
+          }}
+        >
           <List className="w-4 h-4" />
         </NavBtn>
-        <NavBtn label="Go to top" onClick={scrollToTop}>
-          <ChevronsUp className="w-4 h-4" />
-        </NavBtn>
+        {!narrow && (
+          <NavBtn label="Go to top" onClick={scrollToTop}>
+            <ChevronsUp className="w-4 h-4" />
+          </NavBtn>
+        )}
         <NavBtn label="Previous question" onClick={() => scrollToTurn(activeIndex - 1)} disabled={atFirst}>
           <ChevronUp className="w-4 h-4" />
         </NavBtn>
         <NavBtn label="Next question" onClick={() => scrollToTurn(activeIndex + 1)} disabled={atLast}>
           <ChevronDown className="w-4 h-4" />
         </NavBtn>
-        <NavBtn label="Go to bottom" onClick={onScrollToBottom}>
-          <ChevronsDown className="w-4 h-4" />
-        </NavBtn>
+        {!narrow && (
+          <NavBtn label="Go to bottom" onClick={onScrollToBottom}>
+            <ChevronsDown className="w-4 h-4" />
+          </NavBtn>
+        )}
       </div>
     </div>
   );
@@ -217,12 +244,15 @@ function NavBtn({
   children,
   label,
   onClick,
+  onHover,
   disabled,
   active,
 }: {
   children: React.ReactNode;
   label: string;
   onClick: () => void;
+  /** With a mouse: a finger has no hover. */
+  onHover?: () => void;
   disabled?: boolean;
   active?: boolean;
 }) {
@@ -230,6 +260,7 @@ function NavBtn({
     <button
       type="button"
       onClick={onClick}
+      onPointerEnter={(e) => { if (e.pointerType === "mouse") onHover?.(); }}
       disabled={disabled}
       title={label}
       aria-label={label}
