@@ -2,8 +2,11 @@ import { useState, useEffect } from "react";
 import { X, Download, FileText, Code, Eye } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import remarkMath from "remark-math";
 import type { FileEntry } from "../api/client.js";
 import { CodeBlock, langFromFilename } from "./CodeBlock.js";
+import { mathOf } from "./Math.js";
+import { MATH_OPTIONS, normalizeMath } from "../lib/math.js";
 import { useTheme } from "../hooks/useTheme.js";
 
 const TEXT_EXTENSIONS = new Set([
@@ -184,22 +187,26 @@ function RenderedView({ ext, content, downloadUrl: _downloadUrl }: { ext: string
         style={{ color: "var(--vz-ink-2)" }}
       >
         <ReactMarkdown
-          remarkPlugins={[remarkGfm]}
+          remarkPlugins={[remarkGfm, [remarkMath, MATH_OPTIONS]]}
           components={{
             pre: ({ children }) => {
               // Route fenced ```lang blocks through the syntax-highlighted CodeBlock
               const child = Array.isArray(children) ? children[0] : children;
               if (child && typeof child === "object" && "props" in child) {
                 const cls = (child.props?.className ?? "") as string;
+                const math = mathOf(cls, child.props?.children);
+                if (math) return math;
                 const code = String(child.props?.children ?? "").replace(/\n$/, "");
                 const lang = cls.startsWith("language-") ? cls.slice("language-".length) : undefined;
                 return <CodeBlock code={code} lang={lang} />;
               }
               return <CodeBlock code={String(children ?? "")} />;
             },
+            code: ({ className, children, ...props }) =>
+              mathOf(className, children) ?? <code className={className} {...props}>{children}</code>,
           }}
         >
-          {content}
+          {normalizeMath(content)}
         </ReactMarkdown>
       </div>
     );

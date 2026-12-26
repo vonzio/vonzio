@@ -6,9 +6,12 @@ import { useState, useEffect, useMemo, useRef } from "react";
 import { ChevronDown, ChevronRight, Loader2, Copy, Check, Trash2, FileText, FilePlus, FileEdit, Search, FolderSearch, Wrench, GitBranch, Download, Terminal, MessageCircleQuestion, Maximize2, Minimize2, Globe, Image as ImageIcon } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
+import remarkMath from "remark-math";
 import rehypeRaw from "rehype-raw";
 import mermaid from "mermaid";
 import { CodeBlock } from "./CodeBlock.js";
+import { mathOf } from "./Math.js";
+import { MATH_OPTIONS, normalizeMath } from "../lib/math.js";
 import { parseWebResults, siteOf } from "../lib/web-search.js";
 
 mermaid.initialize({ startOnLoad: false, theme: "neutral", securityLevel: "strict", suppressErrorRendering: true });
@@ -300,11 +303,11 @@ function MermaidBlock({ code, isStreaming }: { code: string; isStreaming?: boole
 }
 
 export function MarkdownContent({ content, isStreaming }: { content: string; isStreaming?: boolean }) {
-  const processed = useMemo(() => linkifyText(content), [content]);
+  const processed = useMemo(() => normalizeMath(linkifyText(content)), [content]);
 
   return (
     <ReactMarkdown
-      remarkPlugins={[remarkGfm]}
+      remarkPlugins={[remarkGfm, [remarkMath, MATH_OPTIONS]]}
       rehypePlugins={[rehypeRaw]}
       components={{
         a: ({ href, children, ...props }) => (
@@ -329,6 +332,8 @@ export function MarkdownContent({ content, isStreaming }: { content: string; isS
           const child = Array.isArray(children) ? children[0] : children;
           if (child && typeof child === "object" && "props" in child) {
             const cls = (child.props?.className ?? "") as string;
+            const math = mathOf(cls, child.props?.children);
+            if (math) return math;
             const code = String(child.props?.children ?? "").replace(/\n$/, "");
             if (cls === "language-mermaid") {
               return <MermaidBlock code={code} isStreaming={isStreaming} />;
@@ -339,6 +344,8 @@ export function MarkdownContent({ content, isStreaming }: { content: string; isS
           return <CodeBlock code={String(children ?? "")} />;
         },
         code: ({ className, children, ...props }) => {
+          const math = mathOf(className, children);
+          if (math) return math;
           const isBlock = className?.startsWith("language-");
           if (isBlock) {
             return <code className={className} {...props}>{children}</code>;

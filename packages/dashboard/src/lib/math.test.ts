@@ -1,0 +1,60 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it } from "vitest";
+import { MarkdownContent } from "../components/ChatCore.js";
+import { normalizeMath } from "./math.js";
+
+const same = (text: string) => expect(normalizeMath(text)).toBe(text);
+
+describe("normalizeMath", () => {
+  it("shows a formula on its own line as display math", () => {
+    const tex = String.raw`N_4=\frac{2^{30}-64}{7}=153,391,680`;
+    const block = `So:\n\n$$\n${tex}\n$$\n\nDone.`;
+    expect(normalizeMath(`So:\n\n$$${tex}$$\n\nDone.`)).toBe(block);
+    expect(normalizeMath(`So:\n\n\\[${tex}\\]\n\nDone.`)).toBe(block);
+    expect(normalizeMath(`So:\n\n\\[\n${tex}\n\\]\n\nDone.`)).toBe(block);
+    expect(normalizeMath(block)).toBe(block);
+  });
+
+  it("keeps a formula in its sentence, list item or quote", () => {
+    expect(normalizeMath("where \\(x^2\\) and $n$ and $a = b$.")).toBe("where $$x^2$$ and $$n$$ and $$a = b$$.");
+    expect(normalizeMath("- \\[x\\]\n- b")).toBe("- $$\n  x\n  $$\n- b");
+    expect(normalizeMath("> \\[\n> x\n> \\]")).toBe("> $$\n> x\n> $$");
+  });
+
+  it("leaves prices and shell variables alone", () => {
+    same("It costs $5 and $10, or $5-$10, or US$5 (CA$7).");
+    same("Between $5M and 10$ a year, $20/month + $3.");
+    same("Set $HOME and $PATH, or $HOME/$USER.");
+    same("Escaped \\$x^2\\$ stays.");
+  });
+
+  it("leaves code alone", () => {
+    same("Run `echo $$ $x^2$ \\(a\\)` now");
+    same("```sh\necho $$x$$\n\n\\[ -f a \\]\n```\n");
+    same("- item\n  ```\n  $$x$$\n  ```");
+    same("```\nstill streaming $$x$$");
+  });
+
+  it("doesn't let an unclosed $$ take the rest of the answer", () => {
+    expect(normalizeMath("$$\nx = 1\n\nThe end")).toBe("\\$\\$\nx = 1\n\nThe end");
+  });
+
+  it("stays fast on text full of openings", () => {
+    const start = performance.now();
+    for (const s of ["\\[a ", "$$ a\n\n", "`", "``` ", "$a ", "\\(", "$x"]) normalizeMath(s.repeat(5_000));
+    expect(performance.now() - start).toBeLessThan(3_000);
+  });
+});
+
+// KaTeX is loaded by the page, so here each formula is still its source.
+describe("MarkdownContent", () => {
+  const html = (content: string) => renderToStaticMarkup(createElement(MarkdownContent, { content }));
+
+  it("takes formulas out of the Markdown", () => {
+    const out = html("Text\n\\[a_1 * b_2 * c < d\\]\nand $x_1$ costs $5 and $6");
+    expect(out).toMatch(/<div style="[^"]*">a_1 \* b_2 \* c &lt; d<\/div>/);
+    expect(out).toMatch(/<span style="[^"]*">x_1<\/span> costs \$5 and \$6/);
+    expect(out).not.toContain("<em>");
+  });
+});

@@ -231,6 +231,12 @@ export default function vonzioPlugins(_options: VonzioPluginsOptions = {}): Plug
   return {
     name: "vonzio-plugins",
 
+    // Vite puts small assets in the CSS as data: URLs. The dashboard's CSP
+    // allows fonts from its own origin only, so font files stay files.
+    config: () => ({
+      build: { assetsInlineLimit: (file: string) => (/\.(woff2?|ttf|otf|eot)$/.test(file) ? false : undefined) },
+    }),
+
     configResolved(config) {
       isBuild = config.command === "build";
       outDir = config.build.outDir;

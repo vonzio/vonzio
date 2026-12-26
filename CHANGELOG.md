@@ -15,6 +15,9 @@ All notable changes to vonzio OSS core are recorded here. Releases are cut as
 
 ### Added
 
+- **Formulas show as math in chats** and in the Markdown file preview. LaTeX
+  between `$$`, `\[ \]`, `\( \)` or `$` is typeset; prices and code are left
+  alone.
 - **`vz get <file>` in a chat's terminal** sends a file or folder to your
   computer, from the dashboard's terminal and from `vonzio shell` (CLI 0.2.7).
   It always asks first.
