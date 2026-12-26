@@ -37,6 +37,7 @@ import type {
 import type { SlackService } from "../services/slack-service.js";
 import type { SlackConfig } from "../types.js";
 import { slackThreadMappings } from "../db/schema.js";
+import { sendMarkdown } from "../services/markdown.js";
 import { sessionOfNotice } from "../services/notices.js";
 
 /**
@@ -832,9 +833,7 @@ function setupSlackRelay(
     try {
       // What the agent wrote before asking, such as the plan to agree to.
       if (said.trim()) {
-        for (const chunk of splitMessage(markdownToSlack(said.trim()), 3900)) {
-          await slackService.sendMessage(ctx.botToken, { channel: ctx.channel, thread_ts: ctx.threadTs, text: chunk });
-        }
+        await sendMarkdown(slackService, ctx.botToken, { channel: ctx.channel, thread_ts: ctx.threadTs }, said.trim());
       }
 
       const inputData = input as Record<string, unknown>;
@@ -908,8 +907,7 @@ function setupSlackRelay(
         rawBody = rewriter.textWithoutImages || rawBody;
       }
 
-      // Build response text — convert GitHub markdown to Slack mrkdwn
-      let responseText = markdownToSlack(rawBody);
+      let responseText = rawBody;
       if (!responseText.trim()) responseText = agentImages.length > 0 ? "_(image attached)_" : "_Agent completed with no text output._";
 
       // Add tool summary if tools were used
@@ -918,15 +916,7 @@ function setupSlackRelay(
         responseText = `_Used: ${unique.join(", ")}_\n\n${responseText}`;
       }
 
-      // Slack has a 4000 char limit per message — split if needed
-      const chunks = splitMessage(responseText, 3900);
-      for (const chunk of chunks) {
-        await slackService.sendMessage(ctx.botToken, {
-          channel: ctx.channel,
-          thread_ts: ctx.threadTs,
-          text: chunk,
-        });
-      }
+      await sendMarkdown(slackService, ctx.botToken, { channel: ctx.channel, thread_ts: ctx.threadTs }, responseText);
 
       // Inline images the agent referenced — Slack renders image blocks
       // by fetching the URL server-side, so the signed _pvt token works
@@ -994,59 +984,4 @@ function verifySlackSignature(request: FastifyRequest, rawBody: Buffer, signingS
   } catch {
     return false;
   }
-}
-
-/** Convert GitHub-flavored markdown to Slack mrkdwn */
-function markdownToSlack(text: string): string {
-  // Preserve code blocks from being modified
-  const codeBlocks: string[] = [];
-  let result = text.replace(/```[\s\S]*?```/g, (match) => {
-    codeBlocks.push(match);
-    return `__CODEBLOCK_${codeBlocks.length - 1}__`;
-  });
-
-  // Headers → bold (Slack doesn't have headers)
-  result = result.replace(/^#{1,6}\s+(.+)$/gm, "*$1*");
-
-  // Bold around URLs: **https://...** → just the URL (Slack auto-links)
-  result = result.replace(/\*\*(https?:\/\/\S+)\*\*/g, "$1");
-
-  // Bold: **text** or __text__ → *text*
-  result = result.replace(/\*\*(.+?)\*\*/g, "*$1*");
-  result = result.replace(/__(.+?)__/g, "*$1*");
-
-  // Links: [text](url) → <url|text>
-  result = result.replace(/\[([^\]]+)\]\(([^)]+)\)/g, "<$2|$1>");
-
-  // Images: ![alt](url) → <url|alt>
-  result = result.replace(/!\[([^\]]*)\]\(([^)]+)\)/g, "<$2|$1>");
-
-  // Strikethrough: ~~text~~ → ~text~
-  result = result.replace(/~~(.+?)~~/g, "~$1~");
-
-  // Horizontal rules → divider
-  result = result.replace(/^[-*_]{3,}$/gm, "───");
-
-  // Restore code blocks
-  result = result.replace(/__CODEBLOCK_(\d+)__/g, (_, idx) => codeBlocks[Number(idx)]);
-
-  return result;
-}
-
-function splitMessage(text: string, maxLen: number): string[] {
-  if (text.length <= maxLen) return [text];
-  const chunks: string[] = [];
-  let remaining = text;
-  while (remaining.length > 0) {
-    if (remaining.length <= maxLen) {
-      chunks.push(remaining);
-      break;
-    }
-    // Try to split at a newline
-    let splitIdx = remaining.lastIndexOf("\n", maxLen);
-    if (splitIdx < maxLen / 2) splitIdx = maxLen;
-    chunks.push(remaining.slice(0, splitIdx));
-    remaining = remaining.slice(splitIdx).trimStart();
-  }
-  return chunks;
 }

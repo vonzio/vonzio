@@ -112,6 +112,9 @@ All notable changes to vonzio OSS core are recorded here. Releases are cut as
 
 ### Fixed
 
+- **Slack: tables, lists and headings show as such.** Tables were raw `| … |`
+  text and list items plain dashes, in answers and in notifications. Links in
+  them no longer add preview cards.
 - **A question asked in Slack shows in the open web chat.** Only its answer
   appeared there until you reloaded the page.
 - **Chats remember the conversation after a server restart or an update.** The

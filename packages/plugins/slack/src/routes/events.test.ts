@@ -143,6 +143,16 @@ describe.skipIf(!url)("Slack chat, end to end", () => {
     expect(await say("Thanks", sent)).toMatchObject({ session_id: "dash" });
   });
 
+  it("leaves the formatting of answers and notifications to Slack", async () => {
+    chat("dash");
+    const table = "| a | b |\n|---|---|\n| 1 | 2 |";
+    const sent = await notice("dash", table);
+    expect(posted.at(-1)).toMatchObject({ blocks: [{ type: "markdown", text: table }], unfurl_links: false });
+    await say("Again", sent);
+    events.emit("task:tool_call", "t", "dash", "Bash", {});
+    expect(await answer("dash", table)).toMatchObject({ thread_ts: sent, blocks: [{ type: "markdown", text: expect.stringContaining(table) }], unfurl_links: false });
+  });
+
   it("doesn't post a dashboard chat's answers in Slack because of a notification", async () => {
     chat("dash");
     await notice("dash");
