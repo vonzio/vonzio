@@ -725,7 +725,7 @@ export function EditAgent() {
           {activeTab === "tools" && (
             <div style={{ display: "flex", flexDirection: "column", gap: 16, marginTop: 16 }}>
               <Panel title="Allowed tools">
-                <ToolPillSelect value={tools} onChange={setTools} hint="Empty = the standard set: files, shell, web, skills and questions. Every tool you add makes the first reply slower on small or self-hosted models." />
+                <ToolPillSelect value={tools} onChange={setTools} />
               </Panel>
               <Panel title="MCP servers">
                 <McpServerEditor servers={mcpServers} onChange={setMcpServers} />

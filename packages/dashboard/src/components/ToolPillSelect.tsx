@@ -21,107 +21,9 @@
  */
 import { useMemo, useState } from "react";
 import { X } from "lucide-react";
+import { AGENT_TOOL_GROUPS, STANDARD_AGENT_TOOLS } from "@vonzio/shared";
 
-interface ToolDef {
-  name: string;
-  description: string;
-}
-
-// Categorized tool catalogue. Order within each group is intentional —
-// most-used first inside each. Categories themselves are ordered by
-// expected frequency (file I/O first, system internals last).
-const CATEGORIES: { label: string; tools: ToolDef[] }[] = [
-  {
-    label: "File I/O",
-    tools: [
-      { name: "Read", description: "Read files from the filesystem" },
-      { name: "Edit", description: "Make targeted edits to existing files" },
-      { name: "Write", description: "Create or overwrite files" },
-      { name: "NotebookEdit", description: "Edit Jupyter notebooks" },
-      { name: "Grep", description: "Search file contents with regex" },
-      { name: "Glob", description: "Find files by pattern" },
-    ],
-  },
-  {
-    label: "Shell",
-    tools: [
-      { name: "Bash", description: "Run shell commands" },
-    ],
-  },
-  {
-    label: "Web",
-    tools: [
-      { name: "WebFetch", description: "Read web pages and online PDFs" },
-      { name: "WebSearch", description: "Search the web" },
-    ],
-  },
-  {
-    label: "Delegation",
-    tools: [
-      { name: "Agent", description: "Spawn specialized subagents" },
-      { name: "Skill", description: "Invoke user-defined skills" },
-      { name: "ToolSearch", description: "Load deferred tool schemas" },
-    ],
-  },
-  {
-    label: "Plan",
-    tools: [
-      { name: "EnterPlanMode", description: "Enter planning mode" },
-      { name: "ExitPlanMode", description: "Exit planning mode" },
-      { name: "TodoWrite", description: "Manage task/todo lists" },
-      { name: "AskUserQuestion", description: "Ask the user a question with options" },
-    ],
-  },
-  {
-    label: "Tasks",
-    tools: [
-      { name: "TaskCreate", description: "Create a background task" },
-      { name: "TaskGet", description: "Get task status and output" },
-      { name: "TaskList", description: "List all tasks" },
-      { name: "TaskUpdate", description: "Update a task" },
-      { name: "TaskOutput", description: "Get task output" },
-      { name: "TaskStop", description: "Stop a running task" },
-    ],
-  },
-  {
-    label: "Worktree",
-    tools: [
-      { name: "EnterWorktree", description: "Create an isolated git worktree" },
-      { name: "ExitWorktree", description: "Exit and clean up worktree" },
-    ],
-  },
-  {
-    label: "Cron",
-    tools: [
-      { name: "CronCreate", description: "Create a scheduled task" },
-      { name: "CronDelete", description: "Delete a scheduled task" },
-      { name: "CronList", description: "List scheduled tasks" },
-    ],
-  },
-  {
-    label: "MCP",
-    tools: [
-      { name: "Mcp", description: "Call an MCP tool directly" },
-      { name: "ListMcpResources", description: "List MCP server resources" },
-      { name: "ReadMcpResource", description: "Read a specific MCP resource" },
-    ],
-  },
-  {
-    label: "System",
-    tools: [
-      { name: "Config", description: "Read/write Claude Code configuration" },
-      { name: "Monitor", description: "Monitor file or process changes" },
-      { name: "LSP", description: "Language Server Protocol operations" },
-      { name: "SendUserMessage", description: "Send a message to the user (brief mode)" },
-    ],
-  },
-];
-
-// "Core" subset — what `Core only` resets to, and what an empty list means.
-// Mirror of STANDARD_AGENT_TOOLS in core-server's orchestrator/agent-tools.ts.
-const CORE_NAMES = ["Read", "Write", "Edit", "Bash", "Glob", "Grep", "WebFetch", "WebSearch", "Skill", "AskUserQuestion"];
-
-const ALL_TOOLS: ToolDef[] = CATEGORIES.flatMap((c) => c.tools);
+const ALL_TOOLS = AGENT_TOOL_GROUPS.flatMap((c) => c.tools);
 const ALL_NAMES = new Set(ALL_TOOLS.map((t) => t.name));
 
 interface Props {
@@ -131,7 +33,10 @@ interface Props {
   onChange: (tools: string[]) => void;
 }
 
-export function ToolPillSelect({ label, hint, value, onChange }: Props) {
+/** What an empty list means; also true for team agents. */
+const DEFAULT_HINT = "Empty = the standard set: files, shell, web, skills and questions. Every tool you add makes the first reply slower on small or self-hosted models.";
+
+export function ToolPillSelect({ label, hint = DEFAULT_HINT, value, onChange }: Props) {
   const [query, setQuery] = useState("");
   const [customInput, setCustomInput] = useState("");
 
@@ -146,8 +51,8 @@ export function ToolPillSelect({ label, hint, value, onChange }: Props) {
   // description, so "test" matches anything test-adjacent.
   const filteredCategories = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return CATEGORIES;
-    return CATEGORIES
+    if (!q) return AGENT_TOOL_GROUPS;
+    return AGENT_TOOL_GROUPS
       .map((c) => ({
         label: c.label,
         tools: c.tools.filter(
@@ -177,7 +82,7 @@ export function ToolPillSelect({ label, hint, value, onChange }: Props) {
     onChange([]);
   }
   function coreOnly() {
-    onChange([...CORE_NAMES, ...customTools]);
+    onChange([...STANDARD_AGENT_TOOLS, ...customTools]);
   }
 
   function addCustom() {
@@ -367,18 +272,6 @@ export function ToolPillSelect({ label, hint, value, onChange }: Props) {
           }}
         >
           {hint}
-        </p>
-      )}
-      {value.length === 0 && (
-        <p
-          style={{
-            fontSize: 12,
-            color: "var(--vz-muted)",
-            marginTop: 6,
-            fontFamily: "var(--vz-font-mono)",
-          }}
-        >
-          Empty = all tools allowed.
         </p>
       )}
     </div>

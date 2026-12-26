@@ -28,6 +28,8 @@ export type { WorkspaceStatus, Workspace, PreviewCodeAccess, PreviewPortMode } f
 export { PLATFORM_TOOLS_CAPABILITY, PROFILE_PROVIDERS, AGENT_MODELS, PROVIDER_CATALOG, providerInfoByProvider } from "./types/profile.js";
 export { anthropicAuthHeaders, CLAUDE_SUBSCRIPTION_PROVIDER } from "./anthropic-auth.js";
 export type { AgentTemplate } from "./agent-templates.js";
+export { AGENT_TOOL_GROUPS, STANDARD_AGENT_TOOLS } from "./agent-tools.js";
+export type { AgentTool } from "./agent-tools.js";
 export type {
   ProfileProvider,
   ProviderInfo,

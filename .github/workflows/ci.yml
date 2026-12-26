@@ -168,6 +168,7 @@ jobs:
             packages/core-server/src/plugins/attack-corpus.test.ts \
             packages/core-server/src/plugins/parity-check.test.ts \
             packages/core-server/src/dashboard-csp.test.ts \
+            agent-runner/src/agent-tools.test.ts \
             packages/dashboard
       - name: llm-gateway unit tests
         run: npm ci --prefix packages/llm-gateway --no-audit --no-fund && npm test --prefix packages/llm-gateway

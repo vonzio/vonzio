@@ -98,6 +98,10 @@ All notable changes to vonzio OSS core are recorded here. Releases are cut as
 
 ### Fixed
 
+- **The list of tools on an agent matches what agents can use.** Six tools that
+  did nothing are gone and two MCP ones have their right names, in saved agents
+  too. The page also said an empty list allows every tool; it means the
+  standard set.
 - **No more "Add an API key" flash.** Opening a chat no longer shows the key
   screen for a moment while your agents load.
 - **Replying in Telegram continues the right chat.** A reply goes to the chat of

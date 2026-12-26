@@ -1,14 +1,4 @@
-/**
- * Which tools an agent's model is given.
- *
- * Every definition sent is prompt the model reads before its first word, on
- * each new conversation. On a slow or self-hosted model that is most of the
- * wait, so an agent starts with a small standard set and the rest is opt-in.
- */
-export const STANDARD_AGENT_TOOLS: readonly string[] = [
-  "Read", "Write", "Edit", "Bash", "Glob", "Grep",
-  "WebFetch", "WebSearch", "Skill", "AskUserQuestion",
-];
+import { STANDARD_AGENT_TOOLS } from "@vonzio/shared";
 
 /**
  * The built-in tools to send for an agent's (or task's) tool list. An empty

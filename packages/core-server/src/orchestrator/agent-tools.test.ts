@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { builtinToolsFor, STANDARD_AGENT_TOOLS } from "./agent-tools.js";
+import { STANDARD_AGENT_TOOLS } from "@vonzio/shared";
+import { builtinToolsFor } from "./agent-tools.js";
 import { isToolEnabled } from "../mcp/platform-mcp.js";
 
 describe("builtinToolsFor", () => {
