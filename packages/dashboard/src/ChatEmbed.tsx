@@ -6,7 +6,9 @@
  */
 import { useState, useRef, useEffect, useCallback, useMemo } from "react";
 import { Send, RotateCcw, Loader2, Paperclip, X, FileText, Download } from "lucide-react";
-import { type ChatMessage, nextId, QuestionPicker, parseAskUserInput } from "./components/ChatCore.js";
+import { type ChatMessage, nextId } from "./components/ChatCore.js";
+import { QuestionPicker } from "./components/QuestionPicker.js";
+import { parseAskUserInput, type Question } from "./lib/questions.js";
 import { MessageList } from "./components/MessageList.js";
 
 // ─── URL params ──────────────────────────────────────────────────────
@@ -131,7 +133,7 @@ export function ChatEmbed() {
   }, []);
   const streamBufferRef = useRef("");
   const suppressNextAssistantRef = useRef(false);
-  const [pendingQuestion, setPendingQuestion] = useState<{ question: string; options: string[] } | null>(null);
+  const [pendingQuestions, setPendingQuestions] = useState<Question[] | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -301,7 +303,7 @@ export function ChatEmbed() {
         if (toolName === "AskUserQuestion" && hasInput) {
           suppressNextAssistantRef.current = true;
           const parsed = parseAskUserInput(toolInput);
-          if (parsed.length > 0) setPendingQuestion(parsed[0]);
+          if (parsed.length > 0) setPendingQuestions(parsed);
         }
 
         setMessages((prev) => {
@@ -328,20 +330,23 @@ export function ChatEmbed() {
           tool: msg.tool as string, toolId: msg.id as string | undefined, toolFailed: msg.is_error === true, timestamp: new Date(),
         }]);
         break;
-      case "token":
+      case "token": {
         if (suppressNextAssistantRef.current) break;
         // One notification per message, not per streamed piece.
         if (!streamBufferRef.current) notifyParent("message", { role: "assistant" });
         streamBufferRef.current += msg.text as string;
+        // Taken now: a tool call right behind clears it before React draws.
+        const reply = streamBufferRef.current;
         setMessages((prev) => {
           const last = prev[prev.length - 1];
-          if (last?.role === "assistant" && streamBufferRef.current.length > (msg.text as string).length) {
-            return [...prev.slice(0, -1), { ...last, content: streamBufferRef.current }];
+          if (last?.role === "assistant" && reply.length > (msg.text as string).length) {
+            return [...prev.slice(0, -1), { ...last, content: reply }];
           }
-          return [...prev, { id: nextId(), role: "assistant", content: streamBufferRef.current, timestamp: new Date() }];
+          return [...prev, { id: nextId(), role: "assistant", content: reply, timestamp: new Date() }];
         });
         setStreaming(true);
         break;
+      }
       case "done":
       case "turn.done": {
         if (suppressNextAssistantRef.current) {
@@ -564,12 +569,11 @@ export function ChatEmbed() {
       </div>
 
       {/* Input — swapped with QuestionPicker when agent asks */}
-      {pendingQuestion ? (
+      {pendingQuestions ? (
         <QuestionPicker
-          question={pendingQuestion.question}
-          options={pendingQuestion.options}
-          onSelect={(answer) => { setPendingQuestion(null); sendQuickReply(answer); }}
-          onSkip={() => { setPendingQuestion(null); sendQuickReply("[No preference]"); }}
+          questions={pendingQuestions}
+          onAnswer={(answer) => { setPendingQuestions(null); sendQuickReply(answer); }}
+          skipText="[No preference]"
         />
       ) : (
       <div className="px-4 pb-3 pt-2 border-t border-[color:var(--vz-border)]">

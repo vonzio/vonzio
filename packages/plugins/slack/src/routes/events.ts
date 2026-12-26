@@ -462,6 +462,7 @@ function registerSlackRoutes(server: FastifyInstance, opts: SlackEventsRoutesOpt
                 }
 
                 // Send as a session turn
+                sessionBuffers.set(mapping.session_id, { tokens: [], toolCalls: [] });
                 eventLog.append(mapping.session_id, "user_message", {
                   type: "user_message",
                   session_id: mapping.session_id,
@@ -784,11 +785,23 @@ function setupSlackRelay(
   // Send AskUserQuestion as interactive message
   sessionEvents.on("task:ask_user", async (_taskId: string, sessionId: string | undefined, input: unknown) => {
     if (!sessionId) return;
-    const ctx = await getSlackContext(sessionId);
-    if (!ctx) return;
+    // Before anything async: the turn ends right after its question.
     pendingAskSessions.add(sessionId);
+    const said = sessionBuffers.get(sessionId)?.tokens.splice(0).join("") ?? "";
+    const ctx = await getSlackContext(sessionId);
+    if (!ctx) {
+      pendingAskSessions.delete(sessionId);
+      return;
+    }
 
     try {
+      // What the agent wrote before asking, such as the plan to agree to.
+      if (said.trim()) {
+        for (const chunk of splitMessage(markdownToSlack(said.trim()), 3900)) {
+          await slackService.sendMessage(ctx.botToken, { channel: ctx.channel, thread_ts: ctx.threadTs, text: chunk });
+        }
+      }
+
       const inputData = input as Record<string, unknown>;
       const questions = (inputData.questions as Array<Record<string, unknown>>) ?? [];
       const question = questions[0] ?? inputData;

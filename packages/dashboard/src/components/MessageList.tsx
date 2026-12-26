@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo, useRef, useCallback } from "react"
 import { Image, FileText, Loader2, Target, Check, Copy, BookOpen } from "lucide-react";
 import { type ChatMessage, type ParsedTable, ToolBlock, MarkdownContent, detectCSV, TableView, extractCitations, isHiddenTool, opensItself } from "./ChatCore.js";
 import { ToolGroup } from "./ToolGroup.js";
+import { withAnsweredQuestions } from "../lib/answered-questions.js";
 import { groupToolCalls, type ToolCall } from "../lib/tool-groups.js";
 import { ResponseFeedback } from "./ResponseFeedback.js";
 import { DocViewerModal, type DocViewerTarget } from "./DocViewerModal.js";
@@ -328,7 +329,7 @@ const standsAlone = (call: ToolCall) =>
   isPlan(call) || !!tableOf(call) || (!call.failed && call.tool !== "Edit" && opensItself(call.tool, call.input, call.output));
 
 export function MessageList({
-  messages,
+  messages: received,
   showTools,
   streaming,
   working = false,
@@ -349,6 +350,7 @@ export function MessageList({
   /** Workspace session id — lets Source chips resolve to a doc + open it. */
   sessionId?: string | null;
 }) {
+  const messages = useMemo(() => withAnsweredQuestions(received), [received]);
   const agent = agentLabel(agentName);
   const [sourceViewer, setSourceViewer] = useState<DocViewerTarget | null>(null);
 
@@ -578,6 +580,7 @@ export function MessageList({
             budget: "Stopped — budget limit reached",
             no_progress: "Stopped — no further progress",
             judge_error: "Stopped — completion check unavailable",
+            waiting_for_user: "Paused — waiting for your answer",
             agent_error: "Stopped — a turn failed",
           };
           const ok = g.done === true;

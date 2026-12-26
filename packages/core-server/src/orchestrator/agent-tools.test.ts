@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { builtinToolsFor, STANDARD_AGENT_TOOLS } from "./agent-tools.js";
+import { STANDARD_AGENT_TOOLS } from "@vonzio/shared";
+import { builtinToolsFor } from "./agent-tools.js";
 import { isToolEnabled } from "../mcp/platform-mcp.js";
 
 describe("builtinToolsFor", () => {
@@ -15,6 +16,11 @@ describe("builtinToolsFor", () => {
   it("does not let MCP or custom tool names stand in for a built-in selection", () => {
     expect(builtinToolsFor(["mcp__crm__find", "my_tool"], ["my_tool"])).toEqual(STANDARD_AGENT_TOOLS);
     expect(builtinToolsFor(["mcp__crm__find", "Read"])).toEqual(["Read"]);
+  });
+
+  it("leaves out questions and plans when nobody can answer", () => {
+    expect(builtinToolsFor([], [], true)).toContain("AskUserQuestion");
+    expect(builtinToolsFor(["Read", "AskUserQuestion", "EnterPlanMode", "ExitPlanMode"], [], false)).toEqual(["Read"]);
   });
 });
 

@@ -821,6 +821,25 @@ const migrations: Migration[] = [
       await handle.db.execute(sql`ALTER TABLE profiles ADD COLUMN IF NOT EXISTS small_model TEXT`);
     },
   },
+  {
+    version: 41,
+    description: "Tool lists: correct the names of the two MCP resource tools, and drop tools the Agent SDK no longer has.",
+    up: async (handle) => {
+      const working = ["Read", "Edit", "Write", "NotebookEdit", "Grep", "Glob", "Bash", "WebFetch", "WebSearch", "Agent", "Skill", "ToolSearch", "EnterPlanMode", "ExitPlanMode", "AskUserQuestion", "TaskCreate", "TaskGet", "TaskList", "TaskUpdate", "TaskStop", "EnterWorktree", "ExitWorktree", "CronCreate", "CronDelete", "CronList", "ListMcpResourcesTool", "ReadMcpResourceTool", "Monitor"];
+      const gone = ["TodoWrite", "TaskOutput", "Mcp", "Config", "LSP", "SendUserMessage"];
+      for (const [table, column] of [[sql`profiles`, sql`default_tools`], [sql`subagents`, sql`tools`]]) {
+        await handle.db.execute(sql`UPDATE ${table} SET ${column} =
+          replace(replace(${column}::text, '"ListMcpResources"', '"ListMcpResourcesTool"'), '"ReadMcpResource"', '"ReadMcpResourceTool"')::jsonb
+          WHERE ${column} @> '["ListMcpResources"]'::jsonb OR ${column} @> '["ReadMcpResource"]'::jsonb`);
+        // Only while a working tool is left: an empty list means the standard
+        // set, which would give a shell to an agent that had none.
+        await handle.db.execute(sql`UPDATE ${table} SET ${column} = ${column} - ARRAY(SELECT jsonb_array_elements_text(${JSON.stringify(gone)}::jsonb))
+          WHERE jsonb_typeof(${column}) = 'array'
+            AND EXISTS (SELECT 1 FROM jsonb_array_elements_text(${JSON.stringify(gone)}::jsonb) t WHERE ${column} @> jsonb_build_array(t))
+            AND EXISTS (SELECT 1 FROM jsonb_array_elements_text(${JSON.stringify(working)}::jsonb) t WHERE ${column} @> jsonb_build_array(t))`);
+      }
+    },
+  },
 ];
 
 /**

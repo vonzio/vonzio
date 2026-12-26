@@ -1184,6 +1184,8 @@ export class Orchestrator extends EventEmitter {
 
       // eslint-disable-next-line no-constant-condition
       while (true) {
+        // Only the user can take it further.
+        if (result.waiting_for_user) { stopGoal("waiting_for_user"); break; }
         const wasCutoff = result.max_turns_hit === true;
         let verdict: GoalVerdict;
 
@@ -2150,7 +2152,7 @@ export class Orchestrator extends EventEmitter {
       images: images.length > 0 ? images : undefined,
       allowed_tools: task.allowed_tools,
       disallowed_tools: disallowedTools,
-      tools: builtinToolsFor(task.allowed_tools, sdkToolNames),
+      tools: builtinToolsFor(task.allowed_tools, sdkToolNames, presence.any),
       max_turns: task.max_turns ?? profile.max_turns ?? this.deps.config.maxTurns,
       max_budget_usd: task.max_budget_usd,
       model: model || undefined,
@@ -2239,6 +2241,7 @@ export class Orchestrator extends EventEmitter {
 
     // Track current tool_use to pair with tool_result
     let currentToolName: string | undefined;
+    let asked = false;
 
     const messages = live
       ? this.agentComms.dispatchLive(containerId, payload, env, { fingerprint, release })
@@ -2276,6 +2279,7 @@ export class Orchestrator extends EventEmitter {
 
       if (msg.type === "tool_use") {
         currentToolName = msg.tool;
+        if (msg.tool === "AskUserQuestion") asked = true;
       }
 
       if (msg.type === "tool_result") {
@@ -2334,6 +2338,7 @@ export class Orchestrator extends EventEmitter {
     // Flat-rate providers report a notional dollar figure; mark the turn so
     // surfaces show tokens only (usageBillingFor in @vonzio/shared).
     result.billing = usageBillingFor(profile.resolved_provider);
+    if (asked) result.waiting_for_user = true;
 
     // What the agent saved to memory during this message is in the conversation
     // it holds: no reason to start a new one for it. Memories changed between

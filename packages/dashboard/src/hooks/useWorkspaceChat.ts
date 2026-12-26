@@ -1,5 +1,6 @@
 import { useState, useRef, useEffect, useCallback } from "react";
-import { type ChatMessage, nextId, parseAskUserInput } from "../components/ChatCore.js";
+import { type ChatMessage, nextId } from "../components/ChatCore.js";
+import { parseAskUserInput, type Question } from "../lib/questions.js";
 
 export type AgentStatus =
   | { state: "idle" }
@@ -27,7 +28,7 @@ export function useWorkspaceChat({ sessionId, profileId, onContainerIdChange, on
   const [connected, setConnected] = useState(false);
   const [containerId, setContainerId] = useState<string | null>(null);
   const [containerName, setContainerName] = useState<string | null>(null);
-  const [pendingQuestion, setPendingQuestion] = useState<{ question: string; options: string[] } | null>(null);
+  const [pendingQuestions, setPendingQuestions] = useState<Question[] | null>(null);
   const [agentStatus, setAgentStatus] = useState<AgentStatus>({ state: "idle" });
 
   const wsRef = useRef<WebSocket | null>(null);
@@ -58,7 +59,7 @@ export function useWorkspaceChat({ sessionId, profileId, onContainerIdChange, on
   // Cleared when a subsequent user_message arrives in replay (= the user
   // already answered). What's left here when replay_done fires is the
   // still-pending question we should restore as a clickable card.
-  const replayPendingQuestionRef = useRef<{ question: string; options: string[] } | null>(null);
+  const replayPendingQuestionsRef = useRef<Question[] | null>(null);
   const sessionReadyResolveRef = useRef<((id: string) => void) | null>(null);
   // True between startSession() and the session.ready that answers it — the
   // window where a brand-new session has been requested but its id hasn't
@@ -128,20 +129,20 @@ export function useWorkspaceChat({ sessionId, profileId, onContainerIdChange, on
         streamingMsgIdRef.current = null;
         // Reset the "did we see an unanswered ask?" tracker for this
         // replay batch — it's repopulated as we walk the events.
-        replayPendingQuestionRef.current = null;
+        replayPendingQuestionsRef.current = null;
         // Also clear any pending question carried over from a prior
         // session render. The replay walk authoritatively decides
         // whether one is outstanding.
-        setPendingQuestion(null);
+        setPendingQuestions(null);
         break;
       case "session.replay_done":
         replayingRef.current = false;
         // Restore the still-unanswered ask we found mid-replay (if any).
-        // setPendingQuestion is React-state-only so calling it after
+        // setPendingQuestions is React-state-only so calling it after
         // the message array is settled is the right ordering.
-        if (replayPendingQuestionRef.current) {
-          setPendingQuestion(replayPendingQuestionRef.current);
-          replayPendingQuestionRef.current = null;
+        if (replayPendingQuestionsRef.current) {
+          setPendingQuestions(replayPendingQuestionsRef.current);
+          replayPendingQuestionsRef.current = null;
         }
         log(`[${ts()}] Session resumed — replayed ${msg.last_seq ?? 0} events`);
         break;
@@ -150,7 +151,7 @@ export function useWorkspaceChat({ sessionId, profileId, onContainerIdChange, on
         // means the user already answered — clear the tracker so we don't
         // restore a stale question card at replay_done. Live messages just
         // append to the timeline.
-        if (isReplay) replayPendingQuestionRef.current = null;
+        if (isReplay) replayPendingQuestionsRef.current = null;
         // The user_message event can carry attachments when it originates
         // from a non-dashboard surface (Telegram, Slack, future bots).
         // The dashboard's own send() optimistically renders locally so
@@ -203,7 +204,8 @@ export function useWorkspaceChat({ sessionId, profileId, onContainerIdChange, on
         // a non-empty segment so an empty boundary clear doesn't wipe it.
         if (streamBufferRef.current) {
           lastTextEventRef.current = streamBufferRef.current;
-          onAssistantMessageRef.current?.(streamBufferRef.current, !isReplay);
+          // What a plan mentions, such as an address, does not exist yet.
+          if (!(msg.input as { plan?: unknown } | undefined)?.plan) onAssistantMessageRef.current?.(streamBufferRef.current, !isReplay);
         }
         streamBufferRef.current = "";
         streamingMsgIdRef.current = null;
@@ -223,10 +225,10 @@ export function useWorkspaceChat({ sessionId, profileId, onContainerIdChange, on
             // user_message handler clears this ref. What survives to
             // session.replay_done is the still-unanswered question
             // and we restore it as the active pending question card.
-            if (parsed.length > 0) replayPendingQuestionRef.current = parsed[0];
+            if (parsed.length > 0) replayPendingQuestionsRef.current = parsed;
           } else {
             suppressNextAssistantRef.current = true;
-            if (parsed.length > 0) setPendingQuestion(parsed[0]);
+            if (parsed.length > 0) setPendingQuestions(parsed);
           }
         }
 
@@ -283,32 +285,25 @@ export function useWorkspaceChat({ sessionId, profileId, onContainerIdChange, on
         log(`[${ts()}] ✓ ${resultTool}${preview ? `: ${preview}${toolOutput.length > 120 ? "…" : ""}` : ""}`);
         break;
       }
-      case "token":
+      case "token": {
         if (isReplay) break;
         if (suppressNextAssistantRef.current) break;
         setAgentStatus({ state: "thinking" });
         streamBufferRef.current += msg.text as string;
+        // Taken now, not when React gets to it: a tool call that comes right
+        // behind clears both, and the text would never be shown.
+        const reply = streamBufferRef.current;
+        const replyId = (streamingMsgIdRef.current ??= nextId());
         setMessages((prev) => {
-          // Resume into the same bubble for the rest of this turn — but only
-          // if the bubble we created is still present (sanity guard against
-          // it being cleared by session.replay_start).
-          const targetId = streamingMsgIdRef.current;
-          if (targetId) {
-            const idx = prev.findIndex((m) => m.id === targetId);
-            if (idx !== -1) {
-              const copy = prev.slice();
-              copy[idx] = { ...copy[idx], content: streamBufferRef.current };
-              return copy;
-            }
-          }
-          // First token of this turn — create the bubble and remember its id
-          // so turn.done can target it precisely.
-          const newId = nextId();
-          streamingMsgIdRef.current = newId;
-          return [...prev, { id: newId, role: "assistant", content: streamBufferRef.current, timestamp: new Date() }];
+          const idx = prev.findIndex((m) => m.id === replyId);
+          if (idx === -1) return [...prev, { id: replyId, role: "assistant", content: reply, timestamp: new Date() }];
+          const copy = prev.slice();
+          copy[idx] = { ...copy[idx], content: reply };
+          return copy;
         });
         setStreaming(true);
         break;
+      }
       case "stream.sync": {
         // Reopened mid-reply: the whole text so far. Goes last, replacing a
         // bubble made from pieces that arrived during the replay.
@@ -391,6 +386,7 @@ export function useWorkspaceChat({ sessionId, profileId, onContainerIdChange, on
           budget: "Stopped — reached the budget limit",
           no_progress: "Stopped — no further progress",
           judge_error: "Stopped — completion check unavailable",
+          waiting_for_user: "Paused — waiting for your answer",
           agent_error: "Stopped — a turn failed",
         };
         const detail = typeof msg.detail === "string" ? msg.detail : undefined;
@@ -495,7 +491,7 @@ export function useWorkspaceChat({ sessionId, profileId, onContainerIdChange, on
           // turn (= already answered). What's left at replay_done is
           // the pending question.
           const parsed = parseAskUserInput(input);
-          if (parsed.length > 0) replayPendingQuestionRef.current = parsed[0];
+          if (parsed.length > 0) replayPendingQuestionsRef.current = parsed;
           break;
         }
         streamBufferRef.current = "";
@@ -709,7 +705,7 @@ export function useWorkspaceChat({ sessionId, profileId, onContainerIdChange, on
     setStreaming(false);
     setContainerId(null);
     setContainerName(null);
-    setPendingQuestion(null);
+    setPendingQuestions(null);
     setAgentStatus({ state: "idle" });
     streamBufferRef.current = "";
     suppressNextAssistantRef.current = false;
@@ -820,8 +816,8 @@ export function useWorkspaceChat({ sessionId, profileId, onContainerIdChange, on
     connected,
     containerId,
     containerName,
-    pendingQuestion,
-    setPendingQuestion,
+    pendingQuestions,
+    setPendingQuestions,
     agentStatus,
     send,
     sendQuickReply,

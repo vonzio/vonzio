@@ -122,11 +122,12 @@ const DID: Record<string, (n: number) => string> = {
   write: (n) => `wrote ${plural(n, "file")}`,
   command: (n) => `ran ${plural(n, "command")}`,
   agent: (n) => `ran ${plural(n, "subagent")}`,
+  plan: () => "started planning",
   other: (n) => `used ${plural(n, "other tool")}`,
 };
 const KIND: Record<string, keyof typeof DID> = {
   WebFetch: "page", WebSearch: "web", Read: "read", Grep: "search", Glob: "search",
-  Edit: "edit", MultiEdit: "edit", NotebookEdit: "edit", Write: "write", Bash: "command", Task: "agent", Agent: "agent",
+  Edit: "edit", MultiEdit: "edit", NotebookEdit: "edit", Write: "write", Bash: "command", Task: "agent", Agent: "agent", EnterPlanMode: "plan",
 };
 
 /** "Read 3 pages, searched files": one line for finished calls. */
@@ -161,6 +162,7 @@ export function describeRunning(calls: ToolCall[]): string {
     write: () => `Writing ${file}`,
     command: () => `Running ${text(input.command) || "a command"}`,
     agent: () => "Running a subagent",
+    plan: () => "Starting to plan",
     other: () => `Using ${call.tool.split("__").pop()}`,
   } as Record<string, () => string>)[KIND[call.tool] ?? "other"]();
   return open.length > 1 ? `${now} and ${open.length - 1} more` : now;

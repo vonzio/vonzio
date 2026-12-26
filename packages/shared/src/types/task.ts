@@ -71,6 +71,8 @@ export interface TaskResult {
    *  rather than the agent stopping on its own. The goal loop uses this to
    *  continue without a (blind) judge call. */
   max_turns_hit?: boolean;
+  /** True when this turn ended on a question (or a plan) for the user. */
+  waiting_for_user?: boolean;
 }
 
 export interface Task {

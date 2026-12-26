@@ -3,7 +3,7 @@ import { sql } from "drizzle-orm";
 import { createDB, type DB } from "./index.js";
 import { runMigrations } from "./migrations.js";
 
-// Real-DB test of migration 39; see plugins/storage.test.ts for the `user` stub.
+// Real-DB tests of the migrations that change saved tool lists (39, 41); see plugins/storage.test.ts for the `user` stub.
 const EVERY_TOOL = [
   "Read", "Edit", "Write", "NotebookEdit", "Grep", "Glob", "Bash", "WebFetch", "WebSearch", "Agent", "Skill", "ToolSearch",
   "EnterPlanMode", "ExitPlanMode", "TodoWrite", "AskUserQuestion", "TaskCreate", "TaskGet", "TaskList", "TaskUpdate",
@@ -49,7 +49,35 @@ describe("migration 39", () => {
     expect(by.all.platform_capabilities).toEqual(["preview_access"]);
     expect(by.chosen.default_tools).toEqual(["Read", "CronCreate"]);
     expect(by.chosen.platform_capabilities).toEqual([]);
-    expect(by["all-plus-custom"].default_tools).toHaveLength(EVERY_TOOL.length + 1);
+    // Migration 41 then takes out the six tools the SDK no longer has.
+    expect(by["all-plus-custom"].default_tools).toHaveLength(EVERY_TOOL.length + 1 - 6);
     expect(by.scheduled.platform_capabilities).toEqual(["preview_access", "platform_tools"]);
+  });
+});
+
+describe("migration 41", () => {
+  it("fixes names and drops dead tools, but never empties a list", async () => {
+    await handle.db.execute(sql`DELETE FROM _migrations WHERE version >= 41`);
+    await addAgent("mixed", ["Read", "TodoWrite", "ListMcpResources", "mcp__crm__find", "LSP"], []);
+    await addAgent("only-dead", ["LSP", "SendUserMessage"], []);
+    await addAgent("dead-and-mcp", ["LSP", "mcp__crm__find"], []);
+    await addAgent("renamed-only", ["ReadMcpResource", "Config"], []);
+    await addAgent("fine", ["Read", "Bash"], []);
+    await handle.db.execute(sql`INSERT INTO subagents (id, user_id, name, description, prompt, tools, created_at, updated_at)
+      VALUES ('s1', 'u', 's1', 'd', 'p', '["Read","TaskOutput"]'::jsonb, '2026-01-01', '2026-01-01'), ('s2', 'u', 's2', 'd', 'p', NULL, '2026-01-01', '2026-01-01')`);
+
+    await runMigrations(handle);
+
+    const rows = await handle.db.execute<{ id: string; tools: string[] | null }>(
+      sql`SELECT id, default_tools AS tools FROM profiles UNION ALL SELECT id, tools FROM subagents`,
+    );
+    const by = Object.fromEntries(rows.rows.map((r) => [r.id, r.tools]));
+    expect(by.mixed).toEqual(["Read", "ListMcpResourcesTool", "mcp__crm__find"]);
+    expect(by["only-dead"]).toEqual(["LSP", "SendUserMessage"]);
+    expect(by["dead-and-mcp"]).toEqual(["LSP", "mcp__crm__find"]);
+    expect(by["renamed-only"]).toEqual(["ReadMcpResourceTool"]);
+    expect(by.fine).toEqual(["Read", "Bash"]);
+    expect(by.s1).toEqual(["Read"]);
+    expect(by.s2).toBeNull();
   });
 });

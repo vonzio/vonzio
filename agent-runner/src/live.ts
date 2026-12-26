@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { PLAN_TOOL } from "./ask-user.js";
 import { emit } from "./emit.js";
 import { withImages, type ContentBlock } from "./images.js";
 import { TurnReader, buildOptions } from "./runner.js";
@@ -22,7 +23,7 @@ import type { TaskPayload } from "./types.js";
 const IDLE_EXIT_MS = 30 * 60_000;
 
 type SdkMessage = Record<string, unknown>;
-type SdkQuery = AsyncIterable<SdkMessage> & { close(): void };
+type SdkQuery = AsyncIterable<SdkMessage> & { close(): void; setPermissionMode(mode: string): Promise<void> };
 type QueryFn = (args: { prompt: unknown; options: Record<string, unknown> }) => SdkQuery;
 
 export async function runLive(payload: TaskPayload, lines: AsyncIterator<string>): Promise<number> {
@@ -109,14 +110,20 @@ class LiveSession {
   private turn: { id: string; reader: TurnReader; done: (o: TurnOutcome) => void } | null = null;
   private costUsd = 0;
   private backgroundTasks = 0;
+  private planShown = false;
   /** Settles once the session can take no further message. */
   readonly ended: Promise<void>;
 
-  constructor(session: SdkQuery, private inbox: Inbox) {
+  constructor(private session: SdkQuery, private inbox: Inbox) {
     this.ended = this.pump(session);
   }
 
   async run(prompt: string | ContentBlock[]): Promise<TurnOutcome> {
+    if (this.planShown) {
+      // The answer to a plan: a yes must be able to change things.
+      this.planShown = false;
+      await firstOf(this.session.setPermissionMode("bypassPermissions").catch(() => {}), this.ended);
+    }
     const id = randomUUID();
     const outcome = new Promise<TurnOutcome>((done) => {
       this.turn = { id, reader: new TurnReader(this.costUsd), done };
@@ -152,6 +159,7 @@ class LiveSession {
           continue;
         }
         const { id, reader } = this.turn;
+        if (callsPlanTool(message)) this.planShown = true;
         const isResult = message.type === "result";
         if (isResult && typeof message.total_cost_usd === "number") this.costUsd = message.total_cost_usd;
         // The end of something else, such as the note a resumed session starts
@@ -177,6 +185,11 @@ class LiveSession {
       this.settle(closing ? "finished" : "failed");
     }
   }
+}
+
+function callsPlanTool(message: SdkMessage): boolean {
+  const content = message.type === "assistant" && (message.message as { content?: unknown } | undefined)?.content;
+  return Array.isArray(content) && content.some((b: { type?: string; name?: string }) => b.type === "tool_use" && b.name === PLAN_TOOL);
 }
 
 /** Whether a result is the answer to the message with this id. */

@@ -16,7 +16,8 @@ export type GoalStopReason =
   | "budget"
   | "no_progress"
   | "judge_error"
-  | "agent_error";
+  | "agent_error"
+  | "waiting_for_user";
 
 /** Independent judge request — dispatched in place of a TaskPayload to run the
  *  completion judge inside the container (where model access lives). */

@@ -26,6 +26,7 @@ All notable changes to vonzio OSS core are recorded here. Releases are cut as
 
 ### Changed
 
+- **The tools screen of an agent shows what is really on.** It is a plain list of switches with readable names, such as "Run commands": the standard tools first and already on, the rest under "More tools". Turning on one more adds to the standard set instead of replacing it, and plan mode is a single switch.
 - **Agents go by their own name.** Replies and the message box name the agent
   you are talking to. The agent made for you on first use is called vonzio.
 - **Choosing an agent moved into the message box**, beside the model. With one
@@ -98,6 +99,11 @@ All notable changes to vonzio OSS core are recorded here. Releases are cut as
 
 ### Fixed
 
+- **Agents can ask questions and show plans again.** The tools for it were on, but never reached the model. Several questions come as tabs you go through in one go. A question or plan now ends the turn and waits: answer with a button or in your own words, in the dashboard, Telegram, Slack or the terminal. In plan mode an agent cannot edit files or run commands that change things until you agree. Tasks and playbooks, where nobody can answer, don't get these tools.
+- **The list of tools on an agent matches what agents can use.** Six tools that
+  did nothing are gone and two MCP ones have their right names, in saved agents
+  too. The page also said an empty list allows every tool; it means the
+  standard set.
 - **No more "Add an API key" flash.** Opening a chat no longer shows the key
   screen for a moment while your agents load.
 - **Replying in Telegram continues the right chat.** A reply goes to the chat of
