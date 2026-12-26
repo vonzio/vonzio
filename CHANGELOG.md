@@ -131,7 +131,7 @@ All notable changes to vonzio OSS core are recorded here. Releases are cut as
 - **Slack: answering an agent's notification in its thread continues the chat
   that sent it**, instead of starting a new one. When a chat has several
   threads, its answers go to the one you wrote in last. Expired chats come
-  back, as in Telegram.
+  back, as in Telegram. (In v0.6.2 it still started a new one.)
 - **Disconnecting a sign-in account works again** (Settings → Account), and
   says so when it fails.
 - **The server starts without downloading anything.** It fetched the sign-in
