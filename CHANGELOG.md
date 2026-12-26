@@ -112,6 +112,10 @@ All notable changes to vonzio OSS core are recorded here. Releases are cut as
 
 ### Fixed
 
+- **Tokens in web addresses no longer reach the server's logs.** API tokens sent
+  as `?token=`, signed preview links, preview codes, invite and password reset
+  links, sign-in callbacks and playbook webhook addresses were logged in full.
+  Logs written before this update still contain them.
 - **`vonzio chat --local` works on self-hosted installs.** The server's address
   for it was missing from the Docker setup, so the agent was told to use your
   computer without the tools to do it. A server that can't do it now says so.
