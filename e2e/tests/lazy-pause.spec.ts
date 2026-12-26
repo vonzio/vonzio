@@ -51,11 +51,14 @@ function sessionContainerId(sessionId: string): string {
   return docker("ps", "-aq", "--no-trunc", "--filter", `label=vonzio-session-id=${sessionId}`).split("\n")[0];
 }
 
+function serverId(): string {
+  const project = process.env.COMPOSE_PROJECT_NAME ?? "vonzio-e2e-chat";
+  return docker("ps", "-q", "--filter", `label=com.docker.compose.project=${project}`, "--filter", "label=com.docker.compose.service=server");
+}
+
 /** How many times the server gave a new container the conversation so far. */
 function replays(): number {
-  const project = process.env.COMPOSE_PROJECT_NAME ?? "vonzio-e2e-chat";
-  const id = docker("ps", "-q", "--filter", `label=com.docker.compose.project=${project}`, "--filter", "label=com.docker.compose.service=server");
-  return docker("logs", id).split("Replaying conversation transcript").length - 1;
+  return docker("logs", serverId()).split("Replaying conversation transcript").length - 1;
 }
 
 /** Freeze a container behind Docker's back: it still says "running", but
@@ -214,5 +217,18 @@ test.describe.serial("idle-pause / resume round-trip (#333)", () => {
     await sendAndExpectReply("before the sweep", 3);
     expect(sessionContainerId(sessionId)).not.toBe(third);
     expect(replays()).toBe(2);
+
+    // ── 8. Server restart (an update): the chat still knows the conversation ──
+    await page.close();
+    docker("restart", serverId());
+    await expect
+      .poll(async () => (await fetch(`http://localhost:${process.env.SERVER_PORT ?? 3100}/health`).catch(() => null))?.ok ?? false, { timeout: 120_000 })
+      .toBe(true);
+    await expect(reopen, "the dashboard should be back").toPass({ timeout: 90_000 });
+    await sendAndExpectReply("after a restart", 4);
+    expect(replays()).toBe(3);
+    // …and the agent resumes by itself from then on.
+    await sendAndExpectReply("once more", 5);
+    expect(replays()).toBe(3);
   });
 });
