@@ -1133,6 +1133,7 @@ export function Workspace() {
               connected={chat.connected}
               panelOpen={panelOpen}
               onTogglePanel={() => chooseDeck(!panelOpen)}
+              onOpenTerminal={() => { setPanelTab("console"); chooseDeck(true); }}
               toolsHidden={toolsHidden}
               onToggleTools={toggleTools}
               onToggleSidebar={isNarrow ? () => setSidebarOpen(true) : undefined}

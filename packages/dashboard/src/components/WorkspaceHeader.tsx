@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { Pencil, PanelRightOpen, PanelRightClose, PanelLeftOpen, Plus, Download, EllipsisVertical, Menu, Shield, Copy, Check, RotateCw, WifiOff, Wrench } from "lucide-react";
+import { useRef, useState } from "react";
+import { Pencil, PanelRightOpen, PanelRightClose, PanelLeftOpen, Plus, Download, EllipsisVertical, Menu, Shield, Copy, Check, RotateCw, WifiOff, Wrench, SquareTerminal } from "lucide-react";
 import { Confirm, Pill } from "@/brand/components.js";
 import { restartWorkspace } from "@/api/client.js";
 import { getWorkspaceHeaderSlots } from "@/registry/index.js";
@@ -16,6 +16,7 @@ interface Props {
   connected: boolean;
   panelOpen: boolean;
   onTogglePanel: () => void;
+  onOpenTerminal: () => void;
   toolsHidden: boolean;
   onToggleTools: () => void;
   onToggleSidebar?: () => void;
@@ -83,7 +84,7 @@ function fmtTokens(n: number): string {
 
 export function WorkspaceHeader({
   name, sessionId, status, connected,
-  panelOpen, onTogglePanel, toolsHidden, onToggleTools, onToggleSidebar, onRename,
+  panelOpen, onTogglePanel, onOpenTerminal, toolsHidden, onToggleTools, onToggleSidebar, onRename,
   messages, workspaceName, profileName,
   attachedTunnel, profileIdForSlot,
   sidebarCollapsed, onExpandSidebar, onNewTask,
@@ -97,6 +98,7 @@ export function WorkspaceHeader({
   const [convoCopied, setConvoCopied] = useState(false);
   const [restarting, setRestarting] = useState(false);
   const [confirmRestart, setConfirmRestart] = useState(false);
+  const toTerminal = useRef(false);
 
   // The "Open in Telegram" deep-link button moved to
   // @vonzio/plugin-telegram/dashboard/WorkspaceHeaderTelegramButton.tsx
@@ -338,10 +340,18 @@ export function WorkspaceHeader({
                 : <EllipsisVertical className={restarting ? "w-4 h-4 animate-pulse" : "w-4 h-4"} />}
             </button>
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="w-64">
+          <DropdownMenuContent
+            align="end"
+            className="w-64"
+            // The menu gives the focus back to its button; typing belongs in the terminal.
+            onCloseAutoFocus={(e) => { if (toTerminal.current) e.preventDefault(); toTerminal.current = false; }}
+          >
             <DropdownMenuItem onSelect={onToggleTools}>
               <Wrench /> {toolsHidden ? "Show" : "Hide"} tool calls
               <DropdownMenuShortcut className="hidden sm:inline">{MOD}.</DropdownMenuShortcut>
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => { toTerminal.current = true; onOpenTerminal(); }}>
+              <SquareTerminal /> Open terminal
             </DropdownMenuItem>
             <DropdownMenuSeparator />
             <DropdownMenuItem onSelect={() => void copyConversation()}>
