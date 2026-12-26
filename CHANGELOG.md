@@ -112,6 +112,15 @@ All notable changes to vonzio OSS core are recorded here. Releases are cut as
 
 ### Fixed
 
+- **Disconnecting a sign-in account works again** (Settings → Account), and
+  says so when it fails.
+- **The server starts without downloading anything.** It fetched the sign-in
+  library's command-line tool from npm at every start, which failed offline and
+  could break a fresh developer setup. The tables are now created with the
+  installed library.
+- **Security updates**: sign-in library (better-auth 1.7), web server,
+  WebSocket, archive and routing libraries. No known critical or high severity
+  issue is left in the dependencies.
 - **Accents typed in a chat's terminal were dropped.**
 - **`vonzio chat --local` waited only a minute for your machine.** An answer to
   "Run this?" can now take 5 minutes, and a command its full 2 minutes.

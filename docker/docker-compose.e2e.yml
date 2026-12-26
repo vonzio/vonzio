@@ -29,6 +29,9 @@ services:
     environment:
       - OLLAMA_BASE_URL=http://mock-llm:8080
       - DOCKER_NETWORK=vonzio-e2e-network
+      # A chat with the mock needs little; the 4g default is refused on a machine
+      # whose Docker has less than that free.
+      - CONTAINER_MEMORY_LIMIT_SESSION=1g
       # Pin auth to this stack's own alt-port origin (5273/3100) so it works
       # regardless of the developer's .env (which may point BETTER_AUTH_URL at a
       # tunnel and scope CORS to 5173/3000). Keep these in sync with the ports
