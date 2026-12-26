@@ -5,6 +5,7 @@ import { SessionRegistry } from "../container/session-registry.js";
 import type { ContainerManager } from "@vonzio/shared";
 import type { Workspace, WorkspaceStatus } from "@vonzio/shared";
 import type { SessionPresenceRegistry } from "../lib/session-presence.js";
+import { removeSessionVolumes } from "../container/session-volumes.js";
 
 export interface WorkspaceFilters {
   userId?: string;
@@ -23,12 +24,20 @@ export interface WorkspaceFilters {
   limit?: number;
 }
 
+/** What `delete` needs besides the database and Docker. */
+export interface SessionCleanup {
+  /** Stop the session's running and queued work, and accept no more. */
+  stopSession: (sessionId: string) => Promise<void>;
+  eventLog: { delete: (sessionId: string) => void };
+}
+
 export class WorkspaceService {
   constructor(
     private db: DrizzleDB,
     private registry: SessionRegistry,
     private containerManager: ContainerManager,
     private sessionPresence: SessionPresenceRegistry,
+    private cleanup?: SessionCleanup,
   ) {}
 
   get(sessionId: string): Workspace | null {
@@ -210,8 +219,11 @@ export class WorkspaceService {
   }
 
   /**
-   * Fully delete a workspace: tear down any live container, drop the
-   * row from the DB, and clear the in-memory registry entry. Unlike
+   * Fully delete a workspace: stop its work, tear down any live container,
+   * erase its volumes, conversation log and documents, then drop the row
+   * from the DB and the in-memory registry entry. The row goes last: if the
+   * files can't be erased this throws, and the workspace is still there to
+   * delete again. Unlike
    * `terminate`, this works for already-expired workspaces (which are
    * absent from the in-memory map and stay around in the DB as
    * history). Used by the dashboard's trash-icon action — users
@@ -248,6 +260,7 @@ export class WorkspaceService {
   async delete(sessionId: string, opts: { orgId?: string } = {}): Promise<boolean> {
     const live = this.registry.get(sessionId);
     let containerId: string | null = live?.container_id ?? null;
+    let volumeId: string | null = live?.volume_id ?? null;
     if (!live) {
       // Expired workspaces aren't in the in-memory registry; load the
       // container id from DB so we can still try to tear it down.
@@ -258,12 +271,19 @@ export class WorkspaceService {
           )
         : eq(schema.workspaces.session_id, sessionId);
       const rows = await this.db
-        .select({ container_id: schema.workspaces.container_id })
+        .select({ container_id: schema.workspaces.container_id, volume_id: schema.workspaces.volume_id })
         .from(schema.workspaces)
         .where(lookupExpr)
         .limit(1);
       if (rows.length === 0) return false;
       containerId = rows[0].container_id ?? null;
+      volumeId = rows[0].volume_id ?? null;
+    }
+    if (this.cleanup) {
+      await this.cleanup.stopSession(sessionId);
+      // Work that was starting may have been given a container meanwhile.
+      containerId = live?.container_id ?? containerId;
+      volumeId = live?.volume_id ?? volumeId;
     }
     if (containerId) {
       try {
@@ -272,6 +292,9 @@ export class WorkspaceService {
         // Container already gone — normal for expired workspaces.
       }
     }
+    await removeSessionVolumes(this.containerManager, sessionId, volumeId);
+    this.cleanup?.eventLog.delete(sessionId);
+    await this.db.delete(schema.documents).where(eq(schema.documents.session_id, sessionId));
     if (live) this.registry.remove(sessionId);
     // Defense in depth: scope DELETE to org_id when supplied so we
     // can't accidentally cross-tenant delete via a smuggled session_id.

@@ -112,6 +112,12 @@ All notable changes to vonzio OSS core are recorded here. Releases are cut as
 
 ### Fixed
 
+- **Deleting a chat now deletes its data.** Its files, conversation log and
+  documents stayed on the server. Work in progress is stopped first. If the
+  files can't be removed, the chat stays in the list so you can try again.
+  Chats deleted before this update still have data on disk.
+- **Building the images from a checkout with installed packages** no longer
+  copies the host's `node_modules` into them.
 - **Accents typed in a chat's terminal were dropped.**
 - **`vonzio chat --local` waited only a minute for your machine.** An answer to
   "Run this?" can now take 5 minutes, and a command its full 2 minutes.
