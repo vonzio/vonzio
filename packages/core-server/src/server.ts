@@ -2,7 +2,7 @@ import { cpus } from "node:os";
 import { existsSync, readFileSync } from "node:fs";
 import { LOG_REDACT_PATHS, redactUrls } from "./auth/log-redaction.js";
 import { join, dirname, resolve } from "node:path";
-import { serveDashboardIndex, previewFrameSrc } from "./dashboard-csp.js";
+import { serveDashboardIndex, previewSources } from "./dashboard-csp.js";
 import { assertDashboardParity } from "./plugins/parity-check.js";
 import { fileURLToPath } from "node:url";
 import Fastify from "fastify";
@@ -1096,14 +1096,16 @@ export async function buildServer(deps: ServerDeps) {
       // frame-src: previews, plus the Cloudflare Turnstile challenge iframe
       // when captcha is configured — without it the login widget renders a
       // blocked frame and sign-in dead-ends with Turnstile error 300030.
-      let frameSrc = previewFrameSrc(
+      const previewSrc = previewSources(
         config.PREVIEW_MODE === "hostname" ? config.PREVIEW_DOMAIN : undefined,
       );
+      let frameSrc = previewSrc;
       if (config.TURNSTILE_SITE_KEY) frameSrc += " https://challenges.cloudflare.com";
       return serveDashboardIndex(
         reply,
         indexTemplate,
         frameSrc,
+        previewSrc,
       );
     });
   }

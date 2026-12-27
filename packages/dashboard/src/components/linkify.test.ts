@@ -31,4 +31,14 @@ describe("linkifyText", () => {
   it("excludes a wrapping paren from the matched URL", () => {
     expect(linkifyText("(https://y.com)")).toBe("([https://y.com](https://y.com))");
   });
+
+  it("leaves the end of a sentence or an emphasis out of the URL", () => {
+    expect(linkifyText("See https://y.com/a?t=1.")).toBe("See [https://y.com/a?t=1](https://y.com/a?t=1).");
+    expect(linkifyText("_https://y.com_ ~~https://y.com~~")).toBe("_[https://y.com](https://y.com)_ ~~[https://y.com](https://y.com)~~");
+    expect(linkifyText("https://y.com/?sig=a_")).toBe("[https://y.com/?sig=a_](https://y.com/?sig=a_)");
+    expect(linkifyText("https://y.com/?_pvt=T")).toBe("[https://y.com/](https://y.com/?_pvt=T)");
+    expect(linkifyText("See _this_: https://y.com/a_")).toBe("See _this_: [https://y.com/a_](https://y.com/a_)");
+    expect(linkifyText("__Note__, `_id`: https://y.com/a_")).toBe("__Note__, `_id`: [https://y.com/a_](https://y.com/a_)");
+    expect(linkifyText("https://y.com/a_b/")).toBe("[https://y.com/a_b/](https://y.com/a_b/)");
+  });
 });

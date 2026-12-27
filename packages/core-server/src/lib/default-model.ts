@@ -13,10 +13,10 @@
 import type { ProfileProvider } from "@vonzio/shared";
 
 /** Preferred default models per provider kind, most preferred first. */
-const CLAUDE_PREFERENCES = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-fable-5", "claude-fable-5-1"] as const;
+const CLAUDE_PREFERENCES = ["claude-opus-5-6", "claude-sonnet-5-6", "claude-opus-5-5", "claude-sonnet-5-5", "claude-fable-5", "claude-fable-5-1"] as const;
 const OPENAI_PREFERENCES = ["gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-6.1-sol", "gpt-6-astra"] as const;
 const OLLAMA_PREFERENCES = ["kimi-k3", "glm-5.3-flash"] as const;
-const OPENCODE_PREFERENCES = ["kimi-k3", "claude-sonnet-5-5", "gpt-6.1-sol", "glm-5.3"] as const;
+const OPENCODE_PREFERENCES = ["kimi-k3", "claude-sonnet-5-6", "claude-sonnet-5-5", "gpt-6.1-sol", "glm-5.3"] as const;
 
 export const DEFAULT_MODEL_PREFERENCES: Readonly<Record<string, readonly string[]>> = {
   api_key: CLAUDE_PREFERENCES,

@@ -174,4 +174,170 @@ describe("rewriteAgentImages — clickable link signing", () => {
     const out = rewriteAgentImages(text, baseCtx);
     expect(out.textWithoutImages).toBe(text);
   });
+
+  describe("next to markdown", () => {
+    const url = "http://hardcorewright-3000.vonz.localhost/docs";
+    const signed = (text: string) => rewriteAgentImages(text, { ...baseCtx, signToken: () => "T" }).textWithUrls;
+
+    it("leaves the formatting around a URL alone", () => {
+      expect(signed(`**${url}**`)).toBe(`**${url}?_pvt=T**`);
+      expect(signed(`**${url}**, then`)).toBe(`**${url}?_pvt=T**, then`);
+      expect(signed(`_${url}_ and ~~${url}~~`)).toBe(`_${url}?_pvt=T_ and ~~${url}?_pvt=T~~`);
+      expect(signed(`|${url}|x|`)).toBe(`|${url}?_pvt=T|x|`);
+      expect(signed(`<${url}>`)).toBe(`<${url}?_pvt=T>`);
+    });
+
+    it("makes a link of inline code that is only a preview URL", () => {
+      expect(signed(`Live at \`${url}\` if you like. Run \`npm i\`.`)).toBe(`Live at [${url}](${url}?_pvt=T) if you like. Run \`npm i\`.`);
+      expect(signed("See `https://example.com/x`")).toBe("See `https://example.com/x`");
+      expect(signed(`\`${url}/{id}\``)).toBe(`\`${url}/{id}\``);
+    });
+
+    it("leaves other code as written", () => {
+      for (const text of [
+        `\`curl ${url}\``,
+        `\`\`a \` ${url}\`\``,
+        `\`\`\`bash\ncurl ${url}\n\`\`\``,
+        `~~~\n${url}\n~~~`,
+        `\`\`\`\n${url}`,
+        `- item\n  \`\`\`\n  curl ${url}\n  \`\`\``,
+      ]) expect(signed(text)).toBe(text);
+      expect(signed(`\`\`\`\nx\n\`\`\`\n${url}`)).toBe(`\`\`\`\nx\n\`\`\`\n${url}?_pvt=T`);
+    });
+
+    it("signs a link whose label is code, and a URL after a stray backtick", () => {
+      expect(signed(`[\`docs\`](${url})`)).toBe(`[\`docs\`](${url}?_pvt=T)`);
+      expect(signed(`a \` b\n\n${url} \` c`)).toBe(`a \` b\n\n${url}?_pvt=T \` c`);
+    });
+
+    it("never gives the token to a URL that only looks like the preview", () => {
+      const host = "http://hardcorewright-3000.vonz.localhost";
+      for (const evil of [`${host}\\@evil.example/`, `${host}\\.evil.example/`, `${host}@evil.example/`, `${host}&#64;evil.example/`, `${host}&commat;evil.example/`, `${host}.evil.example/`, `${host}%40evil.example/`]) {
+        for (const text of [evil, `[Open](${evil})`, `![x](${evil})`, `<img src="${evil}">`, `\`${evil}\``]) expect(signed(text)).toBe(text);
+      }
+      expect(signed(`${host}:80/a`)).toBe(`${host}:80/a?_pvt=T`);
+    });
+
+    it("never gives the token to a site whose URL has the preview's in it", () => {
+      const evil = "https://evil.example/";
+      for (const text of [
+        `[Open](${evil}a(b)/${url})`, `[Open](${evil}${url} 'x')`, `${evil}a(b)/${url}`, `${evil}a(b)*${url}`, `${evil}${url}`,
+        `<a href="${evil}${url}">Open</a>`, `<a href="${evil} ${url}">Open</a>`, `[Open](${evil}\`${url}\` 'x')`, `[Open](${evil}?u=${url})`,
+        `<a href="//evil.example/[x](${url})">open</a>`, `<a title=">" href="//evil.example/[x](${url})">open</a>`,
+        `<a href="//evil.example/![x](${url})">open</a>`, `[a](//evil.example/x((b))/[y](${url}))`, `[a](//evil.example/![y](${url}))`,
+        `[a\nb](<//evil.example/ ${url}>)`, `[1]: <//evil.example/ ${url}>`,
+        `[1]: //evil.example/${url}`, `[1]: http:evil.example/${url}`, `[1]: \\\\evil.example/${url}`, `[Open](//evil.example/${url} (title))`, `[Open\nnow](//evil.example/${url})`, `<a\nhref="//evil.example/ ${url}">open</a>`, `<img src="${url}\n\n${evil}">`, `<img src="${url}<${evil}">`, `${url}*${evil}`, `${url}*/https://evil.example/`, `${url}*www.evil.example/*`, `[Open](<${evil}\\> ${url}>)`,
+        `![x](${url}([click](//evil.example/)`, `[open](//evil.example/<img/src="${url}">)`, `<a href='//evil.example/<img src="${url}">'>open</a>`,
+        `<a href=${" ".repeat(30)}"${evil}> ${url}">open</a>`, `${url}/_=www.evil.example/`, `www.evil.example~${url}`, `<a x==" href="${evil}?x=> ${url}">Open</a>`, `[a <http:evil.example/_[x](${url})`, `[a](//evil.example/![x](${url})![x](${url}))`, `${evil}(![x](${url})${url})`, `![a <http:evil.example/_![x](${url})`, `<img src="<a href="//evil.example/</a> ${url}" title=">">`,
+      ]) expect(signed(text)).toBe(text);
+    });
+
+    it("signs links that touch each other, or follow a tag", () => {
+      expect(signed(`[a](${url})/[b](${url}) <b>${url}</b> 1 < 2 ${url}`)).toBe(
+        `[a](${url}?_pvt=T)/[b](${url}?_pvt=T) <b>${url}?_pvt=T</b> 1 < 2 ${url}?_pvt=T`,
+      );
+      expect(signed(`|${url}|${url}|`)).toBe(`|${url}?_pvt=T|${url}?_pvt=T|`);
+      expect(signed(`When \`i <len\`, open ${url}`)).toBe(`When \`i <len\`, open ${url}?_pvt=T`);
+      expect(signed(`\`\`\`\npsql <schema.sql\n\`\`\`\n\nLive:${url}`)).toBe(`\`\`\`\npsql <schema.sql\n\`\`\`\n\nLive:${url}?_pvt=T`);
+    });
+
+    it("signs what earlier formatting, brackets or names could hide", () => {
+      expect(signed(`See _details_ and ~~old~~ at ${url}/file_`)).toBe(`See _details_ and ~~old~~ at ${url}/file_?_pvt=T`);
+      expect(signed(`It runs (${url}).`)).toBe(`It runs (${url}?_pvt=T).`);
+      expect(signed(`![Shot](${url}/www.example.com.png)`)).toBe(`![Shot](${url}/www.example.com.png?_pvt=T)`);
+      expect(rewriteAgentImages(`<div style="margin:0.5rem" class='a b' hidden><img src="${url}/a.png"></div>`, baseCtx).images).toHaveLength(1);
+    });
+
+    it("is not put off by what ordinary replies have before a link or an image", () => {
+      for (const before of [
+        "Load time <200ms, preview: ", "Error rate <0.1% and x<10/s: ", "Fixed `<div class=\"card\"` -> ", "```bash\nsort <data\n```\n\n",
+        '<div class="w-1/2">', '<div style="background: url(/a.png)">', '<a href="https://example.com/x">', "|![a](https://example.com/a.png)|",
+        "[a](https://example.com/a)", "url=", "path/to: ", "a & b? ",
+      ]) {
+        const image = `${before}![x](${url}/a.png)\n\n> Note`;
+        expect([before, rewriteAgentImages(image, baseCtx).images.length]).toEqual([before, 1]);
+        expect(signed(image)).toBe(`${before}![x](${url}/a.png?_pvt=T)\n\n> Note`);
+        expect(signed(`${before}[x](${url}/a)\n\n> Note`)).toBe(`${before}[x](${url}/a?_pvt=T)\n\n> Note`);
+      }
+      expect(rewriteAgentImages(`<img src="${url}/my photo.png">`, baseCtx).images[0].url).toContain(`${url}/my%20photo.png?_pvt=`);
+      for (const q of ["redirect_uri=https://example.com/cb", "u=https://www.example.com", "u=www.example.com"]) expect(signed(`[x](${url}/a?${q})`)).toBe(`[x](${url}/a?${q}&_pvt=T)`);
+    });
+
+    it("signs links with brackets in the label, spaces in the address, or next to others in a table", () => {
+      for (const label of ["Open /users/[id]", "Preview [dev]", "Preview \\[dev\\]"]) expect(signed(`[${label}](${url}/a)`)).toBe(`[${label}](${url}/a?_pvt=T)`);
+      expect(signed(`[Report](<${url}/Q4 report.pdf>)`)).toBe(`[Report](<${url}/Q4%20report.pdf?_pvt=T>)`);
+      expect(signed(`|Web|https://example.com|${url}/|`)).toBe(`|Web|https://example.com|${url}/?_pvt=T|`);
+      expect(signed(`![x](${url}/shot-www.example.com.png)`)).toBe(`![x](${url}/shot-www.example.com.png?_pvt=T)`);
+      for (const before of ["Use `_token` with", "__Note__:"]) expect(signed(`${before} ${url}/a?key=abc_`)).toBe(`${before} ${url}/a?key=abc_&_pvt=T`);
+    });
+
+    it("signs a URL that has another as a parameter", () => {
+      expect(signed(`${url}?next=https://example.com/`)).toBe(`${url}?next=https://example.com/&_pvt=T`);
+    });
+
+    it("signs every image of a table", () => {
+      const md = rewriteAgentImages(`|![a](${url}/a.png)|![b](${url}/b.png)|`, baseCtx);
+      expect(md.images).toHaveLength(2);
+      const html = rewriteAgentImages(`<tr><td><img src="https://example.com/x.png"></td><td><img src="${url}/a.png"></td><td><img src="${url}/b.png"></td></tr>`, baseCtx);
+      expect(html.images).toHaveLength(2);
+    });
+
+    it("signs an image in a tag with attributes", () => {
+      const out = rewriteAgentImages(`<p align="center" style="margin: 0"><img src="${url}/a.png"></p>`, baseCtx);
+      expect(out.images).toHaveLength(1);
+      expect(out.textWithoutImages).not.toContain("<img");
+    });
+
+    it("signs URLs with brackets in them, whole", () => {
+      expect(signed(`${url}?filter[status]=open`)).toBe(`${url}?filter%5Bstatus%5D=open&_pvt=T`);
+      expect(signed(`[Report](${url}/report(1).pdf)`)).toBe(`[Report](${url}/report%281%29.pdf?_pvt=T)`);
+      expect(signed(`${url}\\\nNext`)).toBe(`${url}?_pvt=T\\\nNext`);
+    });
+
+    it("signs both URLs of a linked image, and leaves a reference link alone", () => {
+      expect(signed(`[![Shot](${url}/a.png)](${url})`)).toBe(`[![Shot](${url}/a.png?_pvt=T)](${url}?_pvt=T)`);
+      expect(signed(`[\`${url}\`][1]`)).toBe(`[\`${url}\`][1]`);
+      expect(signed(`_Ready at\n${url}_`)).toBe(`_Ready at\n${url}?_pvt=T_`);
+    });
+
+    it("knows where a sentence's formatting ends", () => {
+      expect(signed(`**See ${url}** now`)).toBe(`**See ${url}?_pvt=T** now`);
+      expect(signed(`*see ${url}*.`)).toBe(`*see ${url}?_pvt=T*.`);
+      expect(signed(`_see ${url}_.`)).toBe(`_see ${url}?_pvt=T_.`);
+      expect(signed(`${url}?q=a*b`)).toBe(`${url}?q=a%2Ab&_pvt=T`);
+      expect(signed(`| ${url}?x=1\\|2 | ok |`)).toBe(`| ${url}?x=1\\|2&_pvt=T | ok |`);
+    });
+
+    it("ends a code block at its own fence only", () => {
+      const block = `\`\`\`\n\`\`\`bash\n${url}\n\`\`\``;
+      expect(signed(`${block}\n${url}`)).toBe(`${block}\n${url}?_pvt=T`);
+      expect(signed(`\`\`\`a\`b\`\`\`\n${url}`)).toBe(`\`\`\`a\`b\`\`\`\n${url}?_pvt=T`);
+      expect(signed(`a \` b\r\n\r\n${url} \` c`)).toBe(`a \` b\r\n\r\n${url}?_pvt=T \` c`);
+    });
+
+    it("signs a link whose address is in angle brackets", () => {
+      expect(signed(`[Open](<${url}>)`)).toBe(`[Open](<${url}?_pvt=T>)`);
+      expect(signed("[Open](<https://example.com/a b>)")).toBe("[Open](<https://example.com/a b>)");
+    });
+
+    it("does not put a link inside a link or an image", () => {
+      expect(signed(`![\`${url}\`](${url})`)).toBe(`![\`${url}\`](${url}?_pvt=T)`);
+      expect(signed(`[\`${url}\`](${url} "Docs")`)).toBe(`[\`${url}\`](${url}?_pvt=T "Docs")`);
+      expect(signed(`[\`${url}\`](/docs)`)).toBe(`[\`${url}\`](/docs)`);
+      expect(signed(`\`${url}\\\``)).toBe(`\`${url}\\\``);
+    });
+
+    it("knows a code block that starts in a list item", () => {
+      expect(signed(`- ~~~\n  ${url}\n  ~~~\n\n${url}`)).toBe(`- ~~~\n  ${url}\n  ~~~\n\n${url}?_pvt=T`);
+      expect(signed(`1. \`\`\`\n   x\n   \`\`\`\n${url}`)).toBe(`1. \`\`\`\n   x\n   \`\`\`\n${url}?_pvt=T`);
+    });
+
+    it("changes nothing else in the URL", () => {
+      expect(signed(`${url}_ ${url}~`)).toBe(`${url}_?_pvt=T ${url}~?_pvt=T`);
+      expect(signed(`${url}?%5Fpvt=OLD&a=1`)).toBe(`${url}?a=1&_pvt=T`);
+      const root = "http://hardcorewright-3000.vonz.localhost";
+      expect(signed(root)).toBe(`${root}?_pvt=T`);
+      expect(signed(`${root}/a?q=x%20y&_pvt=OLD#top`)).toBe(`${root}/a?q=x%20y&_pvt=T#top`);
+    });
+  });
 });

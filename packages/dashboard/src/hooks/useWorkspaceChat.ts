@@ -1,6 +1,7 @@
 import { CONNECTED_EVENT } from "../lib/update-check.js";
 import { useState, useRef, useEffect, useCallback } from "react";
 import { type ChatMessage, nextId } from "../components/ChatCore.js";
+import { isSameReply } from "../lib/preview-token.js";
 import { parseAskUserInput, type Question } from "../lib/questions.js";
 
 export type AgentStatus =
@@ -413,10 +414,9 @@ export function useWorkspaceChat({ sessionId, profileId, onContainerIdChange, on
         const usage = msg.usage as { input_tokens: number; output_tokens: number; cost_usd: number; billing?: "metered" | "flat" } | undefined;
         // Dedup: when this turn's text already rendered as a "text" event
         // (replay path), appending result_text again duplicates the final
-        // paragraph — both strings come through the same signing pipeline,
-        // so a direct comparison is reliable.
+        // paragraph.
         const alreadyRendered =
-          !!resultText && lastTextEventRef.current?.trim() === resultText.trim();
+          !!resultText && isSameReply(lastTextEventRef.current ?? "", resultText);
         lastTextEventRef.current = null;
         if (resultText && !streamBufferRef.current && !alreadyRendered) {
           // No streaming bubble — fresh assistant message (e.g. replay path).

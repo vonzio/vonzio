@@ -27,7 +27,7 @@ describe("isAnthropicProvider", () => {
 
 describe("preference lists", () => {
   it("match the decided order per provider kind", () => {
-    const claude = ["claude-opus-5-5", "claude-sonnet-5-5", "claude-fable-5", "claude-fable-5-1"];
+    const claude = ["claude-opus-5-6", "claude-sonnet-5-6", "claude-opus-5-5", "claude-sonnet-5-5", "claude-fable-5", "claude-fable-5-1"];
     const gpt = ["gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", "gpt-6.1-sol", "gpt-6-astra"];
     expect(modelPreferences("api_key")).toEqual(claude);
     expect(modelPreferences("claude_subscription")).toEqual(claude);
@@ -36,7 +36,7 @@ describe("preference lists", () => {
     expect(modelPreferences("openai_subscription")).toEqual(gpt);
     expect(modelPreferences("ollama")).toEqual(["kimi-k3", "glm-5.3-flash"]);
     expect(modelPreferences("some_new_kind")).toEqual([]);
-    expect(CLAUDE_DEFAULT_MODEL).toBe("claude-opus-5-5");
+    expect(CLAUDE_DEFAULT_MODEL).toBe("claude-opus-5-6");
   });
 
   it("keeps the static ChatGPT fallback list in sync with the preferences", () => {
@@ -58,8 +58,8 @@ describe("pickDefaultModel", () => {
   });
 
   it("falls back to the first preference when the catalog is unavailable or empty", () => {
-    expect(pickDefaultModel("api_key", null)).toBe("claude-opus-5-5");
-    expect(pickDefaultModel("claude_subscription", [])).toBe("claude-opus-5-5");
+    expect(pickDefaultModel("api_key", null)).toBe("claude-opus-5-6");
+    expect(pickDefaultModel("claude_subscription", [])).toBe("claude-opus-5-6");
     expect(pickDefaultModel("openai_subscription", null)).toBe("gpt-5.6-sol");
     expect(pickDefaultModel("openai", undefined)).toBe("gpt-5.6-sol");
     expect(pickDefaultModel("ollama", null)).toBe("kimi-k3");
