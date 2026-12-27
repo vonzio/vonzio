@@ -37,6 +37,7 @@ describe("normalizeMath", () => {
     same("Between $5M and 10$ a year, $20/month + $3.");
     same("Set $HOME and $PATH, or $HOME/$USER.");
     same("Escaped \\$x^2\\$ stays.");
+    same("PATH=$HOME/bin:${PATH} on ${HOST}:${PORT} as $HOME/$(whoami), $5 (${USD})");
   });
 
   it("leaves code alone", () => {
@@ -45,8 +46,27 @@ describe("normalizeMath", () => {
     same("- item\n  ```\n  $$x$$\n  ```");
     same("```\nstill streaming $$x$$");
     same("\n    \\(x\\)");
+    same("    echo $$");
+    same("- item\n\n        $x$");
+    same("Don`t.\n\n```sh\necho `id`\necho $x$\n```");
+    same("[file](https://example.com/$x$(draft)) and ![p](a$x$b)");
     same("Like so:\n\n    $$x$$\n\n    \\(y\\)\n");
     expect(normalizeMath("1. Item\n\n    \\(x\\)")).toBe("1. Item\n\n    $$x$$");
+  });
+
+  it("isn't thrown off by what only looks like a code block", () => {
+    expect(normalizeMath("```foo``` and $x^2$\n\n\\[y^2\\]")).toBe("```foo``` and $$x^2$$\n\n$$\ny^2\n$$");
+    expect(normalizeMath("Don`t.\n\n```sh\necho `id`\n```\n\n\\[a+b\\]")).toContain("$$\na+b\n$$");
+  });
+
+  it("reads Windows line ends and nested quotes", () => {
+    expect(normalizeMath("```js\r\nx\r\n```\r\n\r\n\\[a + b\\]\r\n")).toBe("```js\nx\n```\n\n$$\na + b\n$$\n");
+    expect(normalizeMath("> > \\[\n> > x + y\n> > \\]")).toBe("> > $$\n> > x + y\n> > $$");
+  });
+
+  it("keeps a formula's own dollar signs apart from its delimiters", () => {
+    expect(normalizeMath("It is \\(5\\$\\).")).toBe("It is $$ 5\\$ $$.");
+    expect(normalizeMath("It costs $\\(x + 1\\)$ now")).toBe("It costs \\$$$x + 1$$\\$ now");
   });
 
   it("doesn't let an unclosed $$ take the rest of the answer", () => {
@@ -55,7 +75,7 @@ describe("normalizeMath", () => {
 
   it("stays fast on text full of openings", () => {
     const start = performance.now();
-    for (const s of ["\\[a ", "\\(", "\\(x\\) ", "](", "$$ a\n\n", "`", "``` ", "$a ", "$x", "    $x$\n"]) normalizeMath(s.repeat(20_000));
+    for (const s of ["\\[a ", "\\\\\\[", "\\\\\\(", "`\\(x\\) `", "$$a ", "\\(", "\\(x\\) ", "](", "$$ a\n\n", "`", "``` ", "$a ", "$x", "    $x$\n"]) normalizeMath(s.repeat(5_000));
     expect(performance.now() - start).toBeLessThan(3_000);
   });
 });

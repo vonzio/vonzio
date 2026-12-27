@@ -64,13 +64,48 @@ describe("sendMarkdown", () => {
   });
 });
 
+describe("a text Slack takes in its older format", () => {
+  const fallback = async (markdown: string) => {
+    const { posted, slack } = fakeSlack((m) => (m.blocks ? "invalid_blocks" : undefined));
+    await sendMarkdown(slack, "t", to, markdown);
+    expect(posted.every((m) => m.text.length <= 4_000)).toBe(true);
+    return posted.map((m) => m.text).join("\n");
+  };
+
+  it("stays within the limit after its bullets are converted", async () => {
+    expect((await fallback("- a\n".repeat(975))).match(/•/g)).toHaveLength(975);
+  });
+
+  it("keeps the cells and the code as they are", async () => {
+    expect((await fallback(`| h |\n|---|\n| ${"w".repeat(1_000)} |\n${"| ---- |\n".repeat(49)}`)).match(/^\| -{4} \|$/gm)).toHaveLength(49);
+    expect(await fallback(`\`\`\`\n| a    b ---- |\n${"x\n".repeat(500)}\`\`\``)).toContain("| a    b ---- |");
+  });
+});
+
+it("doesn't let a quoted <!channel> notify everyone", async () => {
+  const { posted, slack } = fakeSlack();
+  await sendMarkdown(slack, "t", to, "They wrote <!channel> and <!subteam^S1>. <!-- note -->");
+  expect(JSON.stringify(posted)).not.toMatch(/<!(channel|subteam)/);
+});
+
 describe("splitMarkdown", () => {
+  it("knows a code block from code inside a line", () => {
+    const text = `\`\`\`foo\`\`\` is code\n\n${"word ".repeat(3_000)}`;
+    expect(splitMarkdown(text).join("").match(/```/g)).toHaveLength(2);
+  });
+
+  it("stays fast on a line of spaces", () => {
+    const start = performance.now();
+    splitMarkdown(`a|b\n|---${" ".repeat(50_000)}x|`);
+    expect(performance.now() - start).toBeLessThan(500);
+  });
+
   it("sends a table as plain lines when a row or its header fills a message", () => {
     for (const table of [`| k | v |\n|---|---|\n| name | ${"z".repeat(10_000)} |\n| a | b |`, `| ${"x".repeat(12_001)} |\n|---|\n| val |`]) {
       const out = splitMarkdown(table);
       expect(out.length).toBeLessThanOrEqual(3);
       expect(out.every((m) => m.length <= MARKDOWN_LIMIT)).toBe(true);
-      expect(out.join("").replace(/\n/g, "")).toBe(table.replace(/\n/g, ""));
+      expect(out.join("").replace(/\n/g, "")).toBe(table.replace(/\n\|[-|]+\|(?=\n)/, "").replace(/\n/g, ""));
     }
   });
 
@@ -85,7 +120,10 @@ describe("splitMarkdown", () => {
   it("repeats the header of a table over Slack's 100 rows", () => {
     const rows = Array.from({ length: 150 }, (_, i) => `| ${i} | a |`);
     const text = ["Intro", "", "| n | v |", "|---|:-:|", ...rows].join("\n");
-    const lines = splitMarkdown(text).join("\n\n").split("\n");
+    const out = splitMarkdown(text);
+    expect(out).toHaveLength(2);
+    for (const m of out) expect(m.match(/^\| (n|\d+) /gm)!.length).toBeLessThanOrEqual(100);
+    const lines = out.join("\n\n").split("\n");
     expect(lines.filter((l) => l === "| n | v |")).toHaveLength(2);
     expect(lines.filter((l) => /^\| \d/.test(l))).toEqual(rows);
   });
