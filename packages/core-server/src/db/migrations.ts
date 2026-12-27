@@ -840,6 +840,19 @@ const migrations: Migration[] = [
       }
     },
   },
+  {
+    version: 42,
+    description: "Connections: connection_models, the models each person last used with each of their keys.",
+    up: async (handle) => {
+      await handle.db.execute(sql`CREATE TABLE IF NOT EXISTS connection_models (
+        user_id TEXT NOT NULL,
+        api_key_id TEXT NOT NULL REFERENCES api_keys(id) ON DELETE CASCADE,
+        model TEXT,
+        small_model TEXT,
+        PRIMARY KEY (user_id, api_key_id)
+      )`);
+    },
+  },
 ];
 
 /**

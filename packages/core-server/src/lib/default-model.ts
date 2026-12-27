@@ -2,7 +2,7 @@
  * The model a turn runs on when nothing chose one.
  *
  * An agent can end up with no model: skip the onboarding wizard, add a key in
- * Settings → Keys, and the default agent is bound to that key with
+ * Settings → Connections, and the default agent is bound to that key with
  * `model = NULL`. On a gateway provider (Ollama, OpenAI-compatible, ChatGPT)
  * the SDK's Claude default would be forwarded upstream and rejected, and on
  * Anthropic the SDK can invent an id of its own. This module is the one place
@@ -97,8 +97,10 @@ export function modelPreferences(provider: ProfileProvider | string | null | und
 export function pickDefaultModel(
   provider: ProfileProvider | string | null | undefined,
   listed: readonly string[] | null | undefined,
+  /** The provider's own suggestion, for one of the many an "openai" key can be. */
+  suggested?: string,
 ): string | null {
-  const prefs = modelPreferences(provider);
+  const prefs = [...(suggested ? [suggested] : []), ...modelPreferences(provider)];
   // Never default to a model the key can't run, even from an unfiltered list.
   if (listed) listed = runnableModels(provider, listed, (id) => id);
   if (!listed || listed.length === 0) return prefs[0] ?? null;
@@ -116,24 +118,4 @@ export function pickDefaultModel(
     if (claude) return claude;
   }
   return listed[0];
-}
-
-/**
- * Async wrapper over `pickDefaultModel` that lists the catalog itself
- * (`listModels`, usually ModelListService). A throwing or absent lister is
- * treated as "catalog unavailable".
- */
-export async function defaultModelForProvider(
-  provider: ProfileProvider | string | null | undefined,
-  listModels?: () => Promise<readonly string[] | null>,
-): Promise<string | null> {
-  let listed: readonly string[] | null = null;
-  if (listModels) {
-    try {
-      listed = await listModels();
-    } catch {
-      listed = null;
-    }
-  }
-  return pickDefaultModel(provider, listed);
 }

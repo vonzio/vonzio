@@ -4,6 +4,7 @@ import { encrypt, decrypt } from "../auth/crypto.js";
 import type { DrizzleDB } from "../db/index.js";
 import { schema } from "../db/index.js";
 import { getActiveOrgId } from "../lib/active-org.js";
+import { signOut } from "./ollama-signin-service.js";
 import type { AnthropicKey, ProfileProvider } from "@vonzio/shared";
 
 export interface CreateApiKeyInput {
@@ -189,6 +190,8 @@ export class ApiKeyService {
 
     if (Object.keys(updates).length > 0) {
       await this.db.update(schema.anthropicKeys).set(updates).where(eq(schema.anthropicKeys.id, id));
+      // A replaced Ollama sign-in is signed out like a removed one.
+      if ("encrypted_api_key" in updates) this.signOutOf(existing[0]);
     }
 
     // When sharing changes, update the junction table
@@ -222,6 +225,7 @@ export class ApiKeyService {
   }
 
   async delete(id: string): Promise<{ deleted: boolean; error?: string }> {
+    const removed = (await this.db.select().from(schema.anthropicKeys).where(eq(schema.anthropicKeys.id, id)))[0];
     // Clear api_key_id from all profiles referencing this key before deleting
     await this.db.update(schema.profiles)
       .set({ api_key_id: null })
@@ -236,7 +240,24 @@ export class ApiKeyService {
     // Junction table rows are cascade-deleted by FK constraint
     const result = await this.db.delete(schema.anthropicKeys).where(eq(schema.anthropicKeys.id, id)).returning();
     this.onKeyChanged?.(id);
+    if (removed) this.signOutOf(removed);
     return { deleted: result.length > 0 };
+  }
+
+  /** An Ollama sign-in also stays listed in the person's Ollama account. */
+  private signOutOf(key: { provider: string; encrypted_api_key: string | null }): void {
+    if (key.provider !== "ollama" || !key.encrypted_api_key) return;
+    try { void signOut(decrypt(key.encrypted_api_key, this.encryptionKey)); } catch { /* unreadable: nothing to sign out */ }
+  }
+
+  /** The user's own key holding this very credential, if they have it already. */
+  async findOwn(userId: string, provider: ProfileProvider, credential: string): Promise<AnthropicKey | null> {
+    const rows = await this.db.select().from(schema.anthropicKeys)
+      .where(and(eq(schema.anthropicKeys.user_id, userId), eq(schema.anthropicKeys.provider, provider)));
+    const row = rows.find((r) => {
+      try { return !!r.encrypted_api_key && decrypt(r.encrypted_api_key, this.encryptionKey) === credential; } catch { return false; }
+    });
+    return row ? this.get(row.id) : null;
   }
 
   /** Whether `id` is a key the user may use — own + admin + shared/org-granted,

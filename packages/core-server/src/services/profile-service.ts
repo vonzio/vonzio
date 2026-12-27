@@ -484,9 +484,12 @@ export class ProfileService {
       // anthropic / no key → null (the SDK picks a valid Claude default). This
       // keeps profile.model from ever mismatching the linked key.
       if (input.model === undefined && this.apiKeyService) {
-        const oldProvider = existing[0].api_key_id ? (await this.apiKeyService.get(existing[0].api_key_id))?.provider : undefined;
-        const newProvider = input.api_key_id ? (await this.apiKeyService.get(input.api_key_id))?.provider : undefined;
-        if (!existing[0].model || oldProvider !== newProvider) {
+        // An "openai" key can be any of many providers: its address says which.
+        const providerOf = async (keyId: string | null | undefined) => {
+          const k = keyId ? await this.apiKeyService!.get(keyId) : null;
+          return k ? `${k.provider} ${k.base_url ?? ""}` : undefined;
+        };
+        if (!existing[0].model || (await providerOf(existing[0].api_key_id)) !== (await providerOf(input.api_key_id))) {
           updates.model = input.api_key_id ? await this.pickDefaultModel(null, input.api_key_id) : null;
         }
       }

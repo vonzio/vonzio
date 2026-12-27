@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { CheckCircle } from "lucide-react";
+import type { UserAnthropicKey } from "../api/client.js";
 
 /**
  * Device-code sign-in (ChatGPT, OpenCode) — the SHARED state machine and
- * inline panel, used by Settings → Keys and the onboarding wizard.
+ * inline panel, used by Settings → Connections and the onboarding wizard.
  *
  * The hook owns the whole flow: start → device code → open verify tab → poll
  * until approved / timeout / cancel. The server's poll route creates the
@@ -17,9 +18,12 @@ import { CheckCircle } from "lucide-react";
 
 export type DeviceSignInStatus = "idle" | "starting" | "waiting" | "created" | "error";
 
+/** `user_code` is absent where the page itself asks for a click (Ollama). */
+interface DeviceInfo { user_code?: string; verify_url: string }
+
 export interface DeviceSignInState {
   status: DeviceSignInStatus;
-  info: { user_code: string; verify_url: string } | null;
+  info: DeviceInfo | null;
   error: string;
   /** Kick off (or restart) the device-login flow. No-op while one is running. */
   start: () => void;
@@ -27,20 +31,23 @@ export interface DeviceSignInState {
   cancel: () => void;
 }
 
+/** Called once connected, with the saved key. */
+export type OnConnected = (key?: UserAnthropicKey) => void;
+
 /** One provider's device flow: start it, then poll the started attempt. */
 export interface DeviceFlow {
   start: () => Promise<{
-    user_code: string;
+    user_code?: string;
     verify_url: string;
     interval_sec: number;
     /** One poll of this attempt. */
-    poll: () => Promise<{ status: string }>;
+    poll: () => Promise<{ status: string; key?: UserAnthropicKey }>;
   }>;
 }
 
-export function useDeviceSignIn(flow: DeviceFlow, onConnected?: () => void): DeviceSignInState {
+export function useDeviceSignIn(flow: DeviceFlow, onConnected?: OnConnected): DeviceSignInState {
   const [status, setStatus] = useState<DeviceSignInStatus>("idle");
-  const [info, setInfo] = useState<{ user_code: string; verify_url: string } | null>(null);
+  const [info, setInfo] = useState<DeviceInfo | null>(null);
   const [error, setError] = useState("");
   // Per-attempt generation token. Every start() claims a new generation and
   // every cancel/unmount bumps it, so a superseded attempt (sleeping in its
@@ -82,7 +89,7 @@ export function useDeviceSignIn(flow: DeviceFlow, onConnected?: () => void): Dev
         if (!live()) return;
         if (p.status === "created") {
           setStatus("created");
-          onConnectedRef.current?.();
+          onConnectedRef.current?.(p.key);
           return;
         }
         // RFC 8628: each slow_down adds 5 s to the interval.
@@ -123,13 +130,13 @@ export function DeviceSignInPanel({ state, provider, connected, hint }: {
       {status === "starting" && <div style={{ color: "var(--vz-muted)" }}>Starting sign-in…</div>}
       {status === "waiting" && info && (
         <>
-          <div>A {provider} tab should have opened. Enter this code there to connect your account:</div>
-          <div style={{ textAlign: "center", fontFamily: "var(--vz-font-mono)", fontSize: 26, letterSpacing: 3, fontWeight: 600, padding: "12px 0", color: "var(--vz-sodium)" }}>
+          <div>{/^[AEIO]/.test(provider) ? "An" : "A"} {provider} tab should have opened. {info.user_code ? "Enter this code there to connect your account:" : "Click Connect there."}</div>
+          {info.user_code && <div style={{ textAlign: "center", fontFamily: "var(--vz-font-mono)", fontSize: 26, letterSpacing: 3, fontWeight: 600, padding: "12px 0", color: "var(--vz-sodium)" }}>
             {info.user_code}
-          </div>
+          </div>}
           <div style={{ fontSize: 12.5, color: "var(--vz-muted)" }}>
             Didn't open?{" "}
-            <a href={info.verify_url} target="_blank" rel="noopener noreferrer" style={{ color: "var(--vz-sodium)" }}>{info.verify_url}</a>
+            <a href={info.verify_url} target="_blank" rel="noopener noreferrer" style={{ color: "var(--vz-sodium)", overflowWrap: "anywhere" }}>{info.user_code ? info.verify_url : "Open the page"}</a>
           </div>
           <div style={{ fontSize: 12.5, color: "var(--vz-muted)" }}>Waiting for approval…</div>
           {hint}

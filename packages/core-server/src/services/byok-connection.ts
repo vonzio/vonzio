@@ -13,12 +13,15 @@
  * and reads its connection from the env the orchestrator builds; the API root
  * for an OpenAI-compatible key comes from `connectionFor` here as well.
  */
-import { chat, listModels, type ChatOptions, type ChatRequest, type Connection } from "@amenophis1er/byok/core";
+import { normalizeBaseUrl, presetOf } from "@amenophis1er/byok";
+import { chat, listModels, type ChatOptions, type ChatRequest, type Connection, type ConnectionCredential } from "@amenophis1er/byok/core";
 import type { ProfileProvider } from "@vonzio/shared";
 import { OLLAMA_BASE_URL } from "./ollama-service.js";
+import { pickDefaultModel } from "../lib/default-model.js";
 import { accountIdFromJwt } from "./codex-oauth-service.js";
 import { OPENCODE_BASE, OPENCODE_FREE_TIER } from "./opencode-oauth-service.js";
-import { normalizeOpenAIBaseUrl } from "./openai-service.js";
+import { OPENAI_BASE_URL, normalizeOpenAIBaseUrl } from "./openai-service.js";
+import { deviceSigner, isDeviceKey } from "../lib/ollama-device-key.js";
 import { assertSocketHostAllowed, SsrfBlockedError } from "../lib/safe-webhook-fetch.js";
 
 /** The subset of an `api_keys` row (or a ResolvedProfile) the adapter needs. */
@@ -32,7 +35,7 @@ export interface StoredCredential {
 
 export interface ByokTarget {
   conn: Connection;
-  credential: string;
+  credential: ConnectionCredential;
   /** How the dashboard tags models from this connection. */
   family: "anthropic" | "ollama" | "openai";
 }
@@ -51,6 +54,41 @@ export const SUBSCRIPTION_LIMIT_REACHED =
  *  own timeouts, but the caller is never stranded. */
 export const LIST_TIMEOUT_MS = 10_000;
 
+/** Stored as the key of a server that needs none, since a key is what makes a
+ *  connection usable everywhere else. Such a server ignores it. */
+export const NO_KEY = "none";
+
+/**
+ * The API root and protocol of an OpenAI-compatible address. A provider byok
+ * knows keeps its own root (Gemini's doesn't end in /v1) and is spoken to in
+ * the protocol byok has for it. OpenAI itself stays on Chat Completions, which
+ * moves to Responses by itself for the models that need it.
+ */
+export function openAiRoot(url?: string | null): Pick<Connection, "baseUrl" | "protocol"> & { defaultModel?: string } {
+  const fallback = `${normalizeOpenAIBaseUrl(url)}/v1`;
+  for (const root of [url?.trim() ? normalizeBaseUrl(url) : fallback, fallback]) {
+    const preset = presetOf(root)?.preset;
+    if (!preset) continue;
+    return {
+      baseUrl: root,
+      ...(preset.protocol && preset.id !== "openai" ? { protocol: preset.protocol } : {}),
+      ...(preset.defaultModel && preset.id !== "openai" ? { defaultModel: preset.defaultModel } : {}),
+    };
+  }
+  return { baseUrl: fallback };
+}
+
+/** The model to start with when a key's models can't be listed, or it has none.
+ *  A server of one's own gets none: OpenAI's names mean nothing to it. */
+export function fallbackModel(key: StoredCredential): string | null {
+  if (key.provider !== "openai" || !key.base_url?.trim()) return pickDefaultModel(key.provider, null);
+  const { baseUrl, defaultModel } = openAiRoot(key.base_url);
+  return defaultModel ?? (presetOf(baseUrl)?.preset.id === "openai" ? pickDefaultModel("openai", null) : null);
+}
+
+/** Whether an address is that of a provider byok knows, not someone's own server. */
+export const isKnownProvider = (url: string) => !!presetOf(openAiRoot(url).baseUrl);
+
 /**
  * Map a stored credential to a byok connection. Returns null when there is
  * no secret to connect with (callers treat that as "no models", not an error).
@@ -67,15 +105,17 @@ export function connectionFor(key: StoredCredential): ByokTarget | null {
       // user-supplied URL, so it is not SSRF-guarded.
       return {
         family: "ollama",
-        credential,
+        credential: isDeviceKey(credential) ? deviceSigner(credential) : credential,
         conn: { kind: "openai-compatible", baseUrl: `${OLLAMA_BASE_URL.replace(/\/+$/, "")}/v1` },
       };
-    case "openai":
+    case "openai": {
+      const { baseUrl, protocol } = openAiRoot(key.base_url);
       return {
         family: "openai",
         credential,
-        conn: { kind: "openai-compatible", baseUrl: `${normalizeOpenAIBaseUrl(key.base_url)}/v1` },
+        conn: { kind: "openai-compatible", baseUrl, ...(protocol ? { protocol } : {}) },
       };
+    }
     case "openai_subscription":
       return {
         family: "openai",
@@ -123,7 +163,56 @@ const isSetupToken = (token: string) => token.startsWith("sk-ant-oat01-");
 export async function assertTargetAllowed(target: ByokTarget, key: StoredCredential): Promise<void> {
   if (target.conn.kind !== "openai-compatible" || target.family !== "openai") return;
   if (!(key.base_url ?? "").trim()) return;
-  await assertSocketHostAllowed(new URL(target.conn.baseUrl).hostname);
+  const url = new URL(target.conn.baseUrl);
+  if (isModelServerAllowed(url)) return;
+  try {
+    await assertSocketHostAllowed(url.hostname);
+  } catch (err) {
+    if (err instanceof SsrfBlockedError && /block/.test(err.message)) {
+      throw new PrivateAddressError(`${url.hostname} is on a private network. To allow it, add ${url.hostname}:${portOf(url)} to MODEL_SERVER_ALLOWLIST in vonzio's .env file and restart vonzio.`);
+    }
+    throw err;
+  }
+}
+
+/** Its wording is for the person, as it is. */
+class PrivateAddressError extends Error {}
+
+/**
+ * Why an address can't be saved, or null when it can. Only a private address
+ * the operator hasn't allowed is refused: the agent's network lets its model
+ * server through, so this holds even when the check of the key is skipped.
+ */
+export async function addressRefusal(baseUrl: string | null | undefined): Promise<string | null> {
+  if (typeof baseUrl !== "string" || !baseUrl.trim()) return null;
+  const key = { provider: "openai", api_key: NO_KEY, base_url: baseUrl };
+  try {
+    await assertTargetAllowed(connectionFor(key)!, key);
+    return null;
+  } catch (err) {
+    if (err instanceof PrivateAddressError) return err.message;
+    return err instanceof TypeError ? "This address is not valid." : null;
+  }
+}
+
+/** Whether an agent may reach this model endpoint ("host:port") on a private
+ *  address: the operator's own settings and what they allowed. */
+export function isPrivateEndpointAllowed(endpoint: string): boolean {
+  const url = new URL(`http://${endpoint}`);
+  return isModelServerAllowed(url) || [OLLAMA_BASE_URL, OPENAI_BASE_URL].some((root) => {
+    if (!URL.canParse(root)) return false;
+    const own = new URL(root);
+    return own.hostname === url.hostname && portOf(own) === (url.port || "80");
+  });
+}
+
+const portOf = (url: URL) => url.port || (url.protocol === "https:" ? "443" : "80");
+
+/** Private model servers the operator allows: `host` (any port) or `host:port`. */
+export function isModelServerAllowed(url: URL, list = process.env.MODEL_SERVER_ALLOWLIST ?? ""): boolean {
+  const entries = list.split(",").map((e) => e.trim().toLowerCase()).filter(Boolean);
+  const port = portOf(url);
+  return entries.some((e) => e === url.hostname.toLowerCase() || e === `${url.hostname.toLowerCase()}:${port}`);
 }
 
 /** Resolve a promise or fail after `ms` with `message`. */

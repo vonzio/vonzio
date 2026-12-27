@@ -10,7 +10,7 @@ import { test, expect, type Page } from "@playwright/test";
  *   2. /login  — with the session cleared, sign in with those credentials;
  *                a signed-in user with zero profiles is routed into
  *                /onboarding (App.tsx → AppRoutesGuard).
- *   3. /onboarding — the "pick a provider" wizard renders.
+ *   3. /onboarding — the "Connect a model" form renders.
  *
  * These three steps share ONE browser context (cookies/session persist across
  * them), so the suite is serial and reuses a single page. None of this touches
@@ -77,16 +77,18 @@ test.describe.serial("OSS first-run", () => {
     await expect(page).toHaveURL(/\/onboarding/);
   });
 
-  test("onboarding prompts the user to pick a provider", async () => {
-    // Already at /onboarding from the previous step; assert the wizard's first
-    // step rendered. We stop here — actually submitting a credential calls the
-    // provider, which chat.spec.ts covers behind a mock.
+  test("onboarding asks to connect a model", async () => {
+    // Already at /onboarding from the previous step. We stop at the form:
+    // submitting a key calls the provider, which chat.spec.ts covers behind a
+    // mock.
     await expect(
-      page.getByRole("heading", { name: /pick a provider/i })
+      page.getByRole("heading", { name: /connect a model/i })
     ).toBeVisible();
-    // The provider name appears both as a picker option and the field label
-    // below it, so match the first (the option) to avoid a strict-mode clash.
-    await expect(page.getByText(/anthropic api key/i).first()).toBeVisible();
-    await expect(page.getByText(/ollama cloud api key/i).first()).toBeVisible();
+    const provider = page.getByLabel("Provider");
+    await expect(provider.locator("optgroup")).toHaveCount(3);
+    await provider.selectOption({ label: "Google Gemini" });
+    await expect(page.getByLabel("API key")).toBeVisible();
+    await page.getByRole("button", { name: "Connect", exact: true }).click();
+    await expect(page.getByText("API key is missing.")).toBeVisible();
   });
 });

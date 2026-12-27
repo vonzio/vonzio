@@ -16,7 +16,7 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@amenophis1er/byok": "^0.1.6",
+    "@amenophis1er/byok": "^0.1.22",
     "undici": "^8.12.2"
   },
   "devDependencies": {

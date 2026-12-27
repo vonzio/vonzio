@@ -137,15 +137,6 @@ export function fetchAnthropicKeys(userId?: string): Promise<AnthropicKeyInfo[]>
   return adminRequest(`/api-keys${qs}`);
 }
 
-export function createAnthropicKey(body: {
-  name: string;
-  provider: string;
-  api_key?: string;
-  base_url?: string;
-}): Promise<AnthropicKeyInfo> {
-  return adminRequest("/api-keys", { method: "POST", body: JSON.stringify(body) });
-}
-
 export function updateAnthropicKey(id: string, body: Partial<{
   name: string;
   api_key: string;
@@ -153,14 +144,6 @@ export function updateAnthropicKey(id: string, body: Partial<{
   allowed_user_ids: string[];
 }>): Promise<AnthropicKeyInfo> {
   return adminRequest(`/api-keys/${id}`, { method: "PATCH", body: JSON.stringify(body) });
-}
-
-export function deleteAnthropicKey(id: string): Promise<{ status: string }> {
-  return adminRequest(`/api-keys/${id}`, { method: "DELETE" });
-}
-
-export function validateAnthropicKey(id: string): Promise<{ valid: boolean; error?: string }> {
-  return adminRequest(`/api-keys/${id}/validate`, { method: "POST" });
 }
 
 // --- User Feature Flags ---

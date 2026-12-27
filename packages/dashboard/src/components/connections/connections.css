@@ -1,0 +1,70 @@
+/* The list of model connections, in setup and in Settings → Connections. */
+.cx {
+  background: var(--vz-card);
+  border: 1px solid var(--vz-border);
+  border-radius: 14px;
+  overflow: hidden;
+  color: var(--vz-ink);
+  font-family: var(--vz-font-sans);
+  text-align: left;
+}
+[data-surface="carbon"] .cx { color-scheme: dark; }
+.cx > * + * { border-top: 1px solid var(--vz-border); }
+.cx-row--on { background: color-mix(in srgb, var(--vz-sodium) 6%, transparent); }
+.cx-row__head { display: flex; align-items: center; padding-right: 8px; }
+.cx-row__pick {
+  flex: 1; min-width: 0; display: flex; align-items: center; gap: 14px;
+  min-height: 64px; padding: 8px 4px 8px 16px; cursor: pointer;
+}
+.cx-row__pick input { flex: none; width: 20px; height: 20px; margin: 0; accent-color: var(--vz-sodium); cursor: inherit; }
+.cx-row__text { min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.cx-row__title { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; }
+.cx-row__name { font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
+.cx-row__use { font-size: 13px; font-weight: 600; color: var(--cx-hot); }
+.cx-row__sub { font-size: 14px; color: var(--vz-muted); overflow-wrap: anywhere; }
+.cx-row__body { padding: 0 16px 16px 50px; display: flex; flex-direction: column; gap: 10px; }
+.cx-row__ask { flex-direction: row; flex-wrap: wrap; align-items: center; font-size: 14px; }
+.cx-row__ask > span { flex: 1 1 200px; }
+.cx-models { display: flex; flex-wrap: wrap; gap: 12px; }
+.cx-field { flex: 1 1 200px; min-width: 0; display: flex; flex-direction: column; gap: 6px; font-size: 13px; font-weight: 600; color: var(--vz-ink-3); }
+.cx-field .vz-select__trigger, .cx-field .vz-input { min-height: 46px; font-size: 16px; font-weight: 400; }
+.cx-field select.vz-input { appearance: none; padding-right: 36px; background-repeat: no-repeat; background-position: right 14px center;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 16 16' fill='none'%3E%3Cpath d='M4 6l4 4 4-4' stroke='%237A8290' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); }
+.cx-field .vz-select__trigger > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cx-note { margin: 0; font-size: 13px; line-height: 1.45; color: var(--vz-muted); }
+.cx-help { margin: 0; font-size: 14px; line-height: 1.45; color: var(--vz-ink-3); overflow-wrap: anywhere; }
+.cx-help a { color: var(--cx-hot); }
+.cx-error { margin: 0; font-size: 14px; line-height: 1.45; color: var(--cx-bad); overflow-wrap: anywhere; }
+.cx-add { padding: 18px 16px; display: flex; flex-direction: column; gap: 14px; background: var(--vz-mute); }
+.cx-add h2 { margin: 0; font-size: 16px; font-weight: 600; }
+.cx-add .cx-field { flex: none; }
+.cx-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+.cx .vz-btn { min-height: 44px; font-size: 15px; }
+.cx-link, .cx-new {
+  background: none; border: 0; padding: 0; font: inherit; color: var(--cx-hot); cursor: pointer; text-align: left;
+}
+.cx-link { align-self: flex-start; min-height: 32px; font-size: 14px; }
+.cx-new { display: block; width: 100%; min-height: 52px; padding: 0 16px; font-size: 15px; font-weight: 600; }
+.cx-icon {
+  flex: none; width: 44px; height: 44px; display: grid; place-items: center;
+  color: var(--vz-muted); background: none; border: 0; border-radius: 8px; cursor: pointer;
+}
+.cx-icon:focus-visible, .cx-new:focus-visible, .cx-link:focus-visible { outline: 2px solid var(--vz-sodium); outline-offset: -2px; }
+@media (hover: hover) and (pointer: fine) {
+  .cx-icon:hover { color: var(--vz-ink); }
+  .cx-new:hover { background: var(--vz-mute); }
+}
+@media (max-width: 480px) { .cx-row__body { padding-left: 16px; } }
+
+/* Text shades of the accent and error colors that stay readable on both surfaces. */
+.cx { --cx-hot: #B93A12; --cx-bad: #B91C1C; }
+[data-surface="carbon"] .cx { --cx-hot: #FF7849; --cx-bad: #FCA5A5; }
+
+/* Setup page around the list */
+.cx-setup { width: 100%; max-width: 560px; display: flex; flex-direction: column; gap: 18px; }
+.cx-setup h1 { margin: 0 0 6px; font-size: 32px; font-weight: 600; letter-spacing: -.02em; line-height: 1.1; }
+.cx-setup h1 em { font-family: var(--vz-font-serif); font-weight: 400; color: var(--vz-sodium); }
+.cx-setup__lede { margin: 0; font-size: 15px; line-height: 1.5; color: var(--vz-ink-3); }
+.cx-setup__foot { margin: 0; text-align: center; font-size: 14px; color: var(--vz-muted); }
+.cx-setup__skip { align-self: center; min-height: 44px; background: none; border: 0; font: inherit; font-size: 14px; color: var(--vz-muted); text-decoration: underline; cursor: pointer; }
+.cx-setup__start { min-height: 48px; justify-content: center; font-size: 15px; }

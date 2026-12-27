@@ -15,6 +15,22 @@ All notable changes to vonzio OSS core are recorded here. Releases are cut as
 
 ### Added
 
+- **One list of model connections, in setup and in Settings → Connections.** It
+  replaces the two-step setup and the Keys table. Pick the one your default
+  agent uses, and its model and small model, in its row; vonzio remembers the
+  models of each connection when you switch. A new one is checked before it is
+  saved.
+- **More providers.** Google Gemini, OpenRouter, xAI, Mistral, DeepSeek, Groq,
+  Meta, Together AI, Fireworks AI, Cerebras, Vercel AI Gateway, Cloudflare
+  Workers AI and Cloudflare AI Gateway take only a key, each in the API it works
+  best with.
+- **Sign in with Ollama.** Connect an Ollama Cloud account in the browser,
+  without copying a key.
+- **Ollama on your own machine.** It needs only an address, and other servers
+  without a key work too. Private addresses must be allowed by whoever runs
+  vonzio, in `MODEL_SERVER_ALLOWLIST`; `docker-compose.yml` allows Ollama on the
+  same machine. This also holds for connections made earlier: if one uses
+  another private address, add it there before updating. See docs/SELF_HOST.md.
 - **Formulas show as math in chats** and in the Markdown file preview. LaTeX
   between `$$`, `\[ \]`, `\( \)` or `$` is typeset; prices and code are left
   alone. Agents are told to write LaTeX when the chat is only open in the web

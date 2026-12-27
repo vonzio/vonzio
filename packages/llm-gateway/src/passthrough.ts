@@ -15,6 +15,7 @@ import { makeUpstreamReq } from "./proxy.js";
 import { substituteClaudeModel } from "./model.js";
 import { answerSearch, searchQueryOf, type SearchBackend } from "./web-search.js";
 import type { AnthropicRequest } from "./translate.js";
+import { ollamaAuth } from "./ollama-device-key.js";
 
 // Hop-by-hop headers (RFC 7230 §6.1) must not be blindly forwarded upstream:
 // a client-controlled Transfer-Encoding/Connection enables request smuggling,
@@ -106,18 +107,19 @@ function forward(
   else req.pipe(upstream);
 }
 
-export function handlePassthrough(req: http.IncomingMessage, res: http.ServerResponse, opts: PassthroughOptions): void {
+export async function handlePassthrough(req: http.IncomingMessage, res: http.ServerResponse, opts: PassthroughOptions): Promise<void> {
   const headers: Record<string, string | string[] | number | undefined> = {};
   for (const [k, v] of Object.entries(req.headers)) {
     const key = k.toLowerCase();
     if (key !== "host" && !HOP_BY_HOP.has(key)) headers[key] = v;
   }
+  let url = `${opts.target.replace(/\/+$/, "")}${req.url ?? "/"}`;
   if (!opts.raw) {
-    const apiKey = req.headers["x-api-key"] || "";
-    headers.authorization = `Bearer ${apiKey}`;
+    const target = new URL(url);
+    Object.assign(headers, await ollamaAuth(String(req.headers["x-api-key"] || ""), req.method ?? "GET", target));
+    url = target.href;
     delete headers["x-api-key"];
   }
-  const url = `${opts.target.replace(/\/+$/, "")}${req.url ?? "/"}`;
 
   const isMessages = !opts.raw && req.method === "POST" && (req.url ?? "").startsWith("/v1/messages")
     && !(req.url ?? "").includes("count_tokens");

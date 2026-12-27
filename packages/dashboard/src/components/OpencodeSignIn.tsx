@@ -1,5 +1,5 @@
 import { startOpencodeLogin, pollOpencodeLogin } from "../api/client.js";
-import { DeviceSignInHint, DeviceSignInPanel, useDeviceSignIn, type DeviceFlow, type DeviceSignInState } from "./DeviceSignIn.js";
+import { DeviceSignInHint, DeviceSignInPanel, useDeviceSignIn, type DeviceFlow, type OnConnected, type DeviceSignInState } from "./DeviceSignIn.js";
 
 /** OpenCode device sign-in, on the shared DeviceSignIn flow. The approval
  *  page on opencode.ai names the client "vonzio". */
@@ -13,7 +13,7 @@ const OPENCODE_FLOW: DeviceFlow = {
   },
 };
 
-export function useOpencodeSignIn(onConnected?: () => void): OpencodeSignInState {
+export function useOpencodeSignIn(onConnected?: OnConnected): OpencodeSignInState {
   return useDeviceSignIn(OPENCODE_FLOW, onConnected);
 }
 

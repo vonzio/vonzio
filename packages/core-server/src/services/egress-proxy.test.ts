@@ -28,7 +28,7 @@ const SECRET = "test-secret-key";
 describe("egress-proxy token sign/verify", () => {
   it("round-trips the allowlist", () => {
     const t = proxy.signToken(["api.github.com", "registry.npmjs.org"], SECRET);
-    expect(proxy.verifyToken(t, SECRET)).toEqual({ domains: ["api.github.com", "registry.npmjs.org"], models: [] });
+    expect(proxy.verifyToken(t, SECRET)).toEqual({ domains: ["api.github.com", "registry.npmjs.org"], models: [], publicModels: [] });
   });
 
   it("rejects a token signed with a different secret", () => {
@@ -185,7 +185,7 @@ describe("egress-proxy model endpoints (private / custom-port model servers)", (
 
   it("round-trips the model endpoint claim", () => {
     const t = proxy.signToken(["mock-llm"], SECRET, undefined, ["mock-llm:8080"]);
-    expect(proxy.verifyToken(t, SECRET)).toEqual({ domains: ["mock-llm"], models: ["mock-llm:8080"] });
+    expect(proxy.verifyToken(t, SECRET)).toEqual({ domains: ["mock-llm"], models: ["mock-llm:8080"], publicModels: [] });
   });
 
   it("matches only the exact host:port", () => {

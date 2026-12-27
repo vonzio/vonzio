@@ -14,6 +14,7 @@ import { SkillService } from "../services/skill-service.js";
 import { SubagentService } from "../services/subagent-service.js";
 import { GitProviderService } from "../services/git-provider-service.js";
 import type { ContainerManager, TokenValidator } from "@vonzio/shared";
+import { addressRefusal } from "../services/byok-connection.js";
 import { validateAnthropicKey } from "../services/key-validator.js";
 import { createProfileSchema, updateProfileSchema, sendValidationError } from "./validation.js";
 import type { Auth } from "../auth/better-auth.js";
@@ -201,6 +202,8 @@ export const adminRoutes: FastifyPluginAsync<AdminRoutesOptions> = async (server
       }
       const isShared = (request.body as Record<string, unknown>).shared === true;
       const cleanBaseUrl = provider === "openai" ? base_url?.trim() || null : null;
+      const refusal = await addressRefusal(cleanBaseUrl);
+      if (refusal) return reply.code(400).send(errorResponse(ErrorCodes.BAD_REQUEST, refusal));
       // A shared key keeps its creator as owner so it stays editable and isn't
       // misread as an org/team credential. Sharing is expressed via the
       // api_key_users junction (allowed_user_ids). The legacy ownerless
@@ -224,6 +227,9 @@ export const adminRoutes: FastifyPluginAsync<AdminRoutesOptions> = async (server
       Params: { id: string };
       Body: { name?: string; provider?: "api_key" | "ollama" | "openai"; api_key?: string; base_url?: string | null; allowed_user_ids?: string[] };
     }>("/admin/api-keys/:id", async (request, reply) => {
+      const { base_url } = request.body;
+      const refusal = base_url && base_url !== (await apiKeyService.get(request.params.id))?.base_url ? await addressRefusal(base_url) : null;
+      if (refusal) return reply.code(400).send(errorResponse(ErrorCodes.BAD_REQUEST, refusal));
       const updated = await apiKeyService.update(request.params.id, request.body);
       if (!updated) {
         return reply.code(404).send(errorResponse(ErrorCodes.NOT_FOUND, "API key not found"));

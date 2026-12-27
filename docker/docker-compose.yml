@@ -154,6 +154,9 @@ services:
       - EGRESS_ENFORCEMENT=${EGRESS_ENFORCEMENT:-true}
       - EGRESS_ALLOWED_HOSTS=${EGRESS_ALLOWED_HOSTS:-}
       - EGRESS_BUILTIN_ALLOWLIST=${EGRESS_BUILTIN_ALLOWLIST:-true}
+      # Model servers on private addresses that people may connect: host or
+      # host:port, comma-separated. By default only an Ollama on this machine.
+      - MODEL_SERVER_ALLOWLIST=${MODEL_SERVER_ALLOWLIST-host.docker.internal:11434}
       # Docker-in-Docker access (feature 0001) — off by default. Set to
       # dind-privileged (single-tenant/own-box) or sysbox (needs Sysbox on the
       # host) to let profiles flagged docker_access run nested compose stacks. The
@@ -202,6 +205,9 @@ services:
       # time out because core-server (on `vonzio` only) can't route to the
       # agent's IP. Harmless when egress is off (network is just empty).
       - vonzio-egress
+    # This machine's own name on Linux too (Docker Desktop has it built in).
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
 
   agent:
     build:
@@ -235,6 +241,8 @@ services:
     networks:
       - vonzio
       - vonzio-egress
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
 
   # Flavored agent images (build individually with: docker compose build agent-go)
   agent-go:

@@ -32,9 +32,9 @@ Open http://localhost:3000, connect a model provider, and send your first task.
 
 ## Why vonzio
 
-- **Bring your own model.** An Anthropic API key, a Claude or ChatGPT subscription,
-  an OpenCode paid plan, Ollama (local or Cloud), or any OpenAI-compatible endpoint. Switch per profile or per
-  workspace — no lock-in to one provider.
+- **Bring your own model.** A Claude, ChatGPT, Ollama Cloud or OpenCode subscription,
+  an API key from 16 providers, or your own server (Ollama, or anything OpenAI-compatible). Switch per agent or
+  per chat — no lock-in to one provider.
 - **One container per conversation.** Each chat runs in its own fresh Docker container
   with a bind-mounted workspace. Sessions remember; cleanup is automatic.
 - **MCP-native.** Bring your own MCP servers, or use the built-ins: `memory`, `notify`,

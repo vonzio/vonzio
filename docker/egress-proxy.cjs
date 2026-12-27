@@ -109,7 +109,9 @@ function verifyToken(token, secret, nowSeconds) {
   }
   const domains = Array.isArray(parsed && parsed.d) ? parsed.d.filter((x) => typeof x === "string") : [];
   const models = Array.isArray(parsed && parsed.m) ? parsed.m.filter((x) => typeof x === "string") : [];
-  return { domains, models };
+  // Model endpoints on a public address only: any port, never a private one.
+  const publicModels = Array.isArray(parsed && parsed.o) ? parsed.o.filter((x) => typeof x === "string") : [];
+  return { domains, models, publicModels };
 }
 
 // ---------------------------------------------------------------------------
@@ -383,6 +385,8 @@ function authorize(headerValue, host, port, ctx) {
   if (!verified) return { ok: false, code: 407, msg: "missing or invalid proxy credentials" };
   // The agent's own model endpoint (exact host:port): any port, private IPs ok.
   if (isModelEndpoint(host, port, verified.models)) return { ok: true, allowPrivate: true };
+  // One the operator hasn't allowed on the private network, wherever its DNS points by now.
+  if (isModelEndpoint(host, port, verified.publicModels)) return { ok: true, allowPrivate: false };
   if (!ctx.allowedPorts.has(port)) return { ok: false, code: 403, msg: `port ${port} not allowed` };
   if (!hostMatches(host, verified.domains)) return { ok: false, code: 403, msg: `${host} not in egress allowlist` };
   return { ok: true, allowPrivate: false };

@@ -119,9 +119,8 @@ Host mode serves the dashboard via Vite on `http://localhost:5173`, API on `:300
 Visit your URL. You'll see:
 
 1. **`/setup`** — creates the lone admin account and signs you in. Fill in name, email, password (≥8 chars). Submit.
-2. **`/onboarding`** — pick a provider (Anthropic API key, Claude subscription, ChatGPT subscription, OpenCode on a paid plan, Ollama Cloud, or an OpenAI-compatible endpoint), paste your key or sign in, click Continue. OpenCode's free tier only works in OpenCode's own apps, so signing in with OpenCode needs a paid plan.
-3. **`/onboarding` step 2** — pick a default model from your provider's list. Click Finish setup. Skipping this step leaves the default agent without a model; add one later under Agents → default → Model.
-4. **Workspace** — type "Hello" to chat. First message spins up a fresh agent container (~5 sec).
+2. **`/onboarding`** — connect a model: sign in with a subscription (Claude, ChatGPT, Ollama Cloud, OpenCode), paste an API key from one of the listed providers, or give the address of your own server. OpenCode's free tier only works in OpenCode's own apps, so signing in with OpenCode needs a paid plan. Check the model and the small model shown in its row, then click Start chatting. Add more or switch later in Settings → Connections.
+3. **Workspace** — type "Hello" to chat. First message spins up a fresh agent container (~5 sec).
 
 If anything 500s during onboarding, check the API log for the actual error.
 
@@ -200,7 +199,8 @@ The full env var reference is in [packages/core-server/src/config.ts](../package
 | `BETTER_AUTH_SECRET` | (none — required) | 32+ char secret for session tokens |
 | `DATABASE_URL` | `postgres://vonzio:vonzio_dev@localhost:5432/vonzio` | Postgres connection string |
 | `REGISTRATION_ENABLED` | `false` | OSS keeps this false — single user only |
-| `OLLAMA_ENABLED` | `false` | Show Ollama Cloud as a credential option |
+| `OLLAMA_ENABLED` | `false` | No longer needed: Ollama Cloud is always offered |
+| `MODEL_SERVER_ALLOWLIST` | `host.docker.internal:11434` (in compose) | Model servers on private addresses that people may connect, as `host` or `host:port`, comma-separated. See [A model on your own machine](#a-model-on-your-own-machine) |
 | `RESEND_API_KEY` | unset | Enable password-reset emails via Resend |
 | `EMAIL_FROM` | `vonzio <noreply@example.com>` | From-address for reset/invite emails |
 | `BETTER_AUTH_URL` | `http://localhost:3000` | Public URL where vonzio is reachable |
@@ -313,6 +313,17 @@ services:
 ```
 
 Compose auto-loads `docker-compose.override.yml`; restart the stack to pick up changes. (The build-from-source dev stack already mounts the repo's `config/` + `tools/` for live editing.)
+
+### A model on your own machine
+
+In Settings → Connections (or during setup), choose **Ollama on my own machine** and enter its address. vonzio runs in containers, so `localhost` is not your computer there:
+
+- Ollama on the same machine as vonzio: `http://host.docker.internal:11434`. On Linux, Ollama must also listen beyond localhost (`OLLAMA_HOST=0.0.0.0`; keep the port closed to the internet).
+- Ollama or another server elsewhere on your network: its address, such as `http://192.168.1.20:11434`. Add it to `MODEL_SERVER_ALLOWLIST` in `.env` first and restart. vonzio refuses other private addresses, so that nobody with an account can use it to reach your network.
+
+```bash
+MODEL_SERVER_ALLOWLIST=host.docker.internal:11434,192.168.1.20:11434
+```
 
 ### Docker access (nested Docker-in-Docker)
 

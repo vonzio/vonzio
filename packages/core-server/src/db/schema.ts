@@ -123,6 +123,16 @@ export const apiKeyUsers = pgTable("api_key_users", {
   primaryKey({ columns: [table.api_key_id, table.user_id] }),
 ]);
 
+// The models each person last used with each of their connections.
+export const connectionModels = pgTable("connection_models", {
+  user_id: text("user_id").notNull(),
+  api_key_id: text("api_key_id").notNull().references(() => anthropicKeys.id, { onDelete: "cascade" }),
+  model: text("model"),
+  small_model: text("small_model"),
+}, (table) => [
+  primaryKey({ columns: [table.user_id, table.api_key_id] }),
+]);
+
 export const profiles = pgTable("profiles", {
   id: text("id").primaryKey(),
   user_id: text("user_id"),

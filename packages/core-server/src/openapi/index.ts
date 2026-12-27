@@ -25,6 +25,7 @@
  * truth, refs work in both directions. (Verified by the boot smoke
  * test in `openapi.test.ts`.)
  */
+import { PROFILE_PROVIDERS } from "@vonzio/shared";
 import type { FastifyDynamicSwaggerOptions } from "@fastify/swagger";
 import type { FastifySwaggerUiOptions } from "@fastify/swagger-ui";
 import type { FastifyInstance, FastifyServerOptions } from "fastify";
@@ -201,7 +202,7 @@ export const componentSchemas = {
       },
       provider: {
         type: "string",
-        enum: ["api_key", "ollama"],
+        enum: [...PROFILE_PROVIDERS],
         description: "How the agent talks to the model.",
       },
       api_key_id: { type: "string", nullable: true },
@@ -244,7 +245,7 @@ export const componentSchemas = {
     properties: {
       name: { type: "string", minLength: 1, maxLength: 64 },
       slug: { type: "string" },
-      provider: { type: "string", enum: ["api_key", "ollama"], default: "api_key" },
+      provider: { type: "string", enum: [...PROFILE_PROVIDERS], default: "api_key" },
       api_key_id: { type: "string", nullable: true },
       model: { type: "string", nullable: true },
       small_model: { type: "string", nullable: true, description: "Model for side work such as web page summaries, on the agent's own key. Null = the main model (Haiku on Anthropic keys)." },

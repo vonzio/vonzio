@@ -178,7 +178,10 @@ export function Select({
   placeholder = "Select…",
   disabled,
   searchable = false,
+  label,
 }: {
+  /** Read out before the chosen option, where no visible label is tied to it. */
+  label?: string;
   value?: string;
   onChange?: (v: string) => void;
   options: SelectOption[];
@@ -269,6 +272,7 @@ export function Select({
         className="vz-select__trigger"
         onClick={() => !disabled && setOpen((o) => !o)}
         disabled={disabled}
+        aria-label={label && `${label}: ${current ? current.label : placeholder}`}
       >
         <span style={{ color: current ? "var(--vz-ink)" : "var(--vz-muted-2)" }}>
           {current ? current.label : placeholder}

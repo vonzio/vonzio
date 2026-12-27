@@ -11,9 +11,10 @@ function b64url(buf: Buffer): string {
   return buf.toString("base64").replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
-export function signToken(domains: string[], secret: string, ttlSeconds?: number, modelEndpoints?: string[]): string {
-  const claims: { d: string[]; m?: string[]; exp?: number } = { d: domains };
+export function signToken(domains: string[], secret: string, ttlSeconds?: number, modelEndpoints?: string[], publicModelEndpoints?: string[]): string {
+  const claims: { d: string[]; m?: string[]; o?: string[]; exp?: number } = { d: domains };
   if (modelEndpoints?.length) claims.m = modelEndpoints;
+  if (publicModelEndpoints?.length) claims.o = publicModelEndpoints;
   if (ttlSeconds && ttlSeconds > 0) {
     claims.exp = Math.floor(Date.now() / 1000) + Math.floor(ttlSeconds);
   }
@@ -123,9 +124,8 @@ export function modelHostsFromEnv(env: Record<string, string>): string[] {
 
 /**
  * The agent's model endpoints as exact "host:port" pairs. The proxy lets these
- * through on any port and to private addresses (a LAN / self-hosted
- * OpenAI-compatible or Ollama server the operator configured), never to
- * link-local/metadata or loopback. Same sources as modelHostsFromEnv.
+ * through on any port, and to private addresses when the operator set or allowed
+ * them (isPrivateEndpointAllowed), never to link-local/metadata or loopback. Same sources as modelHostsFromEnv.
  */
 export function modelEndpointsFromEnv(env: Record<string, string>): string[] {
   const out = new Set<string>();
@@ -225,10 +225,13 @@ export function buildProxyEnv(opts: {
   proxyPort: number;
   ttlSeconds?: number;
   noProxyHosts?: string[];
-  /** Exact host:port model endpoints (see modelEndpointsFromEnv). */
+  /** Exact host:port model endpoints (see modelEndpointsFromEnv) the operator
+   *  set or allowed: may be on a private address. */
   modelEndpoints?: string[];
+  /** The others: any port, public addresses only. */
+  publicModelEndpoints?: string[];
 }): Record<string, string> {
-  const token = signToken(opts.domains, opts.secret, opts.ttlSeconds, opts.modelEndpoints);
+  const token = signToken(opts.domains, opts.secret, opts.ttlSeconds, opts.modelEndpoints, opts.publicModelEndpoints);
   const url = `http://${token}:@${opts.proxyAlias}:${opts.proxyPort}`;
   const noProxy = ["localhost", "127.0.0.1", "::1", ...(opts.noProxyHosts ?? [])].join(",");
   return {
