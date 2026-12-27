@@ -2882,7 +2882,9 @@ export class Orchestrator extends EventEmitter {
     // SessionPresenceRegistry inverts that so the schemas can move
     // out of core without orchestrator changes.
     const surfaces = await this.deps.sessionPresence.surfacesFor(sessionId);
-    return { dashboard, surfaces, any: dashboard || surfaces.length > 0 };
+    // One answer goes to all of them, so LaTeX only when they all typeset it.
+    const math = dashboard && surfaces.length === 0 && this.deps.sessionRegistry.showsMath(sessionId);
+    return { dashboard, surfaces, any: dashboard || surfaces.length > 0, math };
   }
 
   private buildSystemPrompt(
@@ -2925,10 +2927,11 @@ export class Orchestrator extends EventEmitter {
       .replace(/\{\{file_server\}\}/g, previewBase.replace("{port}", String(this.deps.config.fileServerPort ?? FILE_SERVER_PORT)).replace(/\/?$/, "/"))
       .replace(/\{\{max_turns\}\}/g, String(resolvedMaxTurns ?? task.max_turns ?? this.deps.config.maxTurns))
       .replace(/\{\{budget_line\}\}/g, task.max_budget_usd ? `- Budget limit: $${task.max_budget_usd}` : "")
-      .replace(/\{\{tool_section\}\}/g, toolSection)
-      .replace(/\{\{mcp_section\}\}/g, mcpSection)
-      .replace(/\{\{memory_section\}\}/g, memorySection)
-      .replace(/\{\{presence_section\}\}/g, presenceSection)
+      // Functions, because `$$` and `$&` in a replacement string mean something else.
+      .replace(/\{\{tool_section\}\}/g, () => toolSection)
+      .replace(/\{\{mcp_section\}\}/g, () => mcpSection)
+      .replace(/\{\{memory_section\}\}/g, () => memorySection)
+      .replace(/\{\{presence_section\}\}/g, () => presenceSection)
       .replace(/\{\{docker_note\}\}/g, dockerNote)
       .replace(/\{\{agent_sections\}\}/g, AGENT_SECTIONS)
       .replace(/\n{3,}/g, "\n\n") // Clean up extra blank lines

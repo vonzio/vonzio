@@ -17,7 +17,8 @@ All notable changes to vonzio OSS core are recorded here. Releases are cut as
 
 - **Formulas show as math in chats** and in the Markdown file preview. LaTeX
   between `$$`, `\[ \]`, `\( \)` or `$` is typeset; prices and code are left
-  alone.
+  alone. Agents are told to write LaTeX when the chat is only open in the web
+  page, and plain text when it is also read in Slack, Telegram or a terminal.
 - **`vz get <file>` in a chat's terminal** sends a file or folder to your
   computer, from the dashboard's terminal and from `vonzio shell` (CLI 0.2.7).
   It always asks first.
@@ -115,6 +116,11 @@ All notable changes to vonzio OSS core are recorded here. Releases are cut as
 
 ### Fixed
 
+- **Answers no longer show up in another chat.** Switching chats while one was
+  still loading added its answers, without their questions, to the chat you
+  switched to. They were only displayed there, never saved.
+- **A saved memory with `$$` in it reaches the agent as written.** It arrived
+  as `$`.
 - **Slack: tables, lists and headings show as such.** Tables were raw `| … |`
   text and list items plain dashes, in answers and in notifications. Links in
   them no longer add preview cards.

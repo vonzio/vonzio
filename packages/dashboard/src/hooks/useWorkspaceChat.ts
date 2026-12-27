@@ -552,16 +552,15 @@ export function useWorkspaceChat({ sessionId, profileId, onContainerIdChange, on
     // server-side permissive orgContext hook reads this as a
     // fallback to X-Org-Id. OSS leaves the localStorage key unset
     // → no param → no behavior change.
-    const orgQuery = (() => {
-      if (typeof localStorage === "undefined") return "";
-      try {
-        const id = localStorage.getItem("vonzio_current_org_id");
-        return id ? `?org_id=${encodeURIComponent(id)}` : "";
-      } catch {
-        return "";
-      }
-    })();
-    const ws = new WebSocket(`${protocol}//${window.location.host}/v1/stream${orgQuery}`);
+    // math: this page typesets LaTeX, so agents may write it.
+    const query = new URLSearchParams({ math: "1" });
+    try {
+      const id = localStorage.getItem("vonzio_current_org_id");
+      if (id) query.set("org_id", id);
+    } catch {
+      // No storage: no org.
+    }
+    const ws = new WebSocket(`${protocol}//${window.location.host}/v1/stream?${query}`);
 
     const clearPong = () => {
       if (pongTimeoutRef.current) {

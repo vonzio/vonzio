@@ -31,6 +31,8 @@ export interface Presence {
   surfaces: PresenceSurfaceMetadata[];
   /** True iff dashboard OR at least one surface is reachable. */
   any: boolean;
+  /** Everywhere the chat is read right now, LaTeX is typeset. */
+  math?: boolean;
 }
 
 /**
@@ -74,6 +76,10 @@ export function buildPresenceSection(presence: Presence): string {
       ? "Put everything you need to know in one call, up to 4 questions: the user goes through them in one go."
       : "Ask one question per call."),
   ];
+  lines.push("");
+  lines.push(presence.math
+    ? "Your answers are shown with LaTeX typeset. Write formulas in LaTeX, not with Unicode superscripts and subscripts: `$$…$$` on its own line for the main ones, `\\(…\\)` inside a sentence. Notifications and messages you send elsewhere don't typeset it: plain text there."
+    : "LaTeX is not typeset where your answers are read: write formulas in plain text, such as x² or (a + b)/2, even if earlier answers used LaTeX.");
   // Phone-only steer fires only when dashboard isn't live AND at least
   // one of the bound surfaces is marked `slow` (phone-typing friction).
   const anySlow = presence.surfaces.some((s) => s.slow);

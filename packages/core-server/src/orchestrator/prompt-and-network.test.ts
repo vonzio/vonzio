@@ -32,6 +32,10 @@ describe("agent instructions", () => {
     expect(a.indexOf("## Agent section")).toBeLessThan(a.indexOf("likes tea"));
   });
 
+  it("keep dollar signs as they are written", () => {
+    expect(build("aaaa", "s-1", "## Agent Memory\n- formulas in $$x$$, not $&")).toContain("- formulas in $$x$$, not $&");
+  });
+
   it("get the sections at the end when a custom template has no place for them", () => {
     expect(finishPrompt(addPromptSection("Mine.", "\n\n## Extra"))).toBe("Mine.\n\n## Extra");
   });
