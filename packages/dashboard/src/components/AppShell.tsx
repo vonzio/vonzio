@@ -11,6 +11,7 @@ import { authClient } from "@/lib/auth-client.js";
 import { useIsMobile } from "@/hooks/use-mobile.js";
 import { ThemeToggle } from "./ThemeToggle.js";
 import { getNavItems, getTopbarSlots, getUserMenuItems, useEntitlements, type NavItemReg, type TopbarSlotReg } from "@/registry/index.js";
+import { UpdateNotice } from "./UpdateNotice.js";
 import { OnboardingHost } from "./OnboardingHost.js";
 import {
   AppShell as ShellLayout,
@@ -203,6 +204,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   const actions = (
     <>
+      <UpdateNotice />
       {actionSlots}
       {themeToggle}
       {userMenu}

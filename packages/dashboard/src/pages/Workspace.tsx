@@ -1,3 +1,4 @@
+import { readReloadDraft, useReloadDraft } from "@/hooks/useReloadDraft.js";
 import { useState, useCallback, useRef, useEffect, useMemo } from "react";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { Send, Loader2, Paperclip, X, FileText, ChevronDown, Sparkles, Code, MessageSquare, Menu, Key, Square, Target, Bot, Gamepad2, BarChart3, Search, Rocket, Globe, PanelLeftOpen, Mic, MicOff } from "lucide-react";
@@ -120,7 +121,7 @@ export function Workspace() {
     return r;
   }
   const [input, setInput] = useState(() => {
-    if (!routeId) return "";
+    if (!routeId) return readReloadDraft();
     try { return localStorage.getItem(`vonzio_draft_${routeId}`) ?? ""; } catch { return ""; }
   });
   const [pendingNew, setPendingNew] = useState(false);
@@ -264,6 +265,8 @@ export function Workspace() {
     document.addEventListener("mousemove", onMouseMove);
     document.addEventListener("mouseup", onMouseUp);
   }, [panelWidth]);
+
+  useReloadDraft(activeWorkspaceId ? "" : input);
 
   // Save input draft to localStorage (called on every keystroke)
   function setInputWithDraft(value: string) {

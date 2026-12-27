@@ -1146,6 +1146,21 @@ button.vz-menu__item:focus-visible { outline: 2px solid var(--vz-sodium); outlin
   color: var(--vz-ink);
 }
 
+.vz-topbar__update {
+  display: inline-flex; align-items: center; gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  background: var(--vz-sodium-16);
+  border: 1px solid var(--vz-sodium);
+  border-radius: var(--vz-radius-md);
+  color: var(--vz-ink);
+  font: inherit;
+  font-size: 12.5px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.vz-topbar__update:focus-visible { outline: 2px solid var(--vz-sodium); outline-offset: 2px; }
+
 /* ─── Status bar content ─── */
 .vz-statusbar__chip {
   display: inline-flex; align-items: center; gap: 6px;
@@ -1250,6 +1265,7 @@ button.vz-menu__item:focus-visible { outline: 2px solid var(--vz-sodium); outlin
   .vz-page-header__actions { margin-left: 0; width: 100%; }
   .vz-topbar__cmdk { display: none; }
   .vz-topbar__user-name { display: none; }
+  .vz-topbar__update-text { display: none; }
 }
 
 /* ─── Code blocks (shiki) ──────────────────────────────────────────────

@@ -19,6 +19,9 @@ All notable changes to vonzio OSS core are recorded here. Releases are cut as
   between `$$`, `\[ \]`, `\( \)` or `$` is typeset; prices and code are left
   alone. Agents are told to write LaTeX when the chat is only open in the web
   page, and plain text when it is also read in Slack, Telegram or a terminal.
+- **A page left open during an update says so.** "vonzio was updated · Reload"
+  appears in the top bar. It never reloads by itself, and text typed for a new
+  chat is still there afterwards.
 - **`vz get <file>` in a chat's terminal** sends a file or folder to your
   computer, from the dashboard's terminal and from `vonzio shell` (CLI 0.2.7).
   It always asks first.
