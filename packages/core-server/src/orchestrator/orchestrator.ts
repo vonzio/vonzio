@@ -33,6 +33,7 @@ import { WorkspaceProvisioner } from "../container/workspace.js";
 import { agentFingerprint } from "./live-agents.js";
 import { AgentCommunicator, type AgentMessage, type TaskPayload, type GoalVerdict, type GoalStopReason } from "./agent-comms.js";
 import { decideGoalNext } from "./goal-loop.js";
+import { isPrivateEndpointAllowed } from "../services/byok-connection.js";
 import { modelHostsFromEnv, modelEndpointsFromEnv, planEgress, buildProxyEnv, routeModelThroughGateway, internalServerHost } from "./egress.js";
 import { judgeServerSide } from "./judge-server.js";
 import type { EventLog } from "../events/event-log.js";
@@ -3165,6 +3166,8 @@ export class Orchestrator extends EventEmitter {
     routeModelThroughGateway(env);
     const plan = planEgress(egressDomains, modelHostsFromEnv(env), this.deps.config.egressBaseline ?? []);
 
+    const endpoints = modelEndpointsFromEnv(env);
+
     const proxy = await this.ensureEgressProxy();
     if (!proxy) throw new Error("egress enforcement enabled but proxy unavailable");
     Object.assign(env, buildProxyEnv({
@@ -3184,7 +3187,10 @@ export class Orchestrator extends EventEmitter {
       // The configured model endpoint may sit on a private address / custom
       // port (LAN Ollama, self-hosted OpenAI-compatible server) — the proxy
       // allows exactly these host:port pairs past its public-IP/port checks.
-      modelEndpoints: modelEndpointsFromEnv(env),
+      // One that a user typed in gets a private address only if the operator
+      // allowed it: its name may have come to point there since it was saved.
+      modelEndpoints: endpoints.filter(isPrivateEndpointAllowed),
+      publicModelEndpoints: endpoints.filter((e) => !isPrivateEndpointAllowed(e)),
     }));
     return { networkMode: proxy.networkName };
   }

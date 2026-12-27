@@ -38,7 +38,7 @@ const SDK_AUTH_LEAD = /^(?:Failed to authenticate|Authentication failed|Invalid 
 // that merely starts with these words is left alone.
 const SDK_INVALID_KEY = /^(?:Invalid API key|Invalid bearer token|OAuth token (?:has expired|revoked))(?:\s*[·.][^\n]{0,120})?$/i;
 
-const AUTH_HINT = "Check the key, or sign in again, in Settings → Keys.";
+const AUTH_HINT = "Check the key, or sign in again, in Settings → Connections.";
 
 /** OpenCode's free tier answers 403 to any client but OpenCode's own apps.
  *  The key is fine — the model is the problem. */

@@ -145,7 +145,7 @@ describe("ModelListService", () => {
     const svc = new ModelListService(profileService, apiKeyService);
     const result = await svc.listForProfile("prof_3");
     expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.error).toMatch(/not allowed/i);
+    if (!result.ok) expect(result.error).toMatch(/private network/);
     expect(fetchSpy).not.toHaveBeenCalled();
     svc.stop();
   });

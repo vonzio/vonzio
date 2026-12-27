@@ -102,3 +102,15 @@ describe("validateAnthropicKey — ollama / openai", () => {
     }
   });
 });
+
+describe("OpenRouter", () => {
+  it("checks the key itself, since anyone can list the models", async () => {
+    const spy = vi.fn(async (url: string | URL | Request) => String(url).endsWith("/key")
+      ? new Response("{}", { status: 401 })
+      : new Response(JSON.stringify({ data: [{ id: "m" }] }), { status: 200, headers: { "content-type": "application/json" } }));
+    vi.stubGlobal("fetch", spy);
+    expect(await validateAnthropicKey("nope", "openai", "https://openrouter.ai/api/v1")).toEqual({ valid: false, error: "Invalid API key" });
+    expect(await validateAnthropicKey("k", "openai", "https://api.groq.com/openai/v1")).toEqual({ valid: true });
+    vi.unstubAllGlobals();
+  });
+});

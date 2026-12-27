@@ -5,6 +5,7 @@
  * non-streaming call).
  */
 import type http from "node:http";
+import { presetOf } from "@amenophis1er/byok";
 import { chat, type Connection } from "@amenophis1er/byok/core";
 import { accountIdFromJwt, OPENCODE_BASE } from "@amenophis1er/byok/core/auth";
 import { anthropicToChatRequest, hasImages, joinUserMessages, withoutImages, type AnthropicRequest } from "./translate.js";
@@ -50,7 +51,15 @@ export function connectionFor(opts: ByokModeOptions, credential: string): Connec
       accountId: accountIdFromJwt(credential) || opts.codexAccountId || undefined,
     };
   }
-  return { kind: "openai-compatible", baseUrl: opts.target };
+  // A provider byok knows is spoken to in its own protocol. OpenAI starts on
+  // Chat Completions and moves per model (responsesModels). Same rule as
+  // openAiRoot in core-server.
+  const preset = presetOf(opts.target)?.preset;
+  return {
+    kind: "openai-compatible",
+    baseUrl: opts.target,
+    ...(preset?.protocol && preset.id !== "openai" ? { protocol: preset.protocol } : {}),
+  };
 }
 
 function readBody(req: http.IncomingMessage): Promise<Buffer> {

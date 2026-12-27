@@ -16,18 +16,19 @@ export interface ChatResultLike {
   ok: boolean;
   text?: string;
   toolCalls?: Array<{ id: string; name: string; args?: Record<string, unknown>; argsError?: { raw: string } }>;
-  stopReason?: "end" | "tool_use" | "length" | "refusal";
+  stopReason?: "end" | "tool_use" | "length" | "refusal" | "pause";
   usage?: { inputTokens: number; outputTokens: number; cacheReadTokens?: number; cacheWriteTokens?: number };
   error?: string;
 }
 
-export type AnthropicStopReason = "end_turn" | "tool_use" | "max_tokens" | "refusal";
+export type AnthropicStopReason = "end_turn" | "tool_use" | "max_tokens" | "refusal" | "pause_turn";
 
 export function mapStopReason(reason: ChatResultLike["stopReason"], hasToolCalls: boolean): AnthropicStopReason {
   switch (reason) {
     case "tool_use": return "tool_use";
     case "length": return "max_tokens";
     case "refusal": return "refusal";
+    case "pause": return "pause_turn";
     default: return hasToolCalls ? "tool_use" : "end_turn";
   }
 }

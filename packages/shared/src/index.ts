@@ -103,3 +103,6 @@ export {
 } from "./types/thread-claim.js";
 
 export * from "./interfaces/index.js";
+
+export { CONNECTION_OPTIONS, CONNECTION_GROUPS, connectionBaseUrl } from "./types/connection.js";
+export type { ConnectionOption, ConnectionGroup, ConnectionsState } from "./types/connection.js";

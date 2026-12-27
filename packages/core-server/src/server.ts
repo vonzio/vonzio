@@ -1,4 +1,3 @@
-import { defaultModelForProvider } from "./lib/default-model.js";
 import { cpus } from "node:os";
 import { existsSync, readFileSync } from "node:fs";
 import { LOG_REDACT_PATHS, redactUrls } from "./auth/log-redaction.js";
@@ -36,6 +35,9 @@ import { CONTAINER_MODE_LABEL, ContainerMode } from "./container/docker-manager.
 import { SessionRegistry } from "./container/session-registry.js";
 import { WorkspaceProvisioner } from "./container/workspace.js";
 import { Orchestrator } from "./orchestrator/orchestrator.js";
+import { fallbackModel } from "./services/byok-connection.js";
+import { ConnectionService } from "./services/connection-service.js";
+import { connectionRoutes } from "./routes/connections.js";
 import { egressBaseline, parseHostList, DEFAULT_EGRESS_ALLOWLIST } from "./orchestrator/egress.js";
 import { MetricsCollector } from "./metrics/collector.js";
 import { TaskService } from "./services/task-service.js";
@@ -254,10 +256,8 @@ export async function buildServer(deps: ServerDeps) {
   const defaultModelForKey = async (apiKeyId: string): Promise<string | null> => {
     const key = await apiKeyService.get(apiKeyId);
     if (!key) return null;
-    return defaultModelForProvider(key.provider, async () => {
-      const r = await modelListService.listForApiKey(apiKeyId);
-      return r.ok ? r.models.map((m) => m.id) : null;
-    });
+    const listed = await modelListService.listForApiKey(apiKeyId).catch(() => null);
+    return listed?.ok ? listed.defaultModel : fallbackModel(key);
   };
   profileService.setDefaultModelResolver(defaultModelForKey);
   const toolFileService = new ToolFileService(db, config.TOOLS_DIR);
@@ -786,10 +786,16 @@ export async function buildServer(deps: ServerDeps) {
           ? coreDeps.materializedOrgProfileIds(profileIds)
           : Promise.resolve(new Set<string>()),
     });
+    const connectionService = new ConnectionService(db, profileService, apiKeyService, {
+      managedAgentIds: (ids) => coreDeps.materializedOrgProfileIds ? coreDeps.materializedOrgProfileIds(ids) : Promise.resolve(new Set<string>()),
+      updateChat: (sessionId, fields) => workspaceService.update(sessionId, fields),
+    });
+    v1.register(connectionRoutes, { connectionService });
     v1.register(userResourceRoutes, {
       db,
       encryptionKey: config.ENCRYPTION_KEY,
       apiKeyService,
+      connectionService,
       profileService,
       toolFileService,
       skillService,

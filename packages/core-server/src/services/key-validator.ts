@@ -10,10 +10,13 @@
  * with 401.
  */
 import type { ProfileProvider } from "@vonzio/shared";
-import { describeFailure, listModelsFor, LIST_TIMEOUT_MS } from "./byok-connection.js";
+import { describeFailure, listModelsFor, LIST_TIMEOUT_MS, openAiRoot } from "./byok-connection.js";
 import { OLLAMA_BASE_URL } from "./ollama-service.js";
+import { ollamaAuth } from "../lib/ollama-device-key.js";
 
 export { SUBSCRIPTION_TOKEN_INVALID, SUBSCRIPTION_LIMIT_REACHED } from "./byok-connection.js";
+
+const OPENROUTER = "https://openrouter.ai/api/v1";
 
 export interface KeyValidationResult {
   valid: boolean;
@@ -38,6 +41,11 @@ export async function validateAnthropicKey(
   if (type === "ollama") return validateOllamaKey(key);
 
   try {
+    // OpenRouter lists its models to anyone, so its key is checked by itself.
+    if (type === "openai" && openAiRoot(baseUrl).baseUrl === OPENROUTER) {
+      const res = await fetch(`${OPENROUTER}/key`, { headers: { Authorization: `Bearer ${key}` }, signal: AbortSignal.timeout(LIST_TIMEOUT_MS) });
+      if (res.status === 401 || res.status === 403) return { valid: false, error: "Invalid API key" };
+    }
     await listModelsFor({ provider: type, api_key: key, base_url: baseUrl, account_id: accountId });
     return { valid: true };
   } catch (err) {
@@ -54,8 +62,10 @@ async function validateOllamaKey(key: string): Promise<KeyValidationResult> {
   if (!key) return { valid: false, error: "Enter an API key first." };
   let res: Response;
   try {
-    res = await fetch(`${OLLAMA_BASE_URL.replace(/\/+$/, "")}/api/balance`, {
-      headers: { Authorization: `Bearer ${key}` },
+    const url = new URL(`${OLLAMA_BASE_URL.replace(/\/+$/, "")}/api/balance`);
+    const headers = await ollamaAuth(key, "GET", url);
+    res = await fetch(url.href, {
+      headers,
       signal: AbortSignal.timeout(LIST_TIMEOUT_MS),
     });
   } catch (err) {

@@ -1,10 +1,9 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import {
   CLAUDE_DEFAULT_MODEL,
   DEFAULT_MODEL_PREFERENCES,
   NO_MODEL_MESSAGE,
   NoModelError,
-  defaultModelForProvider,
   isAnthropicProvider,
   isOpencodeFreeModel,
   modelPreferences,
@@ -79,21 +78,6 @@ describe("pickDefaultModel", () => {
   it("handles a provider kind without preferences", () => {
     expect(pickDefaultModel("some_new_kind", ["b-model", "a-model"])).toBe("b-model");
     expect(pickDefaultModel("some_new_kind", null)).toBeNull();
-  });
-});
-
-describe("defaultModelForProvider", () => {
-  it("resolves against the listed catalog", async () => {
-    const lister = vi.fn(async () => ["beam", "kimi-k3"]);
-    expect(await defaultModelForProvider("ollama", lister)).toBe("kimi-k3");
-    expect(lister).toHaveBeenCalledOnce();
-  });
-
-  it("treats a failing or missing lister as an unavailable catalog", async () => {
-    expect(await defaultModelForProvider("openai_subscription", async () => { throw new Error("down"); })).toBe("gpt-5.6-sol");
-    expect(await defaultModelForProvider("api_key")).toBe("claude-opus-5-5");
-    expect(await defaultModelForProvider("ollama", async () => null)).toBe("kimi-k3");
-    expect(await defaultModelForProvider("some_new_kind", async () => null)).toBeNull();
   });
 });
 

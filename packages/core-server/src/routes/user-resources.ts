@@ -60,10 +60,14 @@ import type { SecretVaultService } from "../services/secret-vault-service.js";
 import { DocumentService, DocumentError } from "../services/document-service.js";
 import { ErrorCodes, errorResponse } from "../errors.js";
 import type { ProfileProvider } from "@vonzio/shared";
+import type { AnthropicKey } from "@vonzio/shared";
+import type { ConnectionService } from "../services/connection-service.js";
+import { NO_KEY, addressRefusal, isKnownProvider } from "../services/byok-connection.js";
 
 export interface UserResourceRoutesOptions {
   db: DrizzleDB;
   apiKeyService: ApiKeyService;
+  connectionService: ConnectionService;
   profileService: ProfileService;
   toolFileService: ToolFileService;
   skillService: SkillService;
@@ -89,7 +93,7 @@ export interface UserResourceRoutesOptions {
 
 export const userResourceRoutes = fp(
   async (server: FastifyInstance, opts: UserResourceRoutesOptions) => {
-    const { db, apiKeyService, profileService, toolFileService, skillService, subagentService, gitProviderService, secretVaultService, documentService } = opts;
+    const { db, apiKeyService, connectionService, profileService, toolFileService, skillService, subagentService, gitProviderService, secretVaultService, documentService } = opts;
 
     // Profile ownership gate for per-agent sub-resources (documents). Returns
     // the profile if the caller may manage it, else null.
@@ -454,9 +458,9 @@ export const userResourceRoutes = fp(
     });
 
     server.post<{
-      Body: { name: string; provider: ProfileProvider; api_key?: string; base_url?: string };
+      Body: { name: string; provider: ProfileProvider; api_key?: string; base_url?: string; unchecked?: boolean };
     }>("/v1/anthropic-keys", async (request, reply) => {
-      const { name, provider, api_key, base_url } = request.body;
+      const { name, provider, api_key, base_url, unchecked } = request.body;
       if (!name || !provider) {
         return reply.code(400).send(errorResponse(ErrorCodes.BAD_REQUEST, "name and provider are required"));
       }
@@ -467,19 +471,26 @@ export const userResourceRoutes = fp(
       // failure the first time we try to use the key. Smart quotes,
       // em-dashes, and zero-width spaces from copy-paste are the usual
       // culprits.
-      const cleanApiKey = api_key?.trim();
+      const cleanBase = provider === "openai" ? base_url?.trim() || null : null;
+      // A server of one's own often takes no key.
+      const cleanApiKey = api_key?.trim() || (cleanBase && !isKnownProvider(cleanBase) ? NO_KEY : undefined);
+      if (cleanBase && !cleanApiKey) return reply.code(400).send(errorResponse(ErrorCodes.BAD_REQUEST, "API key is missing."));
       const nonAscii = /[^\x20-\x7e]/;
       if (cleanApiKey && nonAscii.test(cleanApiKey)) {
         return reply.code(400).send(errorResponse(ErrorCodes.BAD_REQUEST, "API key contains a non-ASCII character — re-copy from the source (smart quotes or hidden characters break HTTP headers)."));
       }
+      const refusal = await addressRefusal(cleanBase);
+      if (refusal) return reply.code(400).send(errorResponse(ErrorCodes.BAD_REQUEST, refusal));
       // Check the key with the provider before saving it, so a mistyped or
       // autofilled key fails here instead of on the first chat. A provider we
-      // can't reach doesn't block the save: only a definite refusal does.
-      const cleanBase = provider === "openai" ? base_url?.trim() || null : null;
-      if (cleanApiKey) {
+      // can't reach doesn't block the save: only a definite refusal does. A
+      // server of one's own does block it, since its address may be the
+      // mistake; `unchecked` saves it all the same.
+      if (cleanApiKey && !unchecked) {
         const { validateAnthropicKey } = await import("../services/key-validator.js");
         const check = await validateAnthropicKey(cleanApiKey, provider, cleanBase).catch(() => ({ valid: true as const }));
-        if (!check.valid && check.error && !/unreachable|timed out|timeout/i.test(check.error)) {
+        const ownServer = !!cleanBase && !isKnownProvider(cleanBase);
+        if (!check.valid && check.error && (ownServer || !/unreachable|timed out|timeout/i.test(check.error))) {
           return reply.code(400).send(errorResponse(ErrorCodes.BAD_REQUEST, check.error));
         }
       }
@@ -488,40 +499,9 @@ export const userResourceRoutes = fp(
         request.user!.id,
       );
 
-      // Auto-create a default profile if user has none. Pass `provider`
-      // through so an Ollama key produces an Ollama profile — without
-      // this, the profile defaults to "api_key" and the orchestrator
-      // would route to Anthropic with an Ollama credential.
-      const userId = request.user!.id;
-      const userProfiles = await profileService.list(userId);
-      const ownProfiles = userProfiles.filter((p) => p.user_id === userId);
-      if (ownProfiles.length === 0) {
-        await profileService.create({ name: "default", provider, api_key_id: key.id }, userId);
-      } else if (ownProfiles.every((p) => !p.api_key_id)) {
-        // The user has profiles but NONE has a key (e.g. they deleted all keys,
-        // or skipped onboarding into a keyless default). Attach this first key
-        // to their default/first profile so chatting works immediately — without
-        // this the key is created but orphaned and the workspace stays gated.
-        const target = ownProfiles.find((p) => p.name === "default") ?? ownProfiles[0];
-        // Set provider too — a keyless default is "api_key" by default, which
-        // would mis-route an Ollama/OpenAI key to Anthropic.
-        await profileService.update(target.id, { api_key_id: key.id, provider }, request.user!.role);
-      }
-
+      await connectionService.giveFirst(request.user!.id, request.user!.role, key.id);
       return reply.code(201).send(key);
     });
-
-    // Attach a freshly-created key to the user's default/first profile if none
-    // has a credential yet (shared by the paste-key and OAuth-login paths).
-    const attachKeyToProfile = async (userId: string, role: string, provider: ProfileProvider, keyId: string) => {
-      const own = (await profileService.list(userId)).filter((p) => p.user_id === userId);
-      if (own.length === 0) {
-        await profileService.create({ name: "default", provider, api_key_id: keyId }, userId);
-      } else if (own.every((p) => !p.api_key_id)) {
-        const target = own.find((p) => p.name === "default") ?? own[0];
-        await profileService.update(target.id, { api_key_id: keyId, provider }, role);
-      }
-    };
 
     // ── ChatGPT subscription (Codex) OAuth device login ──────────────────
     // Two-step: `start` returns a code the user approves in a browser; the
@@ -559,7 +539,7 @@ export const userResourceRoutes = fp(
         { name: name?.trim() || "My ChatGPT subscription", provider: "openai_subscription", api_key: tokens.accessToken, auth_token: tokens.refreshToken },
         request.user!.id,
       );
-      await attachKeyToProfile(request.user!.id, request.user!.role, "openai_subscription", key.id);
+      await connectionService.giveFirst(request.user!.id, request.user!.role, key.id);
       return reply.code(201).send({ status: "created", key });
     });
 
@@ -610,8 +590,52 @@ export const userResourceRoutes = fp(
         },
         request.user!.id,
       );
-      await attachKeyToProfile(request.user!.id, request.user!.role, "opencode", key.id);
+      await connectionService.giveFirst(request.user!.id, request.user!.role, key.id);
       return reply.code(201).send({ status: "created", key });
+    });
+
+    // ── Ollama account sign-in ───────────────────────────────────────────
+    // `start` returns a page on ollama.com where the user clicks Connect;
+    // `poll` stores the paired key as an `ollama` key once they have.
+    server.post("/v1/anthropic-keys/ollama/start", async (request) => {
+      const { startSignIn } = await import("../services/ollama-signin-service.js");
+      return startSignIn(request.user!.id, opts.encryptionKey);
+    });
+
+    const ollamaPolls = new Map<string, Promise<AnthropicKey | null>>();
+    const pollOllama = async (user: { id: string; role: string }, auth_id: string, name?: string): Promise<AnthropicKey | null> => {
+      const { pollSignIn } = await import("../services/ollama-signin-service.js");
+      const paired = await pollSignIn(auth_id, user.id, opts.encryptionKey);
+      if (!paired) return null;
+      // Asked again after a lost answer: the same sign-in stays one connection,
+      // since removing either copy would sign out both.
+      const saved = await apiKeyService.findOwn(user.id, "ollama", paired.credential);
+      if (saved) return saved;
+      const key = await apiKeyService.create(
+        { name: name?.trim() || (paired.account ? `Ollama Cloud (${paired.account})` : "Ollama Cloud"), provider: "ollama", api_key: paired.credential },
+        user.id,
+      );
+      await connectionService.giveFirst(user.id, user.role, key.id);
+      return key;
+    };
+
+    server.post<{
+      Body: { auth_id: string; name?: string };
+    }>("/v1/anthropic-keys/ollama/poll", async (request, reply) => {
+      const { auth_id, name } = request.body ?? {};
+      if (!auth_id) {
+        return reply.code(400).send(errorResponse(ErrorCodes.BAD_REQUEST, "auth_id is required"));
+      }
+      // Two polls at once get one answer, so that only one saves the sign-in.
+      const id = `${request.user!.id} ${auth_id}`;
+      const polling = ollamaPolls.get(id) ?? pollOllama(request.user!, auth_id, name).finally(() => ollamaPolls.delete(id));
+      ollamaPolls.set(id, polling);
+      try {
+        const key = await polling;
+        return key ? reply.code(201).send({ status: "created", key }) : { status: "pending" };
+      } catch (e) {
+        return reply.code(400).send(errorResponse(ErrorCodes.BAD_REQUEST, e instanceof Error ? e.message : "Ollama sign-in failed"));
+      }
     });
 
     // ── Claude Pro/Max subscription OAuth sign-in ────────────────────────
@@ -657,7 +681,7 @@ export const userResourceRoutes = fp(
         },
         request.user!.id,
       );
-      await attachKeyToProfile(request.user!.id, request.user!.role, "claude_subscription", key.id);
+      await connectionService.giveFirst(request.user!.id, request.user!.role, key.id);
       return reply.code(201).send({ status: "created", key });
     });
 
@@ -688,11 +712,14 @@ export const userResourceRoutes = fp(
           return reply.code(400).send(errorResponse(ErrorCodes.BAD_REQUEST, "This key has no stored credential to test"));
         }
         keyToTest = stored.api_key;
-        providerToTest = providerToTest ?? stored.provider;
-        if (baseToTest === undefined) baseToTest = stored.base_url;
+        // Someone else's shared key is only ever sent where its owner set it to go.
+        const own = canAccess(request.user!, stored.user_id);
+        if (!own || !providerToTest) providerToTest = stored.provider;
+        if (!own || baseToTest === undefined) baseToTest = stored.base_url;
         accountToTest = stored.account_id;
       }
 
+      if (!keyToTest && providerToTest === "openai" && baseToTest?.trim() && !isKnownProvider(baseToTest)) keyToTest = NO_KEY;
       if (!keyToTest) {
         return reply.code(400).send(errorResponse(ErrorCodes.BAD_REQUEST, "Enter a key to test"));
       }
@@ -708,6 +735,9 @@ export const userResourceRoutes = fp(
       if (!key || (key.user_id !== request.user!.id && request.user!.role !== "admin")) {
         return reply.code(404).send(errorResponse(ErrorCodes.NOT_FOUND, "API key not found"));
       }
+      const { base_url } = request.body as { base_url?: string | null };
+      const refusal = base_url !== key.base_url ? await addressRefusal(base_url) : null;
+      if (refusal) return reply.code(400).send(errorResponse(ErrorCodes.BAD_REQUEST, refusal));
       const updated = await apiKeyService.update(request.params.id, request.body as Record<string, unknown>);
       return updated;
     });

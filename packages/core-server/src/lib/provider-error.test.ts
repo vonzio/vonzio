@@ -37,7 +37,7 @@ describe("humanizeProviderError", () => {
     expect(humanizeProviderError('API Error: 400 {"type":"error","error":{"type":"invalid_request_error","message":"messages: text content blocks must be non-empty"}}'))
       .toBe("The model provider rejected the request (HTTP 400): messages: text content blocks must be non-empty.");
     expect(humanizeProviderError('API Error: 401 {"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}'))
-      .toBe("The model provider rejected the request (HTTP 401): invalid x-api-key. Check the key, or sign in again, in Settings → Keys.");
+      .toBe("The model provider rejected the request (HTTP 401): invalid x-api-key. Check the key, or sign in again, in Settings → Connections.");
     expect(humanizeProviderError('HTTP 502: {"error":"upstream down"}'))
       .toBe("The model provider failed (HTTP 502): upstream down.");
   });
@@ -58,7 +58,7 @@ describe("humanizeProviderError", () => {
 });
 
 describe("rejected credentials", () => {
-  const HINT = "Check the key, or sign in again, in Settings → Keys.";
+  const HINT = "Check the key, or sign in again, in Settings → Connections.";
 
   it("rewords the SDK's failed-to-authenticate copy with the key hint", () => {
     expect(humanizeProviderError("Failed to authenticate. API Error: 401 Unauthorized"))
@@ -105,14 +105,14 @@ describe("OpenCode free tier", () => {
     ]) {
       const out = humanizeProviderError(raw);
       expect(out).toBe(OPENCODE_FREE_TIER_MESSAGE);
-      expect(out).not.toMatch(/Settings → Keys|HTTP 403/);
+      expect(out).not.toMatch(/Settings → Connections|HTTP 403/);
     }
   });
 
   it("does not repeat byok's HTTP status in other failures", () => {
     expect(humanizeProviderError("API Error: 403 HTTP 403: account suspended"))
-      .toBe("The model provider rejected the key (HTTP 403): account suspended. Check the key, or sign in again, in Settings → Keys.");
+      .toBe("The model provider rejected the key (HTTP 403): account suspended. Check the key, or sign in again, in Settings → Connections.");
     expect(humanizeProviderError("API Error: HTTP 401: token expired"))
-      .toBe("The model provider rejected the key (HTTP 401): token expired. Check the key, or sign in again, in Settings → Keys.");
+      .toBe("The model provider rejected the key (HTTP 401): token expired. Check the key, or sign in again, in Settings → Connections.");
   });
 });

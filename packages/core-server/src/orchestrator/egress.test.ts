@@ -7,6 +7,7 @@ import {
 
 const require = createRequire(import.meta.url);
 const proxy = require("../../../../docker/egress-proxy.cjs") as {
+  authorize: (header: string, host: string, port: number, ctx: { secret: string; allowedPorts: Set<number> }) => unknown;
   verifyToken: (t: string | null, s: string) => { domains: string[]; models: string[] } | null;
   hostMatches: (host: string, domains: string[]) => boolean;
 };
@@ -233,6 +234,12 @@ describe("buildProxyEnv", () => {
     });
     const token = decodeURIComponent(new URL(env.HTTPS_PROXY).username);
     expect(proxy.verifyToken(token, "s3cret")?.models).toEqual(["mock-llm:8080"]);
+  });
+
+  it("lets a model endpoint the operator hasn't allowed through on public addresses only", () => {
+    const env = buildProxyEnv({ domains: ["llm.example"], secret: "s3cret", proxyAlias: "egress-proxy", proxyPort: 8080, publicModelEndpoints: ["llm.example:8000"] });
+    const auth = `Basic ${Buffer.from(`${decodeURIComponent(new URL(env.HTTPS_PROXY).username)}:`).toString("base64")}`;
+    expect(proxy.authorize(auth, "llm.example", 8000, { secret: "s3cret", allowedPorts: new Set([443]) })).toEqual({ ok: true, allowPrivate: false });
   });
 
   it("excludes extra noProxyHosts so internal MCP calls bypass the proxy", () => {

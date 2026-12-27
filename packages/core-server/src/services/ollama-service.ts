@@ -4,6 +4,8 @@
  * capabilities probe byok has no equivalent for.
  */
 
+import { ollamaAuth } from "../lib/ollama-device-key.js";
+
 // Defaults to Ollama Cloud. Overridable via env so a self-hoster can point at
 // a private/enterprise Ollama deployment or any Anthropic-compatible gateway —
 // the value is used both for the model list (here) and, via
@@ -18,9 +20,11 @@ const __capCache = new Map<string, string[]>();
 export async function fetchOllamaModelCapabilities(apiKey: string, model: string): Promise<string[]> {
   const cached = __capCache.get(model);
   if (cached) return cached;
-  const res = await fetch(`${OLLAMA_BASE_URL}/api/show`, {
+  const url = new URL(`${OLLAMA_BASE_URL.replace(/\/+$/, "")}/api/show`);
+  const auth = await ollamaAuth(apiKey, "POST", url);
+  const res = await fetch(url.href, {
     method: "POST",
-    headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+    headers: { ...auth, "Content-Type": "application/json" },
     body: JSON.stringify({ model }),
     signal: AbortSignal.timeout(10_000),
   });

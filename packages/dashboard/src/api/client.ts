@@ -1,3 +1,5 @@
+import type { ConnectionsState } from "@vonzio/shared";
+
 const BASE = "/v1";
 
 /**
@@ -652,7 +654,7 @@ export function fetchUserAnthropicKeys(): Promise<UserAnthropicKey[]> {
 }
 
 export function createUserAnthropicKey(body: {
-  name: string; provider: string; api_key?: string; base_url?: string;
+  name: string; provider: string; api_key?: string; base_url?: string; unchecked?: boolean;
 }): Promise<UserAnthropicKey> {
   return request("/anthropic-keys", { method: "POST", body: JSON.stringify(body) });
 }
@@ -684,6 +686,28 @@ export function startCodexLogin(): Promise<{ device_auth_id: string; user_code: 
  *  {status:"created", key} once the user approves and the credential is saved. */
 export function pollCodexLogin(body: { device_auth_id: string; user_code: string; name?: string }): Promise<{ status: string; key?: UserAnthropicKey }> {
   return request("/anthropic-keys/codex/poll", { method: "POST", body: JSON.stringify(body) });
+}
+
+// --- Ollama account sign-in ---
+
+export function startOllamaLogin(): Promise<{ auth_id: string; verify_url: string; interval_sec: number }> {
+  return request("/anthropic-keys/ollama/start", { method: "POST" });
+}
+
+/** Poll once: {status:"pending"} until the user clicks Connect on ollama.com. */
+export function pollOllamaLogin(body: { auth_id: string; name?: string }): Promise<{ status: string; key?: UserAnthropicKey }> {
+  return request("/anthropic-keys/ollama/poll", { method: "POST", body: JSON.stringify(body) });
+}
+
+// --- Connection in use ---
+
+export function fetchConnections(): Promise<ConnectionsState> {
+  return request("/connections");
+}
+
+/** Put a connection to use for the default agent. Without models, the ones last used with it. */
+export function putConnectionInUse(body: { key_id: string; model?: string; small_model?: string | null }): Promise<ConnectionsState> {
+  return request("/connections/in-use", { method: "PUT", body: JSON.stringify(body) });
 }
 
 // --- OpenCode device sign-in ---

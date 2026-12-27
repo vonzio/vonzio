@@ -20,7 +20,7 @@ import { Admin } from "../pages/Admin.js";
 import { Operations } from "../pages/Operations.js";
 import { Device } from "../pages/Device.js";
 import { AccountSection } from "../pages/settings/sections/Account.js";
-import { AnthropicKeySection } from "../pages/settings/sections/AnthropicKey.js";
+import { ConnectionsSection } from "../pages/settings/sections/Connections.js";
 import { SecretSection } from "../pages/settings/sections/Secret.js";
 import { IntegrationsAndGitSection } from "../pages/settings/sections/IntegrationsAndGit.js";
 import { ApiTokenSection } from "../pages/settings/sections/ApiToken.js";
@@ -128,7 +128,7 @@ export function registerDefaults(): void {
   registerRoute({ id: "admin", path: "/admin", element: <Admin />, layout: "shell", entitlement: "admin_multitenant", order: 70 });
 
   registerSettingsSection({ id: "account", label: "Account", lede: "Profile, password, and connected social accounts.", component: AccountSection, order: 10 });
-  registerSettingsSection({ id: "apikeys", label: "Keys", lede: "Model provider credentials your agents use: API keys, subscriptions, and local models.", component: AnthropicKeySection, order: 20 });
+  registerSettingsSection({ id: "apikeys", label: "Connections", lede: "The one in use runs your default agent. Other agents keep their own.", component: ConnectionsSection, order: 20 });
   registerSettingsSection({ id: "secrets", label: "Secrets", lede: "Encrypted environment variables injected into agent containers at runtime.", component: SecretSection, order: 30 });
   registerSettingsSection({
     id: "integrations",

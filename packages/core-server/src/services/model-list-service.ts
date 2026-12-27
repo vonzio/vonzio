@@ -19,7 +19,7 @@
 
 import type { ProfileService } from "./profile-service.js";
 import type { ApiKeyService } from "./api-key-service.js";
-import { connectionFor, describeFailure, listModelsFor } from "./byok-connection.js";
+import { connectionFor, describeFailure, listModelsFor, fallbackModel, openAiRoot } from "./byok-connection.js";
 import { pickDefaultModel, runnableModels } from "../lib/default-model.js";
 
 export interface ProfileModel {
@@ -142,7 +142,11 @@ export class ModelListService {
       return { ok: false, status: 502, error: describeFailure(apiKey.provider, err) };
     }
 
-    const defaultModel = pickDefaultModel(apiKey.provider, models.map((m) => m.id));
+    const defaultModel = models.length === 0 ? fallbackModel(apiKey) : pickDefaultModel(
+      apiKey.provider,
+      models.map((m) => m.id),
+      apiKey.provider === "openai" ? openAiRoot(apiKey.base_url).defaultModel : undefined,
+    );
     this.cache.set(apiKeyId, { models, defaultModel, ts: Date.now() });
     return { ok: true, models, profileDefault: null, defaultModel };
   }

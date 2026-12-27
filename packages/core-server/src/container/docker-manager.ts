@@ -78,6 +78,13 @@ export async function* demuxLines(stream: AsyncIterable<Buffer | string>): Async
 /** How long a container may take to run `true` before it is suspected frozen. */
 const FROZEN_PROBE_MS = 3000;
 
+/**
+ * Linux gives containers no name for the machine they run on. A container with
+ * direct network access needs it to reach a model server there; the others go
+ * through the egress proxy, which has it from docker-compose.
+ */
+const hostGateway = () => (process.env.MODEL_SERVER_ALLOWLIST ?? "").toLowerCase().includes("host.docker.internal") ? ["host.docker.internal:host-gateway"] : [];
+
 export class DockerManager implements ContainerManager {
   constructor(
     private docker: Docker,
@@ -134,7 +141,7 @@ export class DockerManager implements ContainerManager {
             CgroupPermissions: perms ?? "rwm",
           };
         }),
-        ExtraHosts: opts.extraHosts,
+        ExtraHosts: opts.networkMode ? opts.extraHosts : [...(opts.extraHosts ?? []), ...hostGateway()],
         ShmSize: 256 * 1024 * 1024, // 256MB — needed for Chrome/Chromium
         // Cap process/thread count so a runaway or hostile workload can't
         // fork-bomb the shared host kernel. A per-container override (opts.pidsLimit)

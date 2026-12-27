@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { CheckCircle } from "lucide-react";
 import { startClaudeLogin, completeClaudeLogin } from "../api/client.js";
+import type { OnConnected } from "./DeviceSignIn.js";
 
 /**
  * Claude Pro/Max subscription OAuth sign-in — shared state machine + inline
- * panel (the sibling of ChatGptSignIn, used by Settings → Keys and the
+ * panel (the sibling of ChatGptSignIn, used by Settings → Connections and the
  * onboarding wizard).
  *
  * Anthropic has no third-party device grant, so instead of polling: start()
@@ -26,7 +27,7 @@ export interface ClaudeSignInState {
   cancel: () => void;
 }
 
-export function useClaudeSignIn(onConnected?: () => void): ClaudeSignInState {
+export function useClaudeSignIn(onConnected?: OnConnected): ClaudeSignInState {
   const [status, setStatus] = useState<ClaudeSignInStatus>("idle");
   const [authorizeUrl, setAuthorizeUrl] = useState<string | null>(null);
   const [error, setError] = useState("");
@@ -66,10 +67,10 @@ export function useClaudeSignIn(onConnected?: () => void): ClaudeSignInState {
     const live = () => mountedRef.current && genRef.current === gen;
     setStatus("completing"); setError("");
     try {
-      await completeClaudeLogin({ auth_id: authId, code: code.trim() });
+      const { key } = await completeClaudeLogin({ auth_id: authId, code: code.trim() });
       if (!live()) return;
       setStatus("created");
-      onConnectedRef.current?.();
+      onConnectedRef.current?.(key);
     } catch (e) {
       if (!live()) return;
       // Back to waiting so the user can re-paste (typos are the common case).
@@ -108,14 +109,15 @@ export function ClaudeSignInPanel({ state }: { state: ClaudeSignInState }) {
               type="text"
               value={code}
               onChange={(e) => setCode(e.target.value)}
-              placeholder="Paste the code (looks like abc123…#def456…)"
+              placeholder="Paste the code"
+              aria-label="Code from Claude"
               autoComplete="off"
               spellCheck={false}
               disabled={status === "completing"}
               onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); state.submitCode(code); } }}
               style={{
-                flex: 1, padding: "8px 10px", borderRadius: 8, fontFamily: "var(--vz-font-mono)",
-                fontSize: 12.5, border: "1px solid var(--vz-border)", background: "transparent", color: "var(--vz-ink)",
+                flex: 1, minWidth: 0, minHeight: 44, padding: "8px 10px", borderRadius: 8, fontFamily: "var(--vz-font-mono)",
+                fontSize: 16, border: "1px solid var(--vz-border)", background: "transparent", color: "var(--vz-ink)",
               }}
             />
             <button
@@ -123,7 +125,7 @@ export function ClaudeSignInPanel({ state }: { state: ClaudeSignInState }) {
               onClick={() => state.submitCode(code)}
               disabled={status === "completing" || !code.trim()}
               style={{
-                padding: "8px 14px", borderRadius: 8, border: "1px solid var(--vz-sodium)",
+                minHeight: 44, padding: "8px 14px", borderRadius: 8, border: "1px solid var(--vz-sodium)",
                 background: "var(--vz-sodium)", color: "#fff", cursor: "pointer", fontSize: 12.5,
                 opacity: status === "completing" || !code.trim() ? 0.6 : 1,
               }}

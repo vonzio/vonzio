@@ -1,5 +1,5 @@
 import { startCodexLogin, pollCodexLogin } from "../api/client.js";
-import { DeviceSignInHint, DeviceSignInPanel, useDeviceSignIn, type DeviceFlow, type DeviceSignInState } from "./DeviceSignIn.js";
+import { DeviceSignInHint, DeviceSignInPanel, useDeviceSignIn, type DeviceFlow, type OnConnected, type DeviceSignInState } from "./DeviceSignIn.js";
 
 /** ChatGPT-subscription (Codex) device login, on the shared DeviceSignIn flow. */
 
@@ -12,7 +12,7 @@ const CODEX_FLOW: DeviceFlow = {
   },
 };
 
-export function useChatGptSignIn(onConnected?: () => void): ChatGptSignInState {
+export function useChatGptSignIn(onConnected?: OnConnected): ChatGptSignInState {
   return useDeviceSignIn(CODEX_FLOW, onConnected);
 }
 

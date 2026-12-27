@@ -1,7 +1,10 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { connectionFor, describeFailure, completeText } from "./byok-connection.js";
+import { presetOf } from "@amenophis1er/byok";
+import { CONNECTION_OPTIONS, connectionBaseUrl } from "@vonzio/shared";
+import { modelPreferences } from "../lib/default-model.js";
+import { assertTargetAllowed, connectionFor, describeFailure, completeText, fallbackModel, isPrivateEndpointAllowed, isModelServerAllowed, openAiRoot } from "./byok-connection.js";
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 
 describe("connectionFor", () => {
   it("maps each stored provider to a byok connection", () => {
@@ -25,6 +28,42 @@ describe("connectionFor", () => {
 
   it("returns null without a secret", () => {
     expect(connectionFor({ provider: "ollama", api_key: null })).toBeNull();
+  });
+});
+
+describe("providers of the connection list", () => {
+  const listed = CONNECTION_OPTIONS.filter((o) => o.baseUrl);
+  it.each(listed.map((o) => [o.id, o] as const))("%s has byok's address and protocol", (id, option) => {
+    const url = connectionBaseUrl(option, { account_id: "acc", gateway_id: "gw" })!;
+    const preset = presetOf(url)?.preset;
+    expect(preset?.id).toBe(id);
+    expect(openAiRoot(url)).toMatchObject({ baseUrl: url, ...(preset!.protocol ? { protocol: preset!.protocol } : {}) });
+  });
+
+  it("keeps OpenAI on Chat Completions, and other servers on /v1", () => {
+    expect(openAiRoot(null)).toEqual({ baseUrl: "https://api.openai.com/v1" });
+    expect(openAiRoot("https://api.openai.com")).toEqual({ baseUrl: "https://api.openai.com/v1" });
+    expect(openAiRoot("http://192.168.1.20:11434")).toEqual({ baseUrl: "http://192.168.1.20:11434/v1" });
+    // Saved before the list existed, without /v1.
+    expect(openAiRoot("https://api.deepseek.com").baseUrl).toBe("https://api.deepseek.com/v1");
+  });
+});
+
+describe("model servers on private addresses", () => {
+  const key = { provider: "openai" as const, api_key: "none", base_url: "http://192.168.1.20:11434" };
+  it("are refused with what to do, unless allowed", async () => {
+    vi.stubEnv("MODEL_SERVER_ALLOWLIST", "");
+    await expect(assertTargetAllowed(connectionFor(key)!, key)).rejects.toThrow(/add 192\.168\.1\.20:11434 to MODEL_SERVER_ALLOWLIST/);
+    vi.stubEnv("MODEL_SERVER_ALLOWLIST", "other, 192.168.1.20:11434");
+    await expect(assertTargetAllowed(connectionFor(key)!, key)).resolves.toBeUndefined();
+  });
+
+  it("match on the whole host and port", () => {
+    const list = "a.lan,b.lan:80";
+    expect(isModelServerAllowed(new URL("http://a.lan:9999/v1"), list)).toBe(true);
+    expect(isModelServerAllowed(new URL("http://b.lan/v1"), list)).toBe(true);
+    expect(isModelServerAllowed(new URL("http://b.lan:81/v1"), list)).toBe(false);
+    expect(isModelServerAllowed(new URL("http://x.a.lan/v1"), list)).toBe(false);
   });
 });
 
@@ -72,5 +111,30 @@ describe("completeText", () => {
     await expect(
       completeText({ provider: "api_key", api_key: "k" }, "claude-haiku-4-5", { system: "", messages: [{ role: "user", content: "hi" }] }),
     ).rejects.toThrow(/401/);
+  });
+});
+
+describe("isPrivateEndpointAllowed", () => {
+  it("is for what the operator set or allowed", () => {
+    vi.stubEnv("MODEL_SERVER_ALLOWLIST", "box.lan:8000");
+    expect(isPrivateEndpointAllowed("box.lan:8000")).toBe(true);
+    expect(isPrivateEndpointAllowed("box.lan:5432")).toBe(false);
+    expect(isPrivateEndpointAllowed("ollama.com:443")).toBe(true);
+    vi.unstubAllEnvs();
+  });
+});
+
+describe("fallbackModel", () => {
+  it.each([
+    [{ provider: "ollama" }, "kimi-k3"],
+    [{ provider: "openai" }, "openai's"],
+    [{ provider: "openai", base_url: "https://api.openai.com" }, "openai's"],
+    [{ provider: "openai", base_url: "http://192.168.1.20:11434" }, null],
+  ])("%j", (key, expected) => {
+    expect(fallbackModel(key)).toBe(expected === "openai's" ? modelPreferences("openai")[0] : expected);
+  });
+
+  it("is the provider's own suggestion for one byok knows", () => {
+    expect(fallbackModel({ provider: "openai", base_url: "https://api.deepseek.com/v1" })).toBe(openAiRoot("https://api.deepseek.com/v1").defaultModel);
   });
 });

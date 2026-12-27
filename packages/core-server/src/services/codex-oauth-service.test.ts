@@ -105,7 +105,7 @@ describe("exchangeAuthCode / refreshTokens", () => {
     stubFetch(200, { access_token: fakeJwt("a", 2_000_000_000) });
     expect((await refreshTokens("rt1")).refreshToken).toBe("rt1");
     stubFetch(401, { error: "invalid_grant" });
-    await expect(refreshTokens("rt1")).rejects.toThrow(/401/);
+    await expect(refreshTokens("rt1")).rejects.toThrow(/sign in again/);
   });
 });
 

@@ -16,6 +16,7 @@
  */
 import type http from "node:http";
 import type { AnthropicRequest } from "./translate.js";
+import { ollamaAuth } from "./ollama-device-key.js";
 import { frame, newMessageId } from "./sse.js";
 
 export const SEARCH_STATUS_PATH = "/internal/web-search";
@@ -80,10 +81,14 @@ export async function runSearch(backend: SearchBackend, credential: string, q: S
   const query = q.allowedDomains.length
     ? `${q.query} ${q.allowedDomains.map((d) => `site:${d}`).join(" OR ")}`
     : q.query;
-  const headers: Record<string, string> = { authorization: `Bearer ${credential}`, accept: "application/json" };
+  const url = new URL(backend.url);
+  const headers: Record<string, string> = {
+    ...(backend.kind === "ollama" ? await ollamaAuth(credential, "POST", url) : { authorization: `Bearer ${credential}` }),
+    accept: "application/json",
+  };
   const signal = AbortSignal.timeout(SEARCH_TIMEOUT_MS);
   const res = backend.kind === "ollama"
-    ? await fetch(backend.url, {
+    ? await fetch(url.href, {
         method: "POST", signal,
         headers: { ...headers, "content-type": "application/json" },
         body: JSON.stringify({ query, max_results: 10 }),
