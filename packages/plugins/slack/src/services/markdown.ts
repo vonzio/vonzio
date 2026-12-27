@@ -18,7 +18,7 @@ const TABLE_RULE = /^\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?$/;
 const BROADCAST = /<!(?=(?:channel|here|everyone|subteam)\b)/g;
 
 /** What ends a table without a blank line: its rows need no `|`. */
-const BLOCK_START = /^\s*(?:>|#{1,6}\s|[-*+]\s|\d+[.)]\s|`{3}|~{3}|<|(?:[-*_]\s*){3,}$)/;
+const BLOCK_START = /^\s*(?:>|#{1,6}\s|[-*+]\s|\d+[.)]\s|`{3}|~{3}|<(?:!--|\/?[a-z][\w-]*(?:[\s/>]|$))|(?:[-*_]\s*){3,}$)/i;
 
 interface Part {
   /** Repeated when the part is split: a table's header, a code block's opening. */
@@ -59,7 +59,7 @@ function parts(markdown: string): Part[] {
       endText();
       const head = [line, lines[++i]];
       const body: string[] = [];
-      const isRow = (l?: string) => l !== undefined && l.trim() !== "" && (l.includes("|") || !BLOCK_START.test(l));
+      const isRow = (l?: string) => l !== undefined && l.trim() !== "" && (/^\s*(?:>\s*)*\|/.test(l) || !BLOCK_START.test(l));
       while (isRow(lines[i + 1])) body.push(lines[++i]);
       found.push({ head, body, tail: [], rows: TABLE_ROWS - 1 });
     } else if (line.trim()) {

@@ -103,6 +103,8 @@ describe("splitMarkdown", () => {
     expect(out).toHaveLength(2);
     expect(out[1].startsWith("| h |\n|---|\nvalue")).toBe(true);
     expect(out[1].endsWith("value\n\n- after")).toBe(true);
+    expect(splitMarkdown(`| h |\n|---|\n${"<https://example.com>\n".repeat(100)}`)).toHaveLength(2);
+    expect(splitMarkdown(`| h |\n|---|\n${"| a |\n".repeat(120)}- \`a | b\``)[1].endsWith("| a |\n\n- `a | b`")).toBe(true);
   });
 
   it("knows a code block from code inside a line", () => {
