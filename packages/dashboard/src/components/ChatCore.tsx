@@ -12,6 +12,7 @@ import mermaid from "mermaid";
 import { CodeBlock } from "./CodeBlock.js";
 import { mathOf } from "./Math.js";
 import { MATH_OPTIONS, normalizeMath } from "../lib/math.js";
+import { openEmphasis, rehypePreviewToken, stripPreviewToken } from "../lib/preview-token.js";
 import { parseWebResults, siteOf } from "../lib/web-search.js";
 
 mermaid.initialize({ startOnLoad: false, theme: "neutral", securityLevel: "strict", suppressErrorRendering: true });
@@ -114,19 +115,13 @@ export function extractCitations(content: string): { text: string; citations: Kn
 export function linkifyText(text: string): string {
   return text.replace(
     /(```[\s\S]*?```)|(\[[^\]]*\]\([^)]*\))|(`[^`]*`)|(<https?:\/\/[^>]+>)|(https?:\/\/[^\s)>\]*`]+)/g,
-    (match, _fenced, _mdLink, _code, _autolink, bareUrl) =>
-      bareUrl ? `[${bareUrl}](${bareUrl})` : match,
+    (match, _fenced, _mdLink, _code, _autolink, bareUrl: string | undefined, offset: number) => {
+      if (!bareUrl) return match;
+      // What ends a sentence, or an emphasis opened before, is not part of the URL.
+      const url = bareUrl.replace(new RegExp(`[.,;:!?'"${openEmphasis(text.slice(0, offset))}]+$`), "");
+      return `[${stripPreviewToken(url)}](${url})${bareUrl.slice(url.length)}`;
+    },
   );
-}
-
-/**
- * Drop the `_pvt` preview token from a link's visible text. The server signs
- * preview URLs in agent output so they open without a session cookie; the
- * token belongs in the href, not in the transcript.
- */
-export function stripPreviewToken(text: string): string {
-  return text.replace(/([?&])_pvt=[^&#\s]*(&?)/g, (_m, sep: string, amp: string) =>
-    sep === "?" ? (amp ? "?" : "") : amp ? "&" : "");
 }
 
 function stripPreviewTokenChildren(children: React.ReactNode): React.ReactNode {
@@ -308,7 +303,7 @@ export function MarkdownContent({ content, isStreaming }: { content: string; isS
   return (
     <ReactMarkdown
       remarkPlugins={[remarkGfm, [remarkMath, MATH_OPTIONS]]}
-      rehypePlugins={[rehypeRaw]}
+      rehypePlugins={[rehypeRaw, rehypePreviewToken]}
       components={{
         a: ({ href, children, ...props }) => (
           <a

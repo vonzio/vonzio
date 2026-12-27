@@ -135,6 +135,13 @@ All notable changes to vonzio OSS core are recorded here. Releases are cut as
 
 ### Fixed
 
+- **Links to your apps work whatever is around them.** In bold or written as
+  code, a preview link broke, and took the text after it along. One written as
+  code is now a link you can click.
+- **Images agents put in a chat show up** when previews have their own domain.
+- **The last answer no longer shows twice** when you open a chat again and it
+  has a preview link in it.
+- **New Claude connections start on Opus 5.6** instead of 5.5.
 - **Answers no longer show up in another chat.** Switching chats while one was
   still loading added its answers, without their questions, to the chat you
   switched to. They were only displayed there, never saved.

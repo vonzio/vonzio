@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import type { FastifyReply } from "fastify";
-import { buildCsp, serveDashboardIndex, previewFrameSrc, NONCE_PLACEHOLDER } from "./dashboard-csp.js";
+import { buildCsp, buildBaselineCsp, serveDashboardIndex, previewSources, NONCE_PLACEHOLDER } from "./dashboard-csp.js";
 
 function mockReply() {
   const headers: Record<string, string> = {};
@@ -37,23 +37,32 @@ describe("buildCsp", () => {
     expect(csp).toContain("frame-ancestors 'none'");
     expect(csp).toContain("object-src 'none'");
     expect(csp).toContain("base-uri 'self'");
+    expect(csp).toContain("form-action 'self'");
     expect(csp).toContain("font-src 'self' https://fonts.gstatic.com");
     expect(csp).toContain("https://fonts.googleapis.com");
   });
 
   it("frame-src defaults to 'self' but admits preview subdomains when given", () => {
     expect(buildCsp("x")).toContain("frame-src 'self'");
-    const csp = buildCsp("x", previewFrameSrc("vonz.localhost"));
+    const csp = buildCsp("x", previewSources("vonz.localhost"));
     expect(csp).toContain("frame-src 'self' http://*.vonz.localhost https://*.vonz.localhost");
+  });
+
+  it("img-src admits this install's previews when given, and no other site", () => {
+    expect(buildCsp("x")).toContain("img-src 'self' data: blob:;");
+    const previews = previewSources("vonz.localhost");
+    for (const csp of [buildCsp("x", previews, previews), buildBaselineCsp(previews, previews)]) {
+      expect(csp).toContain("img-src 'self' http://*.vonz.localhost https://*.vonz.localhost data: blob:;");
+    }
   });
 });
 
-describe("previewFrameSrc", () => {
+describe("previewSources", () => {
   it("is 'self' when no preview domain (path mode / unset)", () => {
-    expect(previewFrameSrc()).toBe("'self'");
+    expect(previewSources()).toBe("'self'");
   });
   it("adds both schemes of the wildcard preview domain", () => {
-    expect(previewFrameSrc("app.vonz.io")).toBe("'self' http://*.app.vonz.io https://*.app.vonz.io");
+    expect(previewSources("app.vonz.io")).toBe("'self' http://*.app.vonz.io https://*.app.vonz.io");
   });
 });
 
