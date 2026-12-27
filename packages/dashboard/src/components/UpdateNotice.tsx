@@ -7,20 +7,21 @@ import { watchForUpdate } from "@/lib/update-check.js";
 export function UpdateNotice() {
   const [updated, setUpdated] = useState(false);
   useEffect(() => watchForUpdate({
-    loaded: (window as { __VONZIO_VERSION?: string }).__VONZIO_VERSION,
+    loaded: () => (window as { __VONZIO_VERSION?: string }).__VONZIO_VERSION,
     fetchVersion: () => fetchHealth().then((h) => h.version),
     onUpdate: () => setUpdated(true),
   }), []);
 
   return (
-    <div role="status" style={{ display: "contents" }}>
+    <>
+      <span role="status" className="sr-only">{updated ? "vonzio was updated. Reload the page to use the new version." : ""}</span>
       {updated && (
-        <button type="button" className="vz-topbar__update" onClick={() => window.location.reload()}>
+        <button type="button" className="vz-topbar__update" aria-label="vonzio was updated. Reload" onClick={() => window.location.reload()}>
           <RotateCw size={13} aria-hidden="true" />
           <span className="vz-topbar__update-text">vonzio was updated ·</span>
           <strong>Reload</strong>
         </button>
       )}
-    </div>
+    </>
   );
 }

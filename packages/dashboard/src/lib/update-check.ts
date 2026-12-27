@@ -8,17 +8,17 @@ const CHECK_EVERY_MS = 5 * 60_000;
 
 /**
  * Calls `onUpdate` once, when `fetchVersion` answers another version than
- * `loaded` (or than its own first answer, when that isn't known). Returns stop.
+ * `loaded` (or than its own first answer, while that isn't known). Returns stop.
  */
 export function watchForUpdate(opts: {
-  loaded: string | undefined;
+  loaded: () => string | undefined;
   fetchVersion: () => Promise<string | undefined>;
   onUpdate: () => void;
   win?: Window;
 }): () => void {
   const win = opts.win ?? window;
   const doc = win.document;
-  let loaded = opts.loaded;
+  let loaded = opts.loaded();
   let stopped = false;
 
   const check = async () => {
@@ -26,7 +26,7 @@ export function watchForUpdate(opts: {
     // While the server restarts it answers nothing, or a proxy's error page.
     const version = await opts.fetchVersion().catch(() => undefined);
     if (stopped || !version) return;
-    loaded ??= version;
+    loaded ??= opts.loaded() ?? version;
     if (version === loaded) return;
     stop();
     opts.onUpdate();
@@ -43,5 +43,6 @@ export function watchForUpdate(opts: {
   doc.addEventListener("visibilitychange", check);
   win.addEventListener("online", check);
   win.addEventListener(CONNECTED_EVENT, check);
+  if (!loaded) void check();
   return stop;
 }

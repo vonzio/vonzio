@@ -1,21 +1,22 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CONNECTED_EVENT, watchForUpdate } from "./update-check.js";
 
-function setup(loaded: string | undefined) {
+function setup(loaded: string | undefined, down = false) {
   const document = Object.assign(new EventTarget(), { hidden: false });
   const win = Object.assign(new EventTarget(), { document });
-  const server: { version: string | undefined; down: boolean } = { version: "1.0.0", down: false };
+  const page = { loaded };
+  const server: { version: string | undefined; down: boolean } = { version: "1.0.0", down };
   const fetchVersion = vi.fn(async () => {
     if (server.down) throw new Error("502");
     return server.version;
   });
   const onUpdate = vi.fn();
-  const stop = watchForUpdate({ loaded, fetchVersion, onUpdate, win: win as unknown as Window });
+  const stop = watchForUpdate({ loaded: () => page.loaded, fetchVersion, onUpdate, win: win as unknown as Window });
   const fire = async (target: EventTarget, name: string) => {
     target.dispatchEvent(new Event(name));
     await vi.advanceTimersByTimeAsync(0);
   };
-  return { document, win, server, fetchVersion, onUpdate, stop, fire };
+  return { page, document, win, server, fetchVersion, onUpdate, stop, fire };
 }
 
 describe("watchForUpdate", () => {
@@ -51,6 +52,22 @@ describe("watchForUpdate", () => {
     t.document.hidden = false;
     await t.fire(t.document, "visibilitychange");
     expect(t.onUpdate).toHaveBeenCalledTimes(1);
+  });
+
+  it("copes with a page that learns its own version late, or never", async () => {
+    const late = setup(undefined, true);
+    await vi.advanceTimersByTimeAsync(0);
+    late.page.loaded = "1.0.0";
+    late.server.down = false;
+    late.server.version = "1.1.0";
+    await late.fire(late.win, CONNECTED_EVENT);
+    expect(late.onUpdate).toHaveBeenCalledTimes(1);
+
+    const never = setup(undefined);
+    await vi.advanceTimersByTimeAsync(0);
+    never.server.version = "1.1.0";
+    await never.fire(never.win, CONNECTED_EVENT);
+    expect(never.onUpdate).toHaveBeenCalledTimes(1);
   });
 
   it("notices without a chat open, and stops when told to", async () => {
