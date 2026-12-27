@@ -17,6 +17,9 @@ const TABLE_RULE = /^\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?$/;
 /** `<!channel>` and the like would notify everyone, from a text the agent may only be quoting. */
 const BROADCAST = /<!(?=(?:channel|here|everyone|subteam)\b)/g;
 
+/** What ends a table without a blank line: its rows need no `|`. */
+const BLOCK_START = /^\s*(?:>|#{1,6}\s|[-*+]\s|\d+[.)]\s|`{3}|~{3}|<|(?:[-*_]\s*){3,}$)/;
+
 interface Part {
   /** Repeated when the part is split: a table's header, a code block's opening. */
   head: string[];
@@ -25,6 +28,8 @@ interface Part {
   /** Rows per message, for a table. */
   rows: number;
 }
+
+const quiet = (text: string) => text.replace(BROADCAST, "<\u200b!");
 
 /** A table without the line that makes it one: its rows as lines of text. */
 function asLines({ head, body, tail, rows }: Part): string[] {
@@ -54,7 +59,8 @@ function parts(markdown: string): Part[] {
       endText();
       const head = [line, lines[++i]];
       const body: string[] = [];
-      while (lines[i + 1]?.includes("|")) body.push(lines[++i]);
+      const isRow = (l?: string) => l !== undefined && l.trim() !== "" && (l.includes("|") || !BLOCK_START.test(l));
+      while (isRow(lines[i + 1])) body.push(lines[++i]);
       found.push({ head, body, tail: [], rows: TABLE_ROWS - 1 });
     } else if (line.trim()) {
       text.push(line);
@@ -132,7 +138,8 @@ export function splitMarkdown(markdown: string, limit = MARKDOWN_LIMIT): string[
 function toText(markdown: string): string {
   const found = parts(markdown);
   const plain = found.some((p) => Number.isFinite(p.rows)) ? found.map((p) => asLines(p).join("\n")).join("\n\n") : markdown;
-  return slackifyMarkdown(plain).trim();
+  // Once more: it makes `<!channel|x>` of `[x](!channel)`.
+  return quiet(slackifyMarkdown(plain).trim());
 }
 
 /** Converting made it longer, so it is cut once more, between lines where it can. */
@@ -157,12 +164,14 @@ export async function sendMarkdown(
 ): Promise<void> {
   // A preview card per source link would bury the answer.
   const base = { ...to, unfurl_links: false, unfurl_media: false };
-  for (const message of splitMarkdown(markdown.replace(BROADCAST, "<\u200b!"))) {
+  for (const message of splitMarkdown(quiet(markdown))) {
+    // Only for notifications and screen readers here: the block has it all.
+    const [summary = "", more] = cutText(toText(message));
     let posted: string | undefined;
     try {
       posted = (await slack.sendMessage(botToken, {
         ...base,
-        text: toText(message),
+        text: more ? `${summary}…` : summary,
         blocks: [{ type: "markdown", text: message }],
       })).ts;
     } catch (err) {

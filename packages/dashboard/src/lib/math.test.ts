@@ -49,6 +49,8 @@ describe("normalizeMath", () => {
     same("    echo $$");
     same("- item\n\n        $x$");
     same("Don`t.\n\n```sh\necho `id`\necho $x$\n```");
+    same("<https://example.com/$x$> and <https://example.com/$$>");
+    same("$5\\\n+10$");
     same("[file](https://example.com/$x$(draft)) and ![p](a$x$b)");
     same("Like so:\n\n    $$x$$\n\n    \\(y\\)\n");
     expect(normalizeMath("1. Item\n\n    \\(x\\)")).toBe("1. Item\n\n    $$x$$");
@@ -67,6 +69,13 @@ describe("normalizeMath", () => {
   it("keeps a formula's own dollar signs apart from its delimiters", () => {
     expect(normalizeMath("It is \\(5\\$\\).")).toBe("It is $$ 5\\$ $$.");
     expect(normalizeMath("It costs $\\(x + 1\\)$ now")).toBe("It costs \\$$$x + 1$$\\$ now");
+    expect(normalizeMath("It costs \\$\\(x\\), or \\$$y$")).toBe("It costs \\$$$x$$, or \\$$$y$$");
+    expect(normalizeMath("\\(f\\)\\((x)\\)$y$")).toBe("$$f$$\u200b$$(x)$$\u200b$$y$$");
+  });
+
+  it("keeps a formula's own > in a quote", () => {
+    expect(normalizeMath("> It is \\(>0\\).")).toBe("> It is $$>0$$.");
+    expect(normalizeMath("> \\[\n> x\n> > 0\n> \\]")).toBe("> $$\n> x\n> > 0\n> $$");
   });
 
   it("doesn't let an unclosed $$ take the rest of the answer", () => {

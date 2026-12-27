@@ -23,7 +23,8 @@ function untouchable(markdown: string): Array<[number, number]> {
     const start = node.position?.start.offset;
     const end = node.position?.end.offset;
     if (node.type === "code" || node.type === "inlineCode" || node.type === "definition" || node.type === "image") add(start, end);
-    if (node.type === "link") add(node.children.at(-1)?.position?.end.offset ?? start, end);
+    // Of `[text](address)` only what follows the text; of `<address>` all of it.
+    if (node.type === "link") add(start !== undefined && markdown[start] !== "[" ? start : (node.children.at(-1)?.position?.end.offset ?? start), end);
     if ("children" in node) for (const child of node.children) nodes.push(child);
   }
   return ranges.sort((a, b) => a[0] - b[0]);
@@ -63,6 +64,8 @@ export function normalizeMath(source: string): string {
   let lineStart = 0;
   /** Where the last formula in a line ended: a `$` right after it would join its `$$`. */
   let mathEnd = -1;
+  /** Where the last backslash escape ended. */
+  let escapedTo = -1;
   const replace = (from: number, to: number, by: string) => {
     out += text.slice(copied, from) + by;
     copied = to;
@@ -76,16 +79,19 @@ export function normalizeMath(source: string): string {
     const alone = canStandAlone
       && /^[ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+)?$/.test(before)
       && (next >= text.length || text[next] === "\n");
-    const quoted = /^[ \t]*>/.test(text.slice(lineStart, lineStart + 100));
-    const lines = tex.split("\n").map((l) => (quoted ? l.replace(/^[ \t>]+/, "") : l).trim()).filter(Boolean);
+    // Only the marks of the quote it is in: `>` may also be part of the formula.
+    const depth = (/^(?:[ \t]*>)*/.exec(text.slice(lineStart, Math.min(from, lineStart + 100)))?.[0].match(/>/g) ?? []).length;
+    const marks = new RegExp(`^(?:[ \\t]*>){0,${depth}}`);
+    const lines = tex.split("\n").map((l, i) => (i ? l.replace(marks, "") : l).trim()).filter(Boolean);
     if (alone) {
       // The following lines stay in the same quote or list item.
       replace(from, to, ["$$", ...lines, "$$"].join(`\n${before.replace(/[^\s>]/g, " ")}`));
     } else {
       const body = lines.join(" ");
       const pad = body.startsWith("$") || body.endsWith("$") ? " " : "";
-      if (text[from - 1] === "$" && copied < from) replace(from - 1, from, "\\$");
-      replace(from, to, `$$${pad}${body}${pad}$$`);
+      if (text[from - 1] === "$" && copied < from && escapedTo !== from) replace(from - 1, from, "\\$");
+      // Two formulas that touch would share one `$$$$`.
+      replace(from, to, `${mathEnd === from ? "\u200b" : ""}$$${pad}${body}${pad}$$`);
       mathEnd = to;
     }
     if (tex.includes("\n")) lineStart = text.lastIndexOf("\n", to - 1) + 1;
@@ -109,10 +115,11 @@ export function normalizeMath(source: string): string {
           // Never closed, or not yet: as text, it can't swallow the rest of the answer.
           if (c === "$") replace(i, i + 2, "\\$\\$");
           i += next === "\n" ? 1 : 2;
+          if (c === "\\") escapedTo = i;
         }
       } else if (c === "$") {
         let close = i + 1;
-        while (close < end && text[close] !== "$" && text[close] !== "\n") close += text[close] === "\\" ? 2 : 1;
+        while (close < end && text[close] !== "$" && text[close] !== "\n") close += text[close] === "\\" && text[close + 1] !== "\n" ? 2 : 1;
         const tex = text.slice(i + 1, close);
         if (
           close < end && text[close] === "$" && tex && !/^\s|\s$|\\[([]/.test(tex)

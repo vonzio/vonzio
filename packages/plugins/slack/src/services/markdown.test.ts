@@ -85,10 +85,26 @@ describe("a text Slack takes in its older format", () => {
 it("doesn't let a quoted <!channel> notify everyone", async () => {
   const { posted, slack } = fakeSlack();
   await sendMarkdown(slack, "t", to, "They wrote <!channel> and <!subteam^S1>. <!-- note -->");
-  expect(JSON.stringify(posted)).not.toMatch(/<!(channel|subteam)/);
+  await sendMarkdown(slack, "t", to, "[click](!channel) ![](!here) [team](!subteam^S1)");
+  expect(JSON.stringify(posted)).not.toMatch(/<!(channel|here|subteam)/);
+});
+
+it("shortens the text beside a block, which has the whole answer", async () => {
+  const { posted, slack } = fakeSlack();
+  await sendMarkdown(slack, "t", to, "&".repeat(9_000));
+  expect(posted).toHaveLength(1);
+  expect(posted[0].text.length).toBeLessThanOrEqual(4_000);
+  expect(JSON.stringify(posted[0].blocks)).toContain("&".repeat(9_000));
 });
 
 describe("splitMarkdown", () => {
+  it("counts rows written without a |, up to the next block", () => {
+    const out = splitMarkdown(`| h |\n|---|\n${"value\n".repeat(150)}- after`);
+    expect(out).toHaveLength(2);
+    expect(out[1].startsWith("| h |\n|---|\nvalue")).toBe(true);
+    expect(out[1].endsWith("value\n\n- after")).toBe(true);
+  });
+
   it("knows a code block from code inside a line", () => {
     const text = `\`\`\`foo\`\`\` is code\n\n${"word ".repeat(3_000)}`;
     expect(splitMarkdown(text).join("").match(/```/g)).toHaveLength(2);
