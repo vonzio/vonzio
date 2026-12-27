@@ -33,8 +33,12 @@ describe("reload draft", () => {
   it("doesn't come back after a visit to another site", () => {
     const { load, store } = browser();
     load("/w", "navigate").draft.save("old", { persisted: false });
-    expect(load("/w", "navigate").draft.read()).toBe("");
+    // Back on another page of vonzio, then over to that one, and a reload there.
+    const { win, draft } = load("/settings", "navigate");
     expect(store.size).toBe(0);
+    win.location.pathname = "/w";
+    draft.save("", { persisted: false });
+    expect(load("/w", "reload").draft.read()).toBe("");
   });
 
   it("isn't saved when the page is kept for the Back button, or is empty", () => {

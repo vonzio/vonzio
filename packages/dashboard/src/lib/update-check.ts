@@ -18,7 +18,8 @@ export function watchForUpdate(opts: {
 }): () => void {
   const win = opts.win ?? window;
   const doc = win.document;
-  let loaded = opts.loaded();
+  /** The first answer, for while the page's own version isn't known. */
+  let first: string | undefined;
   let stopped = false;
 
   const check = async () => {
@@ -26,8 +27,8 @@ export function watchForUpdate(opts: {
     // While the server restarts it answers nothing, or a proxy's error page.
     const version = await opts.fetchVersion().catch(() => undefined);
     if (stopped || !version) return;
-    loaded ??= opts.loaded() ?? version;
-    if (version === loaded) return;
+    first ??= version;
+    if (version === (opts.loaded() ?? first)) return;
     stop();
     opts.onUpdate();
   };
@@ -43,6 +44,6 @@ export function watchForUpdate(opts: {
   doc.addEventListener("visibilitychange", check);
   win.addEventListener("online", check);
   win.addEventListener(CONNECTED_EVENT, check);
-  if (!loaded) void check();
+  if (!opts.loaded()) void check();
   return stop;
 }

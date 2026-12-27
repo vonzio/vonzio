@@ -63,6 +63,13 @@ describe("watchForUpdate", () => {
     await late.fire(late.win, CONNECTED_EVENT);
     expect(late.onUpdate).toHaveBeenCalledTimes(1);
 
+    const later = setup(undefined);
+    later.server.version = "1.1.0";
+    await later.fire(later.win, CONNECTED_EVENT);
+    later.page.loaded = "1.0.0";
+    await later.fire(later.win, CONNECTED_EVENT);
+    expect(later.onUpdate).toHaveBeenCalledTimes(1);
+
     const never = setup(undefined);
     await vi.advanceTimersByTimeAsync(0);
     never.server.version = "1.1.0";
