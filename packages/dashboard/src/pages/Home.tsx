@@ -9,6 +9,7 @@
  */
 import { agentLabel } from "../lib/agent-name.js";
 import { useState, type ReactNode } from "react";
+import { readReloadDraft, useReloadDraft } from "@/hooks/useReloadDraft.js";
 import { useNavigate } from "react-router-dom";
 import { Bot, Sparkles, Send, Clock, Wrench, ArrowRight, Pin } from "lucide-react";
 import { useApi } from "../hooks/useApi.js";
@@ -31,7 +32,8 @@ export interface HomeHandoff {
 
 export function Home() {
   const navigate = useNavigate();
-  const [prompt, setPrompt] = useState("");
+  const [prompt, setPrompt] = useState(readReloadDraft);
+  useReloadDraft(prompt);
   const { data: profiles } = useApi<ProfileSummary[]>(() => fetchProfiles());
   const { data: workspaces } = useApi<WorkspaceListResponse>(() => fetchWorkspaces());
 

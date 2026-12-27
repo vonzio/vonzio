@@ -790,13 +790,14 @@ export function approveDeviceCode(userCode: string): Promise<{ status: string; c
 
 export interface HealthStatus {
   status: string;
+  version?: string;
   pool: PoolStatus;
   sessions: number;
   connections: number;
 }
 
 export function fetchHealth(): Promise<HealthStatus> {
-  return fetch("/health", { credentials: "include" }).then((r) => r.json());
+  return fetch("/health", { credentials: "include", cache: "no-store" }).then((r) => r.json());
 }
 
 export async function generateWorkspaceTitle(workspaceId: string): Promise<{ name: string }> {

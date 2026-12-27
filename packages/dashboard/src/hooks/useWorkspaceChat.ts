@@ -1,3 +1,4 @@
+import { CONNECTED_EVENT } from "../lib/update-check.js";
 import { useState, useRef, useEffect, useCallback } from "react";
 import { type ChatMessage, nextId } from "../components/ChatCore.js";
 import { parseAskUserInput, type Question } from "../lib/questions.js";
@@ -597,6 +598,7 @@ export function useWorkspaceChat({ sessionId, profileId, onContainerIdChange, on
     ws.onopen = () => {
       reconnectDelayRef.current = 1000;
       setConnected(true);
+      window.dispatchEvent(new Event(CONNECTED_EVENT));
       if (currentSessionIdRef.current) {
         ws.send(JSON.stringify({
           type: "session.resume",
