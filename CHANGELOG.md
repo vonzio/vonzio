@@ -146,7 +146,8 @@ All notable changes to vonzio OSS core are recorded here. Releases are cut as
 
 - **A Telegram bot no longer tells its pairing code.** Until its owner had
   linked it, your own bot answered anyone who wrote to it with the code, which
-  let them link it to themselves. Bots already linked were not affected.
+  let them link it to themselves. Bots already linked were not affected. A call
+  to Telegram that fails no longer puts the bot's token in the server's log.
 - **A new Git connection is used by your agents.** Deleting one left it on the
   agents that used it, which then had no access and ignored the new one. They
   now let go of it, and those already in that state are repaired. An agent left

@@ -152,7 +152,7 @@ export class TelegramService {
     // Request the audited surface's max response size (5 MiB). Routing through
     // ctx.http caps downloads — attachments larger than this are rejected (a
     // v1 limitation of the audited path; raw fetch was unbounded).
-    const res = await this.http.fetch(`${this.base}/file/bot${botToken}/${filePath}`, {
+    const res = await this.fetch(botToken, `${this.base}/file/bot${botToken}/${filePath}`, {
       maxResponseBytes: 5 * 1024 * 1024,
     });
     if (!res.ok) {
@@ -202,7 +202,7 @@ export class TelegramService {
     if (opts?.caption) form.append("caption", opts.caption);
     if (opts?.parse_mode) form.append("parse_mode", opts.parse_mode);
 
-    const res = await this.http.fetch(`${this.base}/bot${botToken}/sendDocument`, {
+    const res = await this.fetch(botToken, `${this.base}/bot${botToken}/sendDocument`, {
       method: "POST",
       body: form,
     });
@@ -212,12 +212,22 @@ export class TelegramService {
     }
   }
 
+  /** The token is part of the address, which a failed call puts in its error. */
+  private async fetch(botToken: string, ...args: Parameters<PluginHttp["fetch"]>) {
+    try {
+      return await this.http.fetch(...args);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      throw new Error(message.replaceAll(botToken, "<token>"));
+    }
+  }
+
   private async call<T = unknown>(
     botToken: string,
     method: string,
     body: Record<string, unknown>,
   ): Promise<T> {
-    const res = await this.http.fetch(`${this.base}/bot${botToken}/${method}`, {
+    const res = await this.fetch(botToken, `${this.base}/bot${botToken}/${method}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),

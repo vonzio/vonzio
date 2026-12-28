@@ -737,10 +737,11 @@ function registerWebhookRoute(server: FastifyInstance, opts: TelegramEventsRoute
   }
 
   // Telegram sends the photos of an album, or two quick messages, at the same
-  // time: the first one starts the session, the others must find it.
+  // time. Which session each belongs to is settled one by one, in the order
+  // they came: the first may start it, or end it, and the next must see that.
   const lastInChat = new Map<string, Promise<unknown>>();
-  function inOrder<T>(cfg: TelegramConfig, msg: TelegramMessage, run: () => Promise<T>): Promise<T> {
-    const key = `${cfg.bot_user_id}:${msg.chat.id}`;
+  function inOrder<T>(cfg: TelegramConfig, chatId: number, run: () => Promise<T>): Promise<T> {
+    const key = `${cfg.bot_user_id}:${chatId}`;
     const result = (lastInChat.get(key) ?? Promise.resolve()).then(run);
     const settled = result.catch(() => {}).then(() => {
       if (lastInChat.get(key) === settled) lastInChat.delete(key);
@@ -786,6 +787,20 @@ function registerWebhookRoute(server: FastifyInstance, opts: TelegramEventsRoute
       return;
     }
 
+    // Going on in a session can wait for its container to wake, so it is left
+    // out: /end and /new must not wait for that.
+    const goOn = await inOrder(cfg, msg.chat.id, () => routeMessage(integration, cfg, msg, text, hasAttachment));
+    await goOn?.();
+  }
+
+  /** Does what the message asks; returns what is left to do out of the chat's queue. */
+  async function routeMessage(
+    integration: { id: string; user_id: string; config: Record<string, unknown> },
+    cfg: TelegramConfig,
+    msg: TelegramMessage,
+    text: string,
+    hasAttachment: boolean,
+  ): Promise<(() => Promise<void>) | undefined> {
     // Download any photo/document up-front so both /new and plain-text
     // branches can attach them. Done before command dispatch so a captioned
     // /new starts a session with the image already attached.
@@ -855,14 +870,14 @@ function registerWebhookRoute(server: FastifyInstance, opts: TelegramEventsRoute
           // the active session. Otherwise `/new @typo` would end the user's
           // active session and then complain about the slug — they'd lose
           // their session for a typo.
-          await inOrder(cfg, msg, () => startNewSession(
+          await startNewSession(
             integration,
             cfg,
             msg,
             args,
             collected.attachments,
             { endActiveBeforeStart: true, awaitFirstMessageIfNoPrompt: true },
-          ));
+          );
           return;
         }
         case "/end": {
@@ -927,16 +942,13 @@ function registerWebhookRoute(server: FastifyInstance, opts: TelegramEventsRoute
     if (!text && collected.attachments.length === 0) return;
 
     // ---- Plain message → route to active session, or start one ----
-    const active = await inOrder(cfg, msg, async () => {
-      const found = await getActiveSession(integration, cfg, msg);
-      if (!found) {
-        await startNewSession(integration, cfg, msg, text, collected.attachments, {
-          plainMessage: true, awaitFirstMessageIfNoPrompt: true,
-        });
-      }
-      return found;
-    });
-    if (!active) return;
+    const active = await getActiveSession(integration, cfg, msg);
+    if (!active) {
+      await startNewSession(integration, cfg, msg, text, collected.attachments, {
+        plainMessage: true, awaitFirstMessageIfNoPrompt: true,
+      });
+      return;
+    }
 
     // Image with no caption: tell the agent what happened so it knows to
     // inspect the attachment rather than respond to an empty string.
@@ -950,7 +962,7 @@ function registerWebhookRoute(server: FastifyInstance, opts: TelegramEventsRoute
       quoteLine(msg),
       promptBody,
     ].filter(Boolean).join("\n\n");
-    await continueSession(integration, cfg, msg, active, promptText, collected.attachments);
+    return () => continueSession(integration, cfg, msg, active, promptText, collected.attachments);
   }
 
   async function handleCallbackQuery(
@@ -1118,6 +1130,12 @@ function registerWebhookRoute(server: FastifyInstance, opts: TelegramEventsRoute
       // chosen agent. We force the profile by id rather than round-tripping
       // a slug, so it works even if the user couldn't have typed the slug.
       const profileId = data.slice("agentnew:".length);
+      const syntheticMsg: TelegramMessage = { ...cq.message!, from: cq.from };
+      const started = inOrder(cfg, chatId, () => startNewSession(integration, cfg, syntheticMsg, "", [], {
+        endActiveBeforeStart: true,
+        awaitFirstMessageIfNoPrompt: true,
+        forceProfileId: profileId,
+      }));
       await telegramService.answerCallbackQuery(cfg.bot_token, cq.id, { text: "Starting…" });
       // Clear the keyboard so the picker can't be double-tapped (editing the
       // text in place is the only Bot API way our service exposes).
@@ -1126,18 +1144,13 @@ function registerWebhookRoute(server: FastifyInstance, opts: TelegramEventsRoute
         (cq.message?.text ?? "Available agents") + "\n\n✓ Starting a new session…",
         { reply_markup: { inline_keyboard: [] } },
       ).catch(() => {});
-      const syntheticMsg: TelegramMessage = { ...cq.message!, from: cq.from };
-      await startNewSession(integration, cfg, syntheticMsg, "", [], {
-        endActiveBeforeStart: true,
-        awaitFirstMessageIfNoPrompt: true,
-        forceProfileId: profileId,
-      });
+      await started;
       return;
     }
 
     if (data.startsWith("resume:")) {
       const sessionId = data.slice("resume:".length);
-      const restored = await resumeSession(integration, cfg, chatId, fromId, sessionId);
+      const restored = await inOrder(cfg, chatId, () => resumeSession(integration, cfg, chatId, fromId, sessionId));
       await telegramService.answerCallbackQuery(cfg.bot_token, cq.id, {
         text: restored ? "Session resumed" : "Session not found",
       });
