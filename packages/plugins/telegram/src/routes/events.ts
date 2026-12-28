@@ -214,6 +214,8 @@ interface TelegramCallbackQuery {
 // the same session. Every other turn is relayed once, when it is done, and
 // only when no dashboard is open on it.
 const liveAnswers = new Map<string, LiveAnswer>();
+/** The session each of them is for. */
+const answerSession = new WeakMap<LiveAnswer, string>();
 
 // Tasks that are over, so a late event or a slow submit doesn't bring one back.
 const endedTasks = new Set<string>();
@@ -736,7 +738,14 @@ function registerWebhookRoute(server: FastifyInstance, opts: TelegramEventsRoute
     );
     if (!updated) return "not_owner";
     // Nothing of the vonzio account this chat belonged to before: neither its
-    // open session, nor the answers of the others.
+    // open session, nor the answers of the others, even one being written.
+    const left = new Set((await sessionsHere(botUserId, chatId))
+      .filter((s) => s.user_id !== integration.user_id).map((s) => s.session_id));
+    for (const [taskId, answer] of liveAnswers) {
+      if (!left.has(answerSession.get(answer) ?? "")) continue;
+      liveAnswers.delete(taskId);
+      void answer.stop().catch(() => {});
+    }
     await db.delete(schema.telegramActiveSessions).where(and(
       eq(schema.telegramActiveSessions.bot_user_id, botUserId),
       eq(schema.telegramActiveSessions.chat_id, String(chatId)),
@@ -748,6 +757,28 @@ function registerWebhookRoute(server: FastifyInstance, opts: TelegramEventsRoute
       ne(schema.telegramSessions.user_id, integration.user_id),
     ));
     return null;
+  }
+
+  function sessionsHere(botUserId: string, chatId: number) {
+    return db.select({ session_id: schema.telegramSessions.session_id, user_id: schema.telegramSessions.user_id })
+      .from(schema.telegramSessions)
+      .where(and(
+        eq(schema.telegramSessions.bot_user_id, botUserId),
+        eq(schema.telegramSessions.chat_id, String(chatId)),
+      ));
+  }
+
+  type Row = { id: string; user_id: string; config: Record<string, unknown> };
+
+  /**
+   * Whose chat this is once its turn has come: on the shared bot it can move to
+   * another vonzio account while a message waits. Null when it is nobody's now.
+   */
+  async function rowNow(integration: Row, cfg: TelegramConfig, fromId: string): Promise<Row | null> {
+    if (!cfg.is_platform_owned) return integration;
+    const row = await findIntegrationByBotId(db, integrationService, cfg.bot_user_id, fromId, undefined);
+    if ((row?.config as TelegramConfig | undefined)?.owner_tg_user_id !== fromId) return null;
+    return row!.id === integration.id ? integration : row;
   }
 
   /** The shared bot's row that waits for this code, of another vonzio account. */
@@ -813,7 +844,15 @@ function registerWebhookRoute(server: FastifyInstance, opts: TelegramEventsRoute
 
     // Going on in a session can wait for its container to wake, so it is left
     // out: /end and /new must not wait for that.
-    const goOn = await inOrder(cfg, msg.chat.id, () => routeMessage(integration, cfg, msg, text, hasAttachment));
+    const goOn = await inOrder(cfg, msg.chat.id, async () => {
+      const now = await rowNow(integration, cfg, String(msg.from?.id));
+      if (!now) return;
+      if (now === integration) return routeMessage(integration, cfg, msg, text, hasAttachment);
+      const as = <T>(run: () => Promise<T>) => opts.runForPrincipal({ userId: now.user_id }, run);
+      const nowCfg = { ...(now.config as unknown as TelegramConfig), bot_token: cfg.bot_token };
+      const rest = await as(() => routeMessage(now, nowCfg, msg, text, hasAttachment));
+      return rest && (() => as(rest));
+    });
     await goOn?.();
   }
 
@@ -1170,19 +1209,28 @@ function registerWebhookRoute(server: FastifyInstance, opts: TelegramEventsRoute
       const say = (text: string) => telegramService.editMessageText(
         cfg.bot_token, chatId, messageId, text, { reply_markup: { inline_keyboard: [] } },
       ).catch(() => {});
-      await telegramService.answerCallbackQuery(cfg.bot_token, cq.id);
-      if (!code) {
-        await say("Nothing changed: this chat stays with your current vonzio account.");
-        return;
-      }
+      void telegramService.answerCallbackQuery(cfg.bot_token, cq.id).catch(() => {});
       await inOrder(cfg, chatId, async () => {
+        // Tapped twice, or on two such questions: the first one counted.
+        if (await rowNow(integration, cfg, fromId) !== integration) return;
+        if (!code) {
+          await say("Nothing changed: this chat stays with your current vonzio account.");
+          return;
+        }
         const next = await pendingRow(cfg, integration.user_id, code);
         if (!next || await claimBot(next, cfg.bot_user_id, code, fromId, chatId)) {
           await say("That link is no longer valid, so nothing changed. Get a new code in vonzio: Settings → Integrations → Telegram.");
           return;
         }
         // Same as Disconnect in the settings of the account it leaves.
-        await integrationService.delete(integration.id);
+        try {
+          await integrationService.delete(integration.id);
+        } catch (err) {
+          server.log.error({ err }, "Telegram switch: the old link could not be removed");
+          await integrationService.update(next.id, { config: next.config });
+          await say("The switch didn't work, so nothing changed. Try again in a moment.");
+          return;
+        }
         await say("Switched. This chat now belongs to the vonzio account whose link you opened. Send a message to start.");
       });
       return;
@@ -1194,11 +1242,14 @@ function registerWebhookRoute(server: FastifyInstance, opts: TelegramEventsRoute
       // a slug, so it works even if the user couldn't have typed the slug.
       const profileId = data.slice("agentnew:".length);
       const syntheticMsg: TelegramMessage = { ...cq.message!, from: cq.from };
-      const started = inOrder(cfg, chatId, () => startNewSession(integration, cfg, syntheticMsg, "", [], {
-        endActiveBeforeStart: true,
-        awaitFirstMessageIfNoPrompt: true,
-        forceProfileId: profileId,
-      }));
+      const started = inOrder(cfg, chatId, async () => {
+        if (await rowNow(integration, cfg, fromId) !== integration) return;
+        await startNewSession(integration, cfg, syntheticMsg, "", [], {
+          endActiveBeforeStart: true,
+          awaitFirstMessageIfNoPrompt: true,
+          forceProfileId: profileId,
+        });
+      });
       await telegramService.answerCallbackQuery(cfg.bot_token, cq.id, { text: "Starting…" });
       // Clear the keyboard so the picker can't be double-tapped (editing the
       // text in place is the only Bot API way our service exposes).
@@ -1213,7 +1264,8 @@ function registerWebhookRoute(server: FastifyInstance, opts: TelegramEventsRoute
 
     if (data.startsWith("resume:")) {
       const sessionId = data.slice("resume:".length);
-      const restored = await inOrder(cfg, chatId, () => resumeSession(integration, cfg, chatId, fromId, sessionId));
+      const restored = await inOrder(cfg, chatId, async () =>
+        await rowNow(integration, cfg, fromId) === integration && resumeSession(integration, cfg, chatId, fromId, sessionId));
       await telegramService.answerCallbackQuery(cfg.bot_token, cq.id, {
         text: restored ? "Session resumed" : "Session not found",
       });
@@ -1940,7 +1992,15 @@ function registerWebhookRoute(server: FastifyInstance, opts: TelegramEventsRoute
       const { task_id } = await submit();
       // It may be over already: a missing key fails at once.
       if (endedTasks.has(task_id)) await answer.stop();
-      else liveAnswers.set(task_id, answer);
+      else {
+        liveAnswers.set(task_id, answer);
+        answerSession.set(answer, sessionId);
+        // The chat may have moved to another vonzio account meanwhile.
+        if (cfg.is_platform_owned && !(await sessionsHere(cfg.bot_user_id, chatId)).some((s) => s.session_id === sessionId)) {
+          liveAnswers.delete(task_id);
+          await answer.stop();
+        }
+      }
     } catch (err) {
       server.log.error({ err, sessionId }, "Telegram turn could not start");
       await answer.stop(`⚠️ ${sanitizeTaskErrorForChat(err instanceof Error ? err.message : undefined)}`);

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createProfile, fetchConnections } from "../api/client.js";
 import { ThemeToggle } from "../components/ThemeToggle.js";
 import { ConnectionList } from "../components/connections/ConnectionList.js";
@@ -19,15 +19,16 @@ export function Onboarding({ onDone }: { onDone: () => void; ollamaEnabled?: boo
   const [skipping, setSkipping] = useState(false);
   const [error, setError] = useState("");
   // Looked up while the user checks the models, so that nobody waits for it.
+  const lookup = useRef<Promise<OnboardingStepReg | null> | null>(null);
   const [hint, setHint] = useState<OnboardingStepReg | null>(null);
-  const [showHint, setShowHint] = useState(false);
-  useEffect(() => {
-    if (!ready) return;
-    let gone = false;
-    void stepAfterSetup().then((step) => { if (!gone) setHint(step); });
-    return () => { gone = true; };
-  }, [ready]);
-  const Hint = showHint ? hint?.component : undefined;
+  const [leaving, setLeaving] = useState(false);
+  useEffect(() => { if (ready) lookup.current ??= stepAfterSetup(); }, [ready]);
+  const start = async () => {
+    setLeaving(true);
+    const step = await Promise.race([lookup.current, new Promise<null>((done) => { setTimeout(() => done(null), 3000); })]);
+    if (step) setHint(step); else onDone();
+  };
+  const Hint = hint?.component;
 
   // For someone who wants to look around first: an agent without a key. The
   // chat page then asks for a connection when one is needed.
@@ -66,7 +67,7 @@ export function Onboarding({ onDone }: { onDone: () => void; ollamaEnabled?: boo
             </p>
           </div>
           <ConnectionList onReady={(ok, busy) => { setReady(ok); setSaving(busy); }} />
-          {ready && <Button type="button" className="cx-setup__start" disabled={saving} onClick={() => (hint ? setShowHint(true) : onDone())}>Start chatting</Button>}
+          {ready && <Button type="button" className="cx-setup__start" disabled={saving || leaving} onClick={() => void start()}>Start chatting</Button>}
           {error && <p className="login-error" role="alert">{error}</p>}
           <p className="cx-setup__foot">You can add more or switch later in Settings.</p>
           {!ready && (

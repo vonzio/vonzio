@@ -32,6 +32,7 @@ describe.skipIf(!url)("Telegram chat, end to end", () => {
   let submitError: Error | null;
   let dashboards: Set<string>;
   let downloadMs = 0;
+  let failDelete = false;
   /** The rows of the shared bot; null for a bot of one's own. */
   let rows: Array<typeof integration> | null = null;
   let integration: { id: string; user_id: string; type: string; updated_at?: string; config: Record<string, unknown> };
@@ -65,6 +66,7 @@ describe.skipIf(!url)("Telegram chat, end to end", () => {
     submitError = null;
     dashboards = new Set();
     rows = null;
+    failDelete = false;
     sessions = new Map();
     expired = new Map();
     events = new EventEmitter();
@@ -105,7 +107,7 @@ describe.skipIf(!url)("Telegram chat, end to end", () => {
         listByUserAndType: async () => [structuredClone(integration)],
         get: async (id: string) => structuredClone(rows ? rows.find((x) => x.id === id) ?? null : integration),
         update: async (id: string, u: object) => Object.assign(rows ? rows.find((x) => x.id === id)! : integration, u),
-        delete: async (id: string) => { rows = rows!.filter((x) => x.id !== id); },
+        delete: async (id: string) => { if (failDelete) throw new Error("offline"); rows = rows!.filter((x) => x.id !== id); },
       },
       telegramService: new TelegramService(http as never),
       taskService: {
@@ -302,6 +304,54 @@ describe.skipIf(!url)("Telegram chat, end to end", () => {
       await press("Switch");
       await vi.waitFor(() => expect(texts().some((t) => t.startsWith("That link is no longer valid"))).toBe(true));
       expect(owners()).toEqual([["amen", String(CHAT)], ["new", "99"], ["third", undefined]]);
+    });
+
+    const offered = async (code: string) => {
+      const n = sent.length;
+      await say(`/start ${code}`);
+      await vi.waitFor(() => expect(sent.length).toBe(n + 1));
+    };
+
+    it("stops an answer being written for the old account", async () => {
+      const old = await turn(() => say("tell me a long story"));
+      events.emit("task:token", old.task_id, old.session_id, "Once upon");
+      await vi.waitFor(() => expect(texts()).toContain("Once upon"), { timeout: 4000 });
+      await offered("AB12CD34");
+      await press("Switch");
+      await vi.waitFor(() => expect(texts().some((t) => t.startsWith("Switched."))).toBe(true));
+      events.emit("task:token", old.task_id, old.session_id, " a time, a secret");
+      events.emit("task:done", old.task_id, old.session_id, { text: "Once upon a time, a secret" });
+      await new Promise((r) => setTimeout(r, 1500));
+      expect(texts().join()).not.toContain("secret");
+    });
+
+    it("gives what is written right after Switch to the new account", async () => {
+      await offered("AB12CD34");
+      await Promise.all([press("Switch"), say("for the new one")]);
+      await vi.waitFor(() => expect(submitted.length).toBe(1), { timeout: 3000 });
+      expect(sessions.get(submitted[0].session_id)!.user_id).toBe("new");
+    });
+
+    it("moves once when two such questions, or one twice, are answered together", async () => {
+      await offered("AB12CD34");
+      const first = press("Switch");
+      const again = press("Switch");
+      await post({ callback_query: { id: "c", from, message: { message_id: messageId, chat, date: 0, text: "" }, data: "switch:FFFF0000" } });
+      await Promise.all([first, again]);
+      await vi.waitFor(() => expect(texts().some((t) => t.startsWith("Switched."))).toBe(true));
+      await new Promise((r) => setTimeout(r, 100));
+      expect(rows!.filter((r) => r.config.owner_tg_user_id).length).toBe(1);
+      expect(rows!.length).toBe(2);
+      expect(texts().some((t) => t.startsWith("That link"))).toBe(false);
+    });
+
+    it("undoes the switch when the old link can't be removed", async () => {
+      failDelete = true;
+      await offered("AB12CD34");
+      await press("Switch");
+      await vi.waitFor(() => expect(texts().some((t) => t.startsWith("The switch didn't work"))).toBe(true));
+      expect(owners()).toEqual([["amen", String(CHAT)], ["new", undefined], ["third", undefined]]);
+      expect(rows![1].config.link_code).toBe("AB12CD34");
     });
 
     it("offers nothing for a code nobody waits for", async () => {

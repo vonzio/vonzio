@@ -41,7 +41,7 @@ export function reopenOnboarding(): void {
   window.dispatchEvent(new Event(REOPEN_ONBOARDING_EVENT));
 }
 
-/** The step to offer once a first connection is set up; null when there is none. */
+/** The step for the end of the first-run setup page; null when there is none. */
 export async function stepAfterSetup(): Promise<OnboardingStepReg | null> {
   for (const step of getOnboardingSteps()) {
     if (!step.afterSetup) continue;
@@ -84,14 +84,10 @@ export function OnboardingHost() {
     markDismissed(active.id);
     setActive(null);
   };
-  const next = async () => {
-    close();
-    if (!active.afterSetup) setActive(await stepAfterSetup());
-  };
   const StepComp = active.component;
   return (
     <Modal open onClose={close} dismissable={true} size="md">
-      <StepComp key={active.id} onNext={() => void next()} onSkip={close} />
+      <StepComp onNext={close} onSkip={close} />
     </Modal>
   );
 }
