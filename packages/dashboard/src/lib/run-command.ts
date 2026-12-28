@@ -1,4 +1,4 @@
-const SHELLS = new Set(["bash", "sh", "shell", "zsh", "console", "shell-session", "shellsession"]);
+const SHELLS = new Set(["bash", "sh", "shell", "console", "shell-session", "shellsession"]);
 
 /** What the Run button of a code block runs, or null when it isn't one to run. */
 export function runnableCode(code: string, lang?: string): string | null {
@@ -8,13 +8,15 @@ export function runnableCode(code: string, lang?: string): string | null {
   let text = code.replace(/\r\n?/g, "\n");
   // A copied session: `$ command`, then what it printed.
   if (/^\s*\$ /.test(text)) {
-    const lines = text.split("\n").flatMap((line) => /^\s*\$ (.*)$/.exec(line)?.[1] ?? []);
+    const all = text.split("\n").filter((line) => line.trim());
+    const lines = all.flatMap((line) => /^\s*\$ (.*)$/.exec(line)?.[1] ?? []);
     text = lines.join("\n");
     // One that goes on in the lines below, which can't be told from what it
     // printed: without them it could do something else, such as empty a file.
     const open = lines.some((line) => /<<|\\\s*$|(?:\b(?:do|then|else|in)|[{(|]|&&)\s*$/.test(line)
       || [/'/g, /"/g, /`/g].some((quote) => (line.match(quote)?.length ?? 0) % 2));
-    if (open) return null;
+    // Or a `$ ` in what one of them printed.
+    if (open || (lines.length > 1 && lines.length < all.length)) return null;
   }
   text = text.trim();
   // Nothing but comments.
@@ -67,17 +69,17 @@ export function rehypeBlockNumber() {
   };
 }
 
-/** What the shared shell is given. `exit` and `set -e` would end that shell, so
- *  a block with one runs on its own: what it sets doesn't stay. */
-export const forSharedShell = (code: string): string =>
-  /(?:^|[;&|({]|\b(?:then|do|else)\b)[ \t]*(?:exit\b|exec\s|set\s+(?:-\w*e|-\w*o\s+errexit))/m.test(code) ? `(\n${code}\n)` : code;
+/** `exit` and `set -e` would end the shared shell: a block with one runs aside.
+ *  The folder it ends in is kept, not its variables. */
+export const runsAside = (code: string): boolean =>
+  /(?:^|[;&|({]|\b(?:then|do|else)\b)[ \t]*(?:exit\b|exec\s|set\s(?:[^\n;&|]*\s)?(?:-\w*e|errexit\b))/m.test(code);
 
 /** The lines `_vz_run` reads (terminal-run.ts). A terminal's line holds 4095 characters. */
 export function encodeForShell(code: string, rows = 1): string {
   const bytes = new TextEncoder().encode(code);
   let binary = "";
   for (const b of bytes) binary += String.fromCharCode(b);
-  return `${rows}\n` + (btoa(binary).match(/.{1,1000}/g) ?? []).map((l) => `${l}\n`).join("") + ".\n";
+  return `${rows}${runsAside(code) ? " aside" : ""}\n` + (btoa(binary).match(/.{1,1000}/g) ?? []).map((l) => `${l}\n`).join("") + ".\n";
 }
 
 export type RunSignal = { type: "busy" | "ask" | "start" } | { type: "ready"; code: number };

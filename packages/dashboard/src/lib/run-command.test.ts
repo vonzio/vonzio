@@ -1,14 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { rehypeBlockNumber, encodeForShell, forSharedShell, isLongRunning, isRisky, messageFor, parseRunSignal, runnableCode } from "./run-command";
+import { rehypeBlockNumber, encodeForShell, isLongRunning, isRisky, messageFor, parseRunSignal, runnableCode, runsAside } from "./run-command";
 
 describe("runnableCode", () => {
   it("takes shell blocks only", () => {
     expect(runnableCode("ls -la\n", "bash")).toBe("ls -la");
-    for (const lang of ["sh", "shell", "zsh", "Bash"]) expect(runnableCode("ls", lang)).toBe("ls");
-    for (const lang of [undefined, "", "text", "python", "powershell"]) expect(runnableCode("ls", lang)).toBeNull();
+    for (const lang of ["sh", "shell", "Bash"]) expect(runnableCode("ls", lang)).toBe("ls");
+    for (const lang of [undefined, "", "text", "python", "powershell", "zsh"]) expect(runnableCode("ls", lang)).toBeNull();
   });
   it("leaves out what a copied session printed", () => {
-    expect(runnableCode("$ ls\na.txt\n$ cat a.txt\nhello", "console")).toBe("ls\ncat a.txt");
+    expect(runnableCode("$ cat a.txt\nhello", "console")).toBe("cat a.txt");
+    expect(runnableCode("$ ls\n\n$ pwd", "console")).toBe("ls\npwd");
+    expect(runnableCode("$ cat README\nTo reset:\n$ rm -rf data", "console")).toBeNull();
     expect(runnableCode("echo $HOME", "bash")).toBe("echo $HOME");
   });
   it("refuses a session whose command goes on below", () => {
@@ -40,13 +42,14 @@ describe("isLongRunning", () => {
 
 describe("what the shell is given", () => {
   it("keeps the shared shell from being closed by a block", () => {
-    for (const code of ["set -e\nls", "set -euo pipefail\nls", "ls || exit 1", "if [ -f a ]; then exit; fi", "set -o errexit"]) expect(forSharedShell(code)).toBe(`(\n${code}\n)`);
-    for (const code of ["cd a", "echo exited", "set -x", "cd /tmp\necho 'Type exit to leave'", "# exit when done\nls", "docker exec -it a sh"]) expect(forSharedShell(code)).toBe(code);
+    for (const code of ["set -e\nls", "set -euo pipefail\nls", "ls || exit 1", "if [ -f a ]; then exit; fi", "set -o errexit", "set -o pipefail -e", "set -u -o errexit"]) expect([code, runsAside(code)]).toEqual([code, true]);
+    for (const code of ["cd a", "echo exited", "set -x", "cd /tmp\necho 'Type exit to leave'", "# exit when done\nls", "docker exec -it a sh"]) expect([code, runsAside(code)]).toEqual([code, false]);
   });
   it("sends any text, in short lines", () => {
     const code = `echo 'é "x"'\n${"y".repeat(9000)}`;
     const [rows, ...lines] = encodeForShell(code, 2).split("\n");
     expect(rows).toBe("2");
+    expect(encodeForShell("cd a || exit 1")).toMatch(/^1 aside\n/);
     expect(lines.slice(-2)).toEqual([".", ""]);
     expect(Math.max(...lines.map((l) => l.length))).toBeLessThanOrEqual(1000);
     expect(Buffer.from(lines.slice(0, -2).join(""), "base64").toString()).toBe(code);

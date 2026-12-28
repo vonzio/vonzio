@@ -49,7 +49,7 @@ export function TerminalPane({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [workspaceId, terminalId]);
 
-  useShown(shell, hostRef, visible);
+  useShown(shell, hostRef, visible, !offer);
   return (
     <>
       <div ref={hostRef} style={{ display: visible ? "block" : "none", width: "100%", height: "100%", padding: 6 }} />
@@ -71,7 +71,7 @@ export function RunPane({ workspaceId, tab, visible }: { workspaceId: string; ta
     if (!shell.term.element) shell.term.open(host);
   }, [shell, host, visible]);
 
-  useShown(shell, hostRef, visible);
+  useShown(shell, hostRef, visible, !tab.offer);
   return (
     <>
       <div ref={hostRef} style={{ display: visible ? "block" : "none", width: "100%", height: "100%", padding: 6 }} />
@@ -81,13 +81,16 @@ export function RunPane({ workspaceId, tab, visible }: { workspaceId: string; ta
 }
 
 /** Keep a terminal the size of its pane, and give it the keyboard when shown. */
-function useShown(shell: Shell | null, hostRef: React.RefObject<HTMLDivElement | null>, visible: boolean) {
+function useShown(shell: Shell | null, hostRef: React.RefObject<HTMLDivElement | null>, visible: boolean, takeFocus: boolean) {
+  const focus = useRef(takeFocus);
+  // Not from the question about a file.
+  focus.current = takeFocus;
   useEffect(() => {
     if (!shell || !visible || !hostRef.current) return;
     const ro = new ResizeObserver(() => shell.refit());
     ro.observe(hostRef.current);
     // rAF: wait for the display flip to lay out before measuring.
-    const raf = requestAnimationFrame(() => { shell.refit(); shell.term.focus(); });
+    const raf = requestAnimationFrame(() => { shell.refit(); if (focus.current) shell.term.focus(); });
     return () => { ro.disconnect(); cancelAnimationFrame(raf); };
   }, [shell, hostRef, visible]);
 }

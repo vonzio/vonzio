@@ -1,5 +1,5 @@
 import type { IBuffer, IMarker } from "@xterm/xterm";
-import { encodeForShell, forSharedShell, parseRunSignal } from "./run-command.js";
+import { encodeForShell, parseRunSignal } from "./run-command.js";
 import { openShell, type Shell } from "./shell.js";
 import { parseGet, type GetRequest } from "./terminal-get.js";
 
@@ -185,7 +185,7 @@ function onOsc(tab: Tab, data: string) {
       const { from } = tab.current;
       // In a narrow terminal the line typed takes more than one row.
       const rows = from && !from.isDisposed ? buffer.normal.baseY + buffer.normal.cursorY - from.line : 1;
-      if (run) tab.shell.send(encodeForShell(forSharedShell(run.code), Math.max(1, rows)));
+      if (run) tab.shell.send(encodeForShell(run.code, Math.max(1, rows)));
     } else {
       clearTimeout(tab.watchdog);
       tab.current.started = true;
