@@ -66,6 +66,7 @@ services:
       - EMAIL_FROM=${EMAIL_FROM:-vonzio <noreply@example.com>}
       - PLATFORM_TELEGRAM_BOT_TOKEN=${PLATFORM_TELEGRAM_BOT_TOKEN:-}
       - PLATFORM_TELEGRAM_WEBHOOK_SECRET=${PLATFORM_TELEGRAM_WEBHOOK_SECRET:-}
+      - TELEGRAM_UPDATES=${TELEGRAM_UPDATES:-auto}
       - "DATABASE_URL=postgres://vonzio:${POSTGRES_PASSWORD:?required — set in .env}@postgres:5432/vonzio"
       # Route through docker-socket-proxy (defined in docker-compose.yml).
       # Traefik below keeps a direct socket mount because label-based
