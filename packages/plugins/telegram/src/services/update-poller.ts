@@ -82,7 +82,7 @@ export class UpdatePoller {
           if (run.stopped) return;
         }
         const updates = await this.telegram.getUpdates(bot.token, offset, WAIT_SECONDS);
-        failures = 0;
+        if (updates.length === 0) failures = 0;
         for (const update of updates) {
           if (run.stopped) return;
           const status = await this.deliver(bot, update);
@@ -90,6 +90,7 @@ export class UpdatePoller {
           if (status >= 500) throw new Error(`a message could not be handed over (${status})`);
           // Asking for the next one is what tells Telegram this one is done.
           offset = update.update_id + 1;
+          failures = 0;
           if (status === 404) { this.end(bot, run); return; }
           if (status >= 400) this.log.warn({ botId: bot.botId, status }, "telegram: a fetched message was refused");
         }

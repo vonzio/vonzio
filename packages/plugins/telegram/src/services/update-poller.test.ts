@@ -110,6 +110,7 @@ describe("UpdatePoller", () => {
   it("hands a message over again when vonzio couldn't take it", async () => {
     const offsets: Array<number | undefined> = [];
     const taken: number[] = [];
+    const waits: number[] = [];
     let failing = 2;
     const telegram = { getUpdates: async (_t: string, offset?: number) => {
       offsets.push(offset);
@@ -121,9 +122,10 @@ describe("UpdatePoller", () => {
       if (id === 6 && failing-- > 0) return 500;
       taken.push(id);
       return 200;
-    }, log, async () => {});
+    }, log, async (ms) => { waits.push(ms); });
     poller.start(bot);
     await settle();
+    expect(waits).toEqual([1000, 2000]);
     expect(taken).toEqual([5, 6]);
     expect(offsets).toEqual([undefined, 6, 6, 7]);
     poller.stopAll();
