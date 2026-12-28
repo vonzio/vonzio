@@ -43,7 +43,7 @@ import type { ToolFileService } from "../services/tool-file-service.js";
 import type { SkillService } from "../services/skill-service.js";
 import type { DocumentService } from "../services/document-service.js";
 import type { SubagentService } from "../services/subagent-service.js";
-import type { GitProviderService } from "../services/git-provider-service.js";
+import { NO_GIT_TOKENS, type GitProviderService } from "../services/git-provider-service.js";
 import type { MemoryService } from "../services/memory-service.js";
 import type { SecretVaultService } from "../services/secret-vault-service.js";
 import type { IntegrationService } from "../services/integration-service.js";
@@ -2794,7 +2794,7 @@ export class Orchestrator extends EventEmitter {
   /** The git variables of an agent's workspace as they are now, for a shell opened in it. */
   async gitEnv(profileId: string): Promise<Record<string, string>> {
     const profile = await this.deps.profileService.get(profileId);
-    if (!profile) return {};
+    if (!profile) return NO_GIT_TOKENS;
     const secrets = profile.user_id && this.deps.secretVaultService
       ? await this.deps.secretVaultService.getDecryptedForProfile(profile.user_id, profile.id) : {};
     return this.deps.gitProviderService.envFor(profile, secrets, (err, providerId) =>

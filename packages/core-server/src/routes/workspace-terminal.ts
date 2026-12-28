@@ -4,6 +4,7 @@ import fp from "fastify-plugin";
 import type { SessionRegistry } from "../container/session-registry.js";
 import type { ContainerManager, TerminalSession } from "@vonzio/shared";
 import { authorizeTenantAccess } from "../auth/user-auth.js";
+import { NO_GIT_TOKENS } from "../services/git-provider-service.js";
 import { RUN_ENV } from "./terminal-run.js";
 import { VZ_ENV } from "./terminal-vz.js";
 
@@ -133,8 +134,8 @@ export const workspaceTerminalRoutes = fp(
         // missing there, and a GitHub App's token lasts an hour.
         let timer: ReturnType<typeof setTimeout> | undefined;
         const git = await Promise.race([
-          workspace.profile_id ? gitEnv(workspace.profile_id).catch(() => ({})) : {},
-          new Promise<Record<string, string>>((done) => { timer = setTimeout(done, GIT_ENV_MS, {}); }),
+          workspace.profile_id ? gitEnv(workspace.profile_id).catch(() => NO_GIT_TOKENS) : NO_GIT_TOKENS,
+          new Promise<Record<string, string>>((done) => { timer = setTimeout(done, GIT_ENV_MS, NO_GIT_TOKENS); }),
         ]);
         clearTimeout(timer);
         if (closed) return;

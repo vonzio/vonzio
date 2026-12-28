@@ -35,6 +35,8 @@ export interface CreateGitProviderInput {
 }
 
 const TOKEN_VARS = ["GITHUB_TOKEN", "GH_TOKEN", "GITLAB_TOKEN", "BITBUCKET_TOKEN"];
+/** Empty, not left out: see envFor. */
+export const NO_GIT_TOKENS: Record<string, string> = Object.fromEntries(TOKEN_VARS.map((name) => [name, ""]));
 const IDENTITY_VARS = ["GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL"];
 
 export class GitProviderService {
