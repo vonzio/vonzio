@@ -47,7 +47,7 @@ describe("UpdatePoller", () => {
     const t = setup([new Error("timed out"), new Error("timed out"), [1], new Error("x"), new Error("Telegram API error (getUpdates): Conflict: other getUpdates request")]);
     t.poller.start(bot);
     await settle();
-    expect(t.waits).toEqual([1000, 2000, 1000, 60_000]);
+    expect(t.waits).toEqual([1000, 2000, 1000, 10_000]);
     expect(t.delivered).toEqual([1]);
   });
 
@@ -104,6 +104,28 @@ describe("UpdatePoller", () => {
     release();
     await settle();
     expect(seen).toEqual(["old1", "new2", "new3"]);
+    poller.stopAll();
+  });
+
+  it("hands a message over again when vonzio couldn't take it", async () => {
+    const offsets: Array<number | undefined> = [];
+    const taken: number[] = [];
+    let failing = 2;
+    const telegram = { getUpdates: async (_t: string, offset?: number) => {
+      offsets.push(offset);
+      const left = [5, 6].filter((n) => n >= (offset ?? 0));
+      return left.length ? left.map((update_id) => ({ update_id })) : new Promise(() => {});
+    } } as unknown as TelegramService;
+    const poller = new UpdatePoller(telegram, async (_b, u) => {
+      const id = (u as { update_id: number }).update_id;
+      if (id === 6 && failing-- > 0) return 500;
+      taken.push(id);
+      return 200;
+    }, log, async () => {});
+    poller.start(bot);
+    await settle();
+    expect(taken).toEqual([5, 6]);
+    expect(offsets).toEqual([undefined, 6, 6, 7]);
     poller.stopAll();
   });
 });

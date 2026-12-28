@@ -85,9 +85,11 @@ export class UpdatePoller {
         failures = 0;
         for (const update of updates) {
           if (run.stopped) return;
+          const status = await this.deliver(bot, update);
+          // Refused before it was read, as when the database is away: again later.
+          if (status >= 500) throw new Error(`a message could not be handed over (${status})`);
           // Asking for the next one is what tells Telegram this one is done.
           offset = update.update_id + 1;
-          const status = await this.deliver(bot, update);
           if (status === 404) { this.end(bot, run); return; }
           if (status >= 400) this.log.warn({ botId: bot.botId, status }, "telegram: a fetched message was refused");
         }
@@ -99,8 +101,10 @@ export class UpdatePoller {
           this.end(bot, run);
           return;
         }
-        // "Conflict": the same bot is read by another install, or has a webhook.
-        const wait = /\bConflict\b/.test(message) ? MAX_BACKOFF_MS : Math.min(1000 * 2 ** failures, MAX_BACKOFF_MS);
+        // "Conflict": the same bot is read by another install, or by our own
+        // last request when it was just connected again, which ends by itself.
+        const first = /\bConflict\b/.test(message) ? 5000 : 1000;
+        const wait = Math.min(first * 2 ** failures, MAX_BACKOFF_MS);
         failures++;
         this.log.warn({ botId: bot.botId, err: message, wait }, "telegram: fetching messages failed");
         await this.sleep(wait);
