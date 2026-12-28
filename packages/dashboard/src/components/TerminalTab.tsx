@@ -1,6 +1,7 @@
-import { useState } from "react";
-import { Plus, X } from "lucide-react";
-import { TerminalPane } from "./TerminalPane.js";
+import { useEffect, useState, useSyncExternalStore } from "react";
+import { Play, Plus, X } from "lucide-react";
+import { clearWantedRunTab, closeRunTab, getRunTabs, subscribeRuns, wantedRunTab } from "../lib/run-terminal.js";
+import { RunPane, TerminalPane } from "./TerminalPane.js";
 
 interface Term { id: string; label: string }
 
@@ -18,6 +19,8 @@ const newTerm = (): Term => {
  * RightPanel keeps the manager mounted across tab switches, so shells (and
  * whatever runs in them) survive leaving and returning to the Console.
  *
+ * The terminals of the Run button come first, and outlive this component.
+ *
  * `active` = the Console tab is the visible RightPanel tab. Only the active
  * terminal of an active console is shown; the rest stay alive, hidden.
  */
@@ -30,8 +33,20 @@ export function TerminalTab({
   containerId: string | null;
   active: boolean;
 }) {
-  const [terms, setTerms] = useState<Term[]>(() => [newTerm()]);
-  const [activeId, setActiveId] = useState<string>(() => terms[0]?.id ?? "");
+  const runTabs = useSyncExternalStore(subscribeRuns, () => getRunTabs(workspaceId));
+  const wanted = useSyncExternalStore(subscribeRuns, () => wantedRunTab(workspaceId));
+  // Opened to see a run: no other shell is needed.
+  const [terms, setTerms] = useState<Term[]>(() => wanted ? [] : [newTerm()]);
+  const [chosenId, setActiveId] = useState<string>(() => terms[0]?.id ?? "");
+  useEffect(() => {
+    if (!wanted) return;
+    setActiveId(wanted);
+    clearWantedRunTab(workspaceId);
+  }, [wanted, workspaceId]);
+
+  // Its terminal may have been closed.
+  const ids = [...runTabs, ...terms].map((t) => t.id);
+  const activeId = ids.includes(chosenId) ? chosenId : ids[ids.length - 1] ?? "";
 
   const addTerm = () => {
     const t = newTerm();
@@ -40,15 +55,10 @@ export function TerminalTab({
   };
 
   const closeTerm = (id: string) => {
-    setTerms((prev) => {
-      const idx = prev.findIndex((t) => t.id === id);
-      const next = prev.filter((t) => t.id !== id);
-      if (id === activeId) {
-        const fallback = next[idx] ?? next[idx - 1] ?? next[0];
-        setActiveId(fallback?.id ?? "");
-      }
-      return next;
-    });
+    const at = ids.indexOf(id);
+    if (id === activeId) setActiveId(ids[at + 1] ?? ids[at - 1] ?? "");
+    closeRunTab(id);
+    setTerms((prev) => prev.filter((t) => t.id !== id));
   };
 
   if (!containerId) {
@@ -66,7 +76,7 @@ export function TerminalTab({
         className="flex items-center gap-1 px-2 shrink-0 overflow-x-auto"
         style={{ height: 32, borderBottom: "1px solid var(--vz-border)", background: "var(--vz-card)" }}
       >
-        {terms.map((t) => {
+        {[...runTabs.map((t) => ({ id: t.id, name: t.label, run: true })), ...terms.map((t) => ({ id: t.id, name: `Terminal ${t.label}`, run: false }))].map((t) => {
           const isActive = t.id === activeId;
           return (
             <div
@@ -82,14 +92,15 @@ export function TerminalTab({
                 border: `1px solid ${isActive ? "var(--vz-border)" : "transparent"}`,
               }}
             >
-              <span>{`Terminal ${t.label}`}</span>
+              {t.run && <Play size={10} aria-hidden />}
+              <span>{t.name}</span>
               <button
                 type="button"
                 onClick={(e) => { e.stopPropagation(); closeTerm(t.id); }}
                 className={isActive ? "" : "opacity-0 group-hover:opacity-100"}
                 style={{ display: "inline-flex", color: "var(--vz-muted-2)", transition: "opacity var(--vz-fast) var(--vz-ease)" }}
                 title="Close terminal"
-                aria-label={`Close terminal ${t.label}`}
+                aria-label={`Close ${t.name}`}
               >
                 <X size={12} />
               </button>
@@ -109,7 +120,12 @@ export function TerminalTab({
 
       {/* Panes — all mounted; only the active one (in an active console) shows. */}
       <div className="flex-1 min-h-0 relative">
-        {terms.length === 0 ? (
+        {runTabs.map((t) => (
+          <div key={t.id} className="absolute inset-0" style={{ pointerEvents: active && t.id === activeId ? "auto" : "none" }}>
+            <RunPane workspaceId={workspaceId} tab={t} visible={active && t.id === activeId} />
+          </div>
+        ))}
+        {ids.length === 0 ? (
           <button
             type="button"
             onClick={addTerm}

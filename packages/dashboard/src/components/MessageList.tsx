@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import { Image, FileText, Loader2, Target, Check, Copy, BookOpen } from "lucide-react";
-import { type ChatMessage, type ParsedTable, ToolBlock, MarkdownContent, detectCSV, TableView, extractCitations, isHiddenTool, opensItself } from "./ChatCore.js";
+import { type ChatMessage, type ParsedTable, ToolBlock, MarkdownContent, replyStart, detectCSV, TableView, extractCitations, isHiddenTool, opensItself } from "./ChatCore.js";
 import { ToolGroup } from "./ToolGroup.js";
 import { withAnsweredQuestions } from "../lib/answered-questions.js";
 import { groupToolCalls, type ToolCall } from "../lib/tool-groups.js";
@@ -39,6 +39,16 @@ function initialOf(name?: string): string {
 // Avatar column width (28px) + gap (12px) — content rows below the header
 // indent to this width so they line up under the name, like the template.
 const ROW_INDENT = 40;
+
+const starts = new WeakMap<ChatMessage, { content: string; start: string }>();
+/** replyStart of what is shown, worked out once: the list is drawn at each word of an answer. */
+function startOf(m: ChatMessage): string {
+  const known = starts.get(m);
+  if (known?.content === m.content) return known.start;
+  const start = replyStart(extractCitations(m.content).text);
+  starts.set(m, { content: m.content, start });
+  return start;
+}
 
 /** Best-effort filename from an image URL (strips query + path). */
 function nameFromUrl(url: string): string {
@@ -351,6 +361,16 @@ export function MessageList({
   sessionId?: string | null;
 }) {
   const messages = useMemo(() => withAnsweredQuestions(received), [received]);
+  // Two replies can be the same: their blocks still run apart.
+  const repeats = useMemo(() => {
+    const seen = new Map<string, number>();
+    return new Map(messages.filter((m) => m.role === "assistant").map((m) => {
+      const start = startOf(m);
+      const n = seen.get(start) ?? 0;
+      seen.set(start, n + 1);
+      return [m.id, n] as const;
+    }));
+  }, [messages]);
   const agent = agentLabel(agentName);
   const [sourceViewer, setSourceViewer] = useState<DocViewerTarget | null>(null);
 
@@ -794,7 +814,7 @@ export function MessageList({
                   setSourceViewer({ url, mediaType: mediaTypeFromUrl(url), name: nameFromUrl(url) });
                 }}
               >
-                <MarkdownContent content={cleanContent} isStreaming={isLastStreaming} />
+                <MarkdownContent content={cleanContent} isStreaming={isLastStreaming} repeat={repeats.get(msg.id)} />
                 {isLastStreaming && (
                   <span
                     className="inline-block ml-0.5 animate-pulse rounded-sm"

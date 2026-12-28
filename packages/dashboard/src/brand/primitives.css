@@ -598,7 +598,8 @@ button.vz-menu__item:focus-visible { outline: 2px solid var(--vz-sodium); outlin
   cursor: pointer;
   transition: background var(--vz-fast) var(--vz-ease), color var(--vz-fast) var(--vz-ease);
 }
-.vz-action-btn:hover { background: var(--vz-mute); color: var(--vz-ink); }
+.vz-action-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.vz-action-btn:hover:not(:disabled) { background: var(--vz-mute); color: var(--vz-ink); }
 .vz-action-btn--danger:hover { background: rgba(220, 38, 38, 0.12); color: var(--vz-fail); }
 
 /* ─── Data table ─── */
