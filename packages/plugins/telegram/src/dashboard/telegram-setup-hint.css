@@ -1,0 +1,17 @@
+.tg-hint { display: flex; flex-direction: column; gap: 16px; color: var(--vz-ink); }
+.tg-hint h2 { margin: 0; font-size: 26px; font-weight: 600; letter-spacing: -.02em; line-height: 1.15; }
+.tg-hint p { margin: 0; font-size: 15px; line-height: 1.5; color: var(--vz-ink-3); }
+.tg-hint > button:not(.tg-hint__skip) { min-height: 48px; justify-content: center; font-size: 15px; }
+.tg-hint__qr { display: flex; align-items: center; gap: 20px; }
+.tg-hint__qr > span { flex: none; padding: 10px; border-radius: 10px; background: #fff; line-height: 0; border: 1px solid var(--vz-border); }
+.tg-hint__open { align-self: flex-start; display: inline-flex; align-items: center; min-height: 44px; font-size: 15px; color: var(--vz-ink); text-decoration: underline; touch-action: manipulation; }
+.tg-hint .tg-hint__wait, .tg-hint .tg-hint__foot { font-size: 14px; color: var(--vz-muted); }
+.tg-hint .tg-hint__foot { text-align: center; }
+.tg-hint .tg-hint__error { font-size: 14px; color: var(--vz-danger, #c2410c); }
+.tg-hint__skip { align-self: center; min-height: 44px; padding: 0 12px; background: none; border: 0; font: inherit; font-size: 14px; color: var(--vz-muted); text-decoration: underline; cursor: pointer; touch-action: manipulation; }
+
+/* On the phone itself there is nothing to scan: the link is the button. */
+@media (pointer: coarse) and (max-width: 640px) {
+  .tg-hint__qr { display: none; }
+  .tg-hint__open { align-self: stretch; justify-content: center; min-height: 48px; border-radius: 8px; background: var(--vz-sodium); color: #fff; text-decoration: none; }
+}

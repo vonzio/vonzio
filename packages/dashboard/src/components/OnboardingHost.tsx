@@ -41,6 +41,17 @@ export function reopenOnboarding(): void {
   window.dispatchEvent(new Event(REOPEN_ONBOARDING_EVENT));
 }
 
+/** The step for the end of the first-run setup page; null when there is none. */
+export async function stepAfterSetup(): Promise<OnboardingStepReg | null> {
+  for (const step of getOnboardingSteps()) {
+    if (!step.afterSetup) continue;
+    try {
+      if (!step.predicate || await step.predicate()) return step;
+    } catch { /* a hint is never worth an error */ }
+  }
+  return null;
+}
+
 export function OnboardingHost() {
   const [active, setActive] = useState<OnboardingStepReg | null>(null);
 
@@ -48,7 +59,7 @@ export function OnboardingHost() {
     let cancelled = false;
     const scan = async (force = false) => {
       for (const step of getOnboardingSteps()) {
-        if (!force && isDismissed(step.id)) continue;
+        if (step.afterSetup || (!force && isDismissed(step.id))) continue;
         try {
           const matches = step.predicate ? await step.predicate() : true;
           if (cancelled) return;

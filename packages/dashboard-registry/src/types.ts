@@ -114,6 +114,9 @@ export interface OnboardingStepReg {
    *  API keys yet?"). Steps without a predicate always fire. */
   predicate?: () => boolean | Promise<boolean>;
   order?: number;
+  /** Offered at the end of the first-run setup page, once a connection is
+   *  made, and never to someone who has been using vonzio already. */
+  afterSetup?: boolean;
 }
 
 /**

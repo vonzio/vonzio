@@ -15,6 +15,12 @@ All notable changes to vonzio OSS core are recorded here. Releases are cut as
 
 ### Added
 
+- **Setup offers Telegram.** Where vonzio has a shared bot, the last step of the
+  first-run setup links it with one tap or a QR code. It can be skipped, and
+  nobody already set up sees it.
+- **Move the shared Telegram bot to another account.** Opening the link of a
+  second vonzio account used to do nothing. The bot now asks, and on "Switch"
+  leaves the first account and everything open in it.
 - **Telegram: just write to start.** With no session open, a message, a photo or
   a file starts one; `/new` is only for starting over. "@agent" in front picks
   the agent, as it does after `/new`.
