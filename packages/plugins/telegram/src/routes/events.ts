@@ -2300,16 +2300,18 @@ function setupTelegramRelay(opts: TelegramEventsRoutesOptions, server: FastifyIn
       ]);
       inline_keyboard.push([{ text: "Skip", callback_data: `ask:${sessionId}:skip` }]);
 
-      // The chat may have moved to another vonzio account during all that.
-      if ((await findAskUserTelegramContext(sessionId))?.chatId !== ctx.chatId) return;
-      const sent = await telegramService.sendMessage(ctx.botToken, {
-        chat_id: ctx.chatId,
+      // The chat may have moved to another vonzio account during all that: ask
+      // where this one is reached now, if anywhere.
+      const to = await findAskUserTelegramContext(sessionId);
+      if (!to) return;
+      const sent = await telegramService.sendMessage(to.botToken, {
+        chat_id: to.chatId,
         text: questionText,
         reply_markup: { inline_keyboard },
       });
 
       rememberAskMessage(sent.message_id, { sessionId, options: labels });
-      await recordSent(db, { bot_user_id: ctx.botUserId, chat_id: ctx.chatId }, sessionId, "answer", [sent.message_id]);
+      await recordSent(db, { bot_user_id: to.botUserId, chat_id: to.chatId }, sessionId, "answer", [sent.message_id]);
     } catch (err) {
       server.log.error({ err, sessionId }, "Failed to send AskUser to Telegram");
     }

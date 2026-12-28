@@ -34,6 +34,8 @@ describe.skipIf(!url)("Telegram chat, end to end", () => {
   let downloadMs = 0;
   let failDelete = false;
   let slowSend = 0;
+  /** Which bot, by its token, sent what. */
+  let sentBy: string[][] = [];
   let submitGate: Promise<void> | null = null;
   /** The rows of the shared bot; null for a bot of one's own. */
   let rows: Array<typeof integration> | null = null;
@@ -70,6 +72,7 @@ describe.skipIf(!url)("Telegram chat, end to end", () => {
     rows = null;
     failDelete = false;
     slowSend = 0;
+    sentBy = [];
     sessions = new Map();
     expired = new Map();
     events = new EventEmitter();
@@ -89,6 +92,7 @@ describe.skipIf(!url)("Telegram chat, end to end", () => {
           if (slowSend) await new Promise((r) => setTimeout(r, slowSend));
           messages.set(++messageId, { text: body.text, keyboard: body.reply_markup });
           sent.push(body.text);
+          sentBy.push([/bot([^/]+)/.exec(u.pathname)![1], body.text]);
           result = { message_id: messageId };
         } else if (method === "editMessageText") messages.set(body.message_id, { text: body.text });
         else if (method === "getFile") result = { file_id: "f", file_path: "p.jpg", file_size: 3 };
@@ -107,7 +111,7 @@ describe.skipIf(!url)("Telegram chat, end to end", () => {
       db,
       integrationService: {
         findByTypeAndExternalId: async () => structuredClone(integration),
-        listByTypeAndExternalId: async () => structuredClone(rows ?? [integration]),
+        listByTypeAndExternalId: async (_t: string, bot: string) => structuredClone(rows ?? [integration]).filter((x) => x.config.bot_user_id === bot),
         listByUserAndType: async (user: string) => structuredClone(rows ? rows.filter((x) => x.user_id === user) : [integration]),
         get: async (id: string) => structuredClone(rows ? rows.find((x) => x.id === id) ?? null : integration),
         update: async (id: string, u: object) => Object.assign(rows ? rows.find((x) => x.id === id)! : integration, u),
@@ -364,7 +368,8 @@ describe.skipIf(!url)("Telegram chat, end to end", () => {
       expect((await turn(() => say("hello"))).session_id).not.toBe("theirs");
     });
 
-    it("doesn't ask the old account's question after the switch", async () => {
+    it.each([false, true])("doesn't ask the old account's question after the switch (own bot too: %s)", async (ownBot) => {
+      if (ownBot) rows!.push({ id: "own", user_id: "amen", type: "telegram", updated_at: "1", config: { bot_token: "own", bot_user_id: "77", webhook_secret: "x", owner_tg_user_id: String(CHAT) } });
       const old = await turn(() => say("ask me"));
       await offered("AB12CD34");
       slowSend = 150;
@@ -374,7 +379,7 @@ describe.skipIf(!url)("Telegram chat, end to end", () => {
       await press("Switch");
       await vi.waitFor(() => expect(texts().some((t) => t.startsWith("Switched."))).toBe(true));
       await new Promise((r) => setTimeout(r, 600));
-      expect(sent).not.toContain("The secret one?");
+      expect(sentBy.filter(([, text]) => text === "The secret one?")).toEqual(ownBot ? [["own", "The secret one?"]] : []);
     });
 
     it("says it once when a link is tapped twice", async () => {
