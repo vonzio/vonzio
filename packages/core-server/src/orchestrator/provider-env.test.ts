@@ -8,7 +8,7 @@ function envFor(profile: Omit<Profile, "id">): Promise<Record<string, string>> {
   const build = (Orchestrator.prototype as unknown as {
     buildEnvFromProfile(this: unknown, p: Profile): Promise<Record<string, string>>;
   }).buildEnvFromProfile;
-  return build.call({ deps: { config: {} } }, { id: "p1", ...profile });
+  return build.call({ deps: { config: {}, gitProviderService: { envFor: async () => ({}) } } }, { id: "p1", ...profile });
 }
 
 describe("SDK attribution header", () => {

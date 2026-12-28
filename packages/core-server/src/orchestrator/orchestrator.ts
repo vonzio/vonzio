@@ -43,7 +43,7 @@ import type { ToolFileService } from "../services/tool-file-service.js";
 import type { SkillService } from "../services/skill-service.js";
 import type { DocumentService } from "../services/document-service.js";
 import type { SubagentService } from "../services/subagent-service.js";
-import type { GitProviderService } from "../services/git-provider-service.js";
+import { NO_GIT_TOKENS, type GitProviderService } from "../services/git-provider-service.js";
 import type { MemoryService } from "../services/memory-service.js";
 import type { SecretVaultService } from "../services/secret-vault-service.js";
 import type { IntegrationService } from "../services/integration-service.js";
@@ -2785,42 +2785,20 @@ export class Orchestrator extends EventEmitter {
       if (!(k in env)) env[k] = "";
     }
 
-    // Inject git credentials from linked providers (or all user providers if none linked)
-    let providerIds = profile.git_provider_ids?.length
-      ? profile.git_provider_ids
-      : profile.git_provider_id ? [profile.git_provider_id] : [];
-
-    // Auto-resolve: if no providers explicitly linked, use all providers for this user
-    if (providerIds.length === 0 && profile.user_id) {
-      const userProviders = await this.deps.gitProviderService.list(profile.user_id);
-      providerIds = userProviders.map((p) => p.id);
-    }
-
-    const gitProviders = await Promise.all(providerIds.map((id) => this.deps.gitProviderService.getWithSecret(id)));
-    for (const gitProvider of gitProviders) {
-      if (!gitProvider?.token) continue;
-
-      if (gitProvider.type === "github") {
-        env.GITHUB_TOKEN = gitProvider.token;
-        env.GH_TOKEN = gitProvider.token;
-      } else if (gitProvider.type === "gitlab") {
-        env.GITLAB_TOKEN = gitProvider.token;
-      } else if (gitProvider.type === "bitbucket") {
-        env.BITBUCKET_TOKEN = gitProvider.token;
-      }
-
-      // Use the first provider with identity info for git committer
-      if (!env.GIT_AUTHOR_NAME && gitProvider.user_name) {
-        env.GIT_AUTHOR_NAME = gitProvider.user_name;
-        env.GIT_COMMITTER_NAME = gitProvider.user_name;
-      }
-      if (!env.GIT_AUTHOR_EMAIL && gitProvider.user_email) {
-        env.GIT_AUTHOR_EMAIL = gitProvider.user_email;
-        env.GIT_COMMITTER_EMAIL = gitProvider.user_email;
-      }
-    }
+    Object.assign(env, await this.deps.gitProviderService.envFor(profile, env, (err, providerId) =>
+      this.log.warn({ err, providerId, profileId: profile.id }, "Git connection gave no token")));
 
     return env;
+  }
+
+  /** The git variables of an agent's workspace as they are now, for a shell opened in it. */
+  async gitEnv(profileId: string): Promise<Record<string, string>> {
+    const profile = await this.deps.profileService.get(profileId);
+    if (!profile) return NO_GIT_TOKENS;
+    const secrets = profile.user_id && this.deps.secretVaultService
+      ? await this.deps.secretVaultService.getDecryptedForProfile(profile.user_id, profile.id) : {};
+    return this.deps.gitProviderService.envFor(profile, secrets, (err, providerId) =>
+      this.log.warn({ err, providerId, profileId }, "Git connection gave no token"));
   }
 
   private systemPromptTemplate: string | null = null;
