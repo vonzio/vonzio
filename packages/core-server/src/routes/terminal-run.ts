@@ -12,7 +12,8 @@
  *                   own line took, the block in lines of base64, then `.`
  *   run;start       the block's output follows
  *
- * The client types `eval "$(_vz_run)"`. The block doesn't go through the line
+ * The client types `eval "$(_vz_run)"$'\n'` (a here-document's last line needs
+ * its newline, which `$()` drops). The block doesn't go through the line
  * editor, which would complete tabs and run its lines one by one, and it is not
  * run in a function, where `declare` would stay local. The typed line is then
  * replaced by the block, as if that had been typed.
@@ -31,8 +32,9 @@ const RUN = `() {
   printf %s "$c"
 }`;
 
+// Not for the shells started inside: their prompts are not the end of a block.
 export const RUN_ENV = {
   "BASH_FUNC__vz_run%%": RUN,
-  PROMPT_COMMAND: `printf '\\033]7337;run;ready;%s\\007' "$?"`,
+  PROMPT_COMMAND: `printf '\\033]7337;run;ready;%s\\007' "$?"; export -n PROMPT_COMMAND PS0; export -nf _vz_run`,
   PS0: "\\e]7337;run;busy\\a",
 };

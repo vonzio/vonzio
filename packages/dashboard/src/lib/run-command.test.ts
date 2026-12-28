@@ -8,11 +8,11 @@ describe("runnableCode", () => {
     for (const lang of [undefined, "", "text", "python", "powershell"]) expect(runnableCode("ls", lang)).toBeNull();
   });
   it("leaves out what a copied session printed", () => {
-    expect(runnableCode("$ ls\na.txt\n$ cat a.txt \\\n  b.txt\nhello", "console")).toBe("ls\ncat a.txt \\\n  b.txt");
+    expect(runnableCode("$ ls\na.txt\n$ cat a.txt\nhello", "console")).toBe("ls\ncat a.txt");
     expect(runnableCode("echo $HOME", "bash")).toBe("echo $HOME");
   });
   it("refuses a session whose command goes on below", () => {
-    for (const code of ["$ cat > a.yaml <<'EOF'\nx: 1\nEOF", "$ echo 'a\nb'", "$ for i in 1 2; do\n> echo $i\n> done", "$ ls |\nwc"]) expect([code, runnableCode(code, "bash")]).toEqual([code, null]);
+    for (const code of ["$ cat > a.yaml <<'EOF'\nx: 1\nEOF", "$ echo 'a\nb'", "$ for i in 1 2; do\n> echo $i\n> done", "$ ls |\nwc", "$ echo hello \\\n> package.json"]) expect([code, runnableCode(code, "bash")]).toEqual([code, null]);
     expect(runnableCode("cat > a.yaml <<'EOF'\nx: 1\nEOF", "bash")).toBe("cat > a.yaml <<'EOF'\nx: 1\nEOF");
   });
   it("refuses an empty block, and characters that don't show", () => {

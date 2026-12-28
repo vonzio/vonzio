@@ -43,6 +43,8 @@ interface Tab extends RunTab {
   shared: boolean;
   /** At a prompt. */
   idle: boolean;
+  /** Something was typed in it since its line was last cleared. */
+  typed: boolean;
   queue: string[];
   /** `from`: where its line was typed, then where its output begins. */
   current: { key: string; from: IMarker | null; started: boolean } | null;
@@ -52,6 +54,8 @@ interface Tab extends RunTab {
 /** How long a shell may take to start, then to take a block. */
 const START_MS = 30_000;
 const ANSWER_MS = 10_000;
+/** For a command typed ahead to begin, before the line is cleared. */
+const TYPED_MS = 300;
 const LIVE_LINES = 300;
 const MAX_LINES = 5000;
 const MAX_CHARS = 200_000;
@@ -129,7 +133,8 @@ function finish(tab: Tab, change: Partial<Run>) {
 }
 
 function next(tab: Tab) {
-  if (tab.current || !tab.idle) return;
+  if (tab.current || !tab.idle || !tab.queue.length) return;
+  if (tab.typed) { clearLine(tab); return; }
   const key = tab.queue.shift();
   if (key === undefined) return;
   tab.current = { key, from: tab.shell.term.registerMarker(0) ?? null, started: false };
@@ -137,8 +142,22 @@ function next(tab: Tab) {
   update(tab.workspaceId, key, { state: "running" });
   clearTimeout(tab.watchdog);
   tab.watchdog = setTimeout(() => close(tab, "The terminal did not answer. Try again."), ANSWER_MS);
-  // What was typed at the prompt goes first (end of line, delete to its start).
-  tab.shell.send('\x05\x15eval "$(_vz_run)"\r');
+  tab.shell.send(`eval "$(_vz_run)"$'\\n'\r`);
+}
+
+/**
+ * Ctrl-C at the prompt, then the next block: what the user left there, which
+ * can be the first lines of a command, would run with it.
+ */
+function clearLine(tab: Tab) {
+  clearTimeout(tab.watchdog);
+  tab.watchdog = setTimeout(() => {
+    if (tab.current || !tab.idle) return;
+    tab.typed = false;
+    tab.idle = false;
+    tab.watchdog = setTimeout(() => close(tab, "The terminal did not answer. Try again."), ANSWER_MS);
+    tab.shell.send("\x03");
+  }, TYPED_MS);
 }
 
 function onOsc(tab: Tab, data: string) {
@@ -196,7 +215,7 @@ function openTab(workspaceId: string, containerId: string, shared: boolean): Tab
   const tab: Tab = {
     id, workspaceId, containerId, shared, host,
     label: shared ? "Run" : `Run ${others + 2}`,
-    idle: false, queue: [], current: null, offer: null,
+    idle: false, typed: false, queue: [], current: null, offer: null,
     shell: openShell({
       workspaceId,
       terminalId: id,
@@ -206,6 +225,7 @@ function openTab(workspaceId: string, containerId: string, shared: boolean): Tab
       onClose: (reason) => close(tab, reason),
     }),
   };
+  tab.shell.term.onData(() => { tab.typed = true; });
   let timer: ReturnType<typeof setTimeout> | undefined;
   tab.shell.term.onWriteParsed(() => {
     if (!tab.current?.started || timer) return;
@@ -239,6 +259,9 @@ export function startRun({ workspaceId, containerId, key, code, ownTab = false }
   for (const t of [...tabs.values()]) {
     if (t.workspaceId === workspaceId && t.containerId !== containerId) close(t, "The workspace was restarted.");
   }
+  // The tab this block had for itself, unless the user took it over.
+  const old = tabs.get(getRun(workspaceId, key)?.tabId ?? "");
+  if (ownTab && old && !old.shared && old.idle && !old.typed) close(old, "");
   const tab = (!ownTab && [...tabs.values()].find((t) => t.workspaceId === workspaceId && t.shared))
     || openTab(workspaceId, containerId, !ownTab);
   runs.set(runKey(workspaceId, key), { key, code, state: "waiting", output: "", exitCode: null, tabId: tab.id });

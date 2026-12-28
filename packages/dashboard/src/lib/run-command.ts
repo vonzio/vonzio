@@ -8,18 +8,11 @@ export function runnableCode(code: string, lang?: string): string | null {
   let text = code.replace(/\r\n?/g, "\n");
   // A copied session: `$ command`, then what it printed.
   if (/^\s*\$ /.test(text)) {
-    const lines: string[] = [];
-    let goesOn = false;
-    for (const line of text.split("\n")) {
-      const command: string | null = /^\s*\$ (.*)$/.exec(line)?.[1] ?? (goesOn ? line : null);
-      if (command === null) continue;
-      lines.push(command);
-      goesOn = command.endsWith("\\");
-    }
+    const lines = text.split("\n").flatMap((line) => /^\s*\$ (.*)$/.exec(line)?.[1] ?? []);
     text = lines.join("\n");
     // One that goes on in the lines below, which can't be told from what it
     // printed: without them it could do something else, such as empty a file.
-    const open = lines.some((line) => /<<|(?:\b(?:do|then|else|in)|[{(|]|&&)\s*$/.test(line)
+    const open = lines.some((line) => /<<|\\\s*$|(?:\b(?:do|then|else|in)|[{(|]|&&)\s*$/.test(line)
       || [/'/g, /"/g, /`/g].some((quote) => (line.match(quote)?.length ?? 0) % 2));
     if (open) return null;
   }

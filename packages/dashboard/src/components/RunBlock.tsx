@@ -8,7 +8,7 @@ interface RunContextValue {
   workspaceId: string;
   /** Null until the chat has a workspace running. */
   containerId: string | null;
-  request: (key: string, code: string, ownTab?: boolean) => void;
+  request: (key: string, code: string, ownTab?: boolean, confirmed?: boolean) => void;
   addToMessage: (text: string) => void;
   openTerminal: (tabId: string) => void;
 }
@@ -23,16 +23,18 @@ export function RunProvider({ workspaceId, containerId, addToMessage, showTermin
   showTerminal: () => void;
   children: ReactNode;
 }) {
-  const [asking, setAsking] = useState<{ key: string; code: string; ownTab: boolean } | null>(null);
+  const [asking, setAsking] = useState<{ workspaceId: string; key: string; code: string; ownTab: boolean } | null>(null);
   const start = useCallback((run: { key: string; code: string; ownTab: boolean }) => {
-    if (workspaceId && containerId) startRun({ workspaceId, containerId, ...run });
+    if (workspaceId && containerId) startRun({ ...run, workspaceId, containerId });
   }, [workspaceId, containerId]);
+  // Asked in another chat: not to be run in this one.
+  if (asking && asking.workspaceId !== workspaceId) setAsking(null);
   const value = useMemo<RunContextValue | null>(() => workspaceId ? {
     workspaceId,
     containerId,
-    request: (key, code, ownTab = false) => {
+    request: (key, code, ownTab = false, confirmed = false) => {
       const run = { key, code, ownTab };
-      if (isRisky(code)) setAsking(run); else start(run);
+      if (isRisky(code) && !confirmed) setAsking({ workspaceId, ...run }); else start(run);
     },
     addToMessage,
     openTerminal: (tabId) => { wantRunTab(workspaceId, tabId); showTerminal(); },
@@ -83,7 +85,7 @@ export function RunButtons({ runKey, code }: { runKey: string; code: string }) {
   if (run?.state === "waiting") {
     return (
       <>
-        <button type="button" className="vz-action-btn" style={label} disabled={off} title={hint} onClick={() => ctx.request(runKey, code, true)}>
+        <button type="button" className="vz-action-btn" style={label} disabled={off} title={hint} onClick={() => ctx.request(runKey, code, true, true)}>
           Run in a new tab
         </button>
         <button type="button" className="vz-action-btn" style={label} onClick={() => cancelRun(ctx.workspaceId, runKey)}>Cancel</button>

@@ -12,4 +12,8 @@ describe("RUN_ENV", () => {
   it("says how the last command ended, at each prompt", () => {
     expect(bash('(exit 3); eval "$PROMPT_COMMAND"').stdout).toBe("\x1b]7337;run;ready;3\x07");
   });
+  it("is not passed on to the shells started inside", () => {
+    const { stdout, stderr } = bash('eval "$PROMPT_COMMAND" > /dev/null; type -t _vz_run; bash -c \'echo "[$PROMPT_COMMAND$PS0$(type -t _vz_run)]"\'');
+    expect([stdout, stderr]).toEqual(["function\n[]\n", ""]);
+  });
 });

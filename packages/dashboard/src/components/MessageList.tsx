@@ -40,6 +40,16 @@ function initialOf(name?: string): string {
 // indent to this width so they line up under the name, like the template.
 const ROW_INDENT = 40;
 
+const starts = new WeakMap<ChatMessage, { content: string; start: string }>();
+/** replyStart of what is shown, worked out once: the list is drawn at each word of an answer. */
+function startOf(m: ChatMessage): string {
+  const known = starts.get(m);
+  if (known?.content === m.content) return known.start;
+  const start = replyStart(extractCitations(m.content).text);
+  starts.set(m, { content: m.content, start });
+  return start;
+}
+
 /** Best-effort filename from an image URL (strips query + path). */
 function nameFromUrl(url: string): string {
   if (url.startsWith("data:")) return "image";
@@ -354,8 +364,8 @@ export function MessageList({
   // Two replies can be the same: their blocks still run apart.
   const repeats = useMemo(() => {
     const seen = new Map<string, number>();
-    return new Map(messages.filter((m) => m.role === "assistant" && m.content.includes("```")).map((m) => {
-      const start = replyStart(m.content);
+    return new Map(messages.filter((m) => m.role === "assistant").map((m) => {
+      const start = startOf(m);
       const n = seen.get(start) ?? 0;
       seen.set(start, n + 1);
       return [m.id, n] as const;
