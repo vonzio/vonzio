@@ -15,6 +15,9 @@ All notable changes to vonzio OSS core are recorded here. Releases are cut as
 
 ### Added
 
+- **Telegram: just write to start.** With no session open, a message, a photo or
+  a file starts one; `/new` is only for starting over. "@agent" in front picks
+  the agent, as it does after `/new`.
 - **Run a shell block from the chat.** Shell blocks in an answer have a Run
   button: the command runs in the chat's workspace, and what it prints shows
   under it. A chat's blocks share one terminal, in the Console tab, so a folder
@@ -141,6 +144,9 @@ All notable changes to vonzio OSS core are recorded here. Releases are cut as
 
 ### Fixed
 
+- **A Telegram bot no longer tells its pairing code.** Until its owner had
+  linked it, your own bot answered anyone who wrote to it with the code, which
+  let them link it to themselves. Bots already linked were not affected.
 - **A new Git connection is used by your agents.** Deleting one left it on the
   agents that used it, which then had no access and ignored the new one. They
   now let go of it, and those already in that state are repaired. An agent left
