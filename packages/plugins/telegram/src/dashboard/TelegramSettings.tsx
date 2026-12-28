@@ -391,7 +391,7 @@ export function TelegramSettings() {
           </Field>
           <Field
             label="Bind to agent (optional)"
-            hint="When set, /new in this bot defaults to this agent — no @slug needed."
+            hint="When set, new sessions in this bot use this agent — no @slug needed."
           >
             <Select
               value={boundProfileId}

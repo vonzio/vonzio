@@ -728,12 +728,26 @@ function registerWebhookRoute(server: FastifyInstance, opts: TelegramEventsRoute
       Object.assign(cfg, newCfg);
       await telegramService.sendMessage(cfg.bot_token, {
         chat_id: String(msg.chat.id),
-        text: "Linked. Use /new <prompt> to start a session, or /help for commands.",
+        text: "Linked. Send a message to start, or /help for commands.",
       });
       return { ok: false, reason: "linked_now" };
     }
 
     return { ok: false, reason: "not_linked" };
+  }
+
+  // Telegram sends the photos of an album, or two quick messages, at the same
+  // time. Which session each belongs to is settled one by one, in the order
+  // they came: the first may start it, or end it, and the next must see that.
+  const lastInChat = new Map<string, Promise<unknown>>();
+  function inOrder<T>(cfg: TelegramConfig, chatId: number, run: () => Promise<T>): Promise<T> {
+    const key = `${cfg.bot_user_id}:${chatId}`;
+    const result = (lastInChat.get(key) ?? Promise.resolve()).then(run);
+    const settled = result.catch(() => {}).then(() => {
+      if (lastInChat.get(key) === settled) lastInChat.delete(key);
+    });
+    lastInChat.set(key, settled);
+    return result;
   }
 
   async function handleMessage(
@@ -753,17 +767,12 @@ function registerWebhookRoute(server: FastifyInstance, opts: TelegramEventsRoute
     const auth = await ensureAuthorized(integration, cfg, msg);
     if (!auth.ok) {
       if (auth.reason === "not_linked") {
-        if (cfg.link_code) {
-          await telegramService.sendMessage(cfg.bot_token, {
-            chat_id: String(msg.chat.id),
-            text: `This bot is not yet linked. Send: /link ${cfg.link_code}`,
-          });
-        } else {
-          await telegramService.sendMessage(cfg.bot_token, {
-            chat_id: String(msg.chat.id),
-            text: "This bot is not linked. Generate a link code in your Vonzio dashboard.",
-          });
-        }
+        // Never the code itself: whoever writes here may be a stranger, and
+        // it would give them the bot.
+        await telegramService.sendMessage(cfg.bot_token, {
+          chat_id: String(msg.chat.id),
+          text: "This bot isn't linked yet. If it's yours, open its link in vonzio: Settings → Telegram.",
+        });
       } else if (auth.reason === "groups_unsupported") {
         await telegramService.sendMessage(cfg.bot_token, {
           chat_id: String(msg.chat.id),
@@ -778,6 +787,20 @@ function registerWebhookRoute(server: FastifyInstance, opts: TelegramEventsRoute
       return;
     }
 
+    // Going on in a session can wait for its container to wake, so it is left
+    // out: /end and /new must not wait for that.
+    const goOn = await inOrder(cfg, msg.chat.id, () => routeMessage(integration, cfg, msg, text, hasAttachment));
+    await goOn?.();
+  }
+
+  /** Does what the message asks; returns what is left to do out of the chat's queue. */
+  async function routeMessage(
+    integration: { id: string; user_id: string; config: Record<string, unknown> },
+    cfg: TelegramConfig,
+    msg: TelegramMessage,
+    text: string,
+    hasAttachment: boolean,
+  ): Promise<(() => Promise<void>) | undefined> {
     // Download any photo/document up-front so both /new and plain-text
     // branches can attach them. Done before command dispatch so a captioned
     // /new starts a session with the image already attached.
@@ -888,7 +911,7 @@ function registerWebhookRoute(server: FastifyInstance, opts: TelegramEventsRoute
           if (!active) {
             await telegramService.sendMessage(cfg.bot_token, {
               chat_id: String(msg.chat.id),
-              text: "No active session. Start one with /new <prompt>, or send an image with /new in the caption.",
+              text: "No active session. Send a message to start one.",
             });
             return;
           }
@@ -915,12 +938,14 @@ function registerWebhookRoute(server: FastifyInstance, opts: TelegramEventsRoute
       }
     }
 
-    // ---- Plain message → route to active session ----
+    // Only a file we can't take, as said above.
+    if (!text && collected.attachments.length === 0) return;
+
+    // ---- Plain message → route to active session, or start one ----
     const active = await getActiveSession(integration, cfg, msg);
     if (!active) {
-      await telegramService.sendMessage(cfg.bot_token, {
-        chat_id: String(msg.chat.id),
-        text: "No active session. Start one with /new <prompt>, or send an image with /new in the caption.",
+      await startNewSession(integration, cfg, msg, text, collected.attachments, {
+        plainMessage: true, awaitFirstMessageIfNoPrompt: true,
       });
       return;
     }
@@ -937,7 +962,7 @@ function registerWebhookRoute(server: FastifyInstance, opts: TelegramEventsRoute
       quoteLine(msg),
       promptBody,
     ].filter(Boolean).join("\n\n");
-    await continueSession(integration, cfg, msg, active, promptText, collected.attachments);
+    return () => continueSession(integration, cfg, msg, active, promptText, collected.attachments);
   }
 
   async function handleCallbackQuery(
@@ -1105,6 +1130,12 @@ function registerWebhookRoute(server: FastifyInstance, opts: TelegramEventsRoute
       // chosen agent. We force the profile by id rather than round-tripping
       // a slug, so it works even if the user couldn't have typed the slug.
       const profileId = data.slice("agentnew:".length);
+      const syntheticMsg: TelegramMessage = { ...cq.message!, from: cq.from };
+      const started = inOrder(cfg, chatId, () => startNewSession(integration, cfg, syntheticMsg, "", [], {
+        endActiveBeforeStart: true,
+        awaitFirstMessageIfNoPrompt: true,
+        forceProfileId: profileId,
+      }));
       await telegramService.answerCallbackQuery(cfg.bot_token, cq.id, { text: "Starting…" });
       // Clear the keyboard so the picker can't be double-tapped (editing the
       // text in place is the only Bot API way our service exposes).
@@ -1113,18 +1144,13 @@ function registerWebhookRoute(server: FastifyInstance, opts: TelegramEventsRoute
         (cq.message?.text ?? "Available agents") + "\n\n✓ Starting a new session…",
         { reply_markup: { inline_keyboard: [] } },
       ).catch(() => {});
-      const syntheticMsg: TelegramMessage = { ...cq.message!, from: cq.from };
-      await startNewSession(integration, cfg, syntheticMsg, "", [], {
-        endActiveBeforeStart: true,
-        awaitFirstMessageIfNoPrompt: true,
-        forceProfileId: profileId,
-      });
+      await started;
       return;
     }
 
     if (data.startsWith("resume:")) {
       const sessionId = data.slice("resume:".length);
-      const restored = await resumeSession(integration, cfg, chatId, fromId, sessionId);
+      const restored = await inOrder(cfg, chatId, () => resumeSession(integration, cfg, chatId, fromId, sessionId));
       await telegramService.answerCallbackQuery(cfg.bot_token, cq.id, {
         text: restored ? "Session resumed" : "Session not found",
       });
@@ -1222,7 +1248,7 @@ function registerWebhookRoute(server: FastifyInstance, opts: TelegramEventsRoute
       const profiles = await profileService.list(integration.user_id);
       const bound = profiles.find((p) => p.id === cfg.bound_profile_id);
       if (bound) {
-        boundLine = `Bound to <code>@${htmlEscape(bound.slug)}</code> (${htmlEscape(bound.name)}). <code>/new</code> targets this agent by default.\n\n`;
+        boundLine = `Bound to <code>@${htmlEscape(bound.slug)}</code> (${htmlEscape(bound.name)}). New sessions use this agent by default.\n\n`;
       }
     }
     const text =
@@ -1238,7 +1264,7 @@ function registerWebhookRoute(server: FastifyInstance, opts: TelegramEventsRoute
       "<code>/sessions</code>               list your recent sessions\n" +
       "<code>/agents</code>                 list your agent profiles\n" +
       "<code>/help</code>                   show this message\n\n" +
-      "Plain text continues the active session.";
+      "Just write to continue the active session, or to start one.";
     await telegramService.sendMessage(cfg.bot_token, {
       chat_id: chatId,
       text,
@@ -1305,7 +1331,7 @@ function registerWebhookRoute(server: FastifyInstance, opts: TelegramEventsRoute
     if (!active) {
       await telegramService.sendMessage(cfg.bot_token, {
         chat_id: chatId,
-        text: "No active session. Start one with /new <prompt>, then /model to switch models.",
+        text: "No active session. Send a message to start one, then /model to switch models.",
       });
       return;
     }
@@ -1386,7 +1412,7 @@ function registerWebhookRoute(server: FastifyInstance, opts: TelegramEventsRoute
     if (workspaces.length === 0) {
       await telegramService.sendMessage(cfg.bot_token, {
         chat_id: chatId,
-        text: "No sessions yet. Start one with /new <prompt>.",
+        text: "No sessions yet. Send a message to start one.",
       });
       return;
     }
@@ -1595,12 +1621,15 @@ function registerWebhookRoute(server: FastifyInstance, opts: TelegramEventsRoute
 
   interface StartNewSessionOptions {
     /**
-     * When true (set by `/new` / `/clear`), an empty prompt is OK — we
-     * create the session, send the info card, and wait for the user's
-     * next message. When false (set by the legacy "first message starts
-     * a session" path), we still require a prompt to make the call.
+     * When true, an empty prompt is OK — we create the session, send the
+     * info card, and wait for the user's next message.
      */
     awaitFirstMessageIfNoPrompt?: boolean;
+    /**
+     * A message sent with no session open, not a command: an `@name` that is
+     * no agent's is just what the user wrote, and a quoted message is passed on.
+     */
+    plainMessage?: boolean;
     /**
      * When true, end the chat's active session AFTER we've successfully
      * validated the target agent (so a slug typo doesn't kill the user's
@@ -1633,7 +1662,11 @@ function registerWebhookRoute(server: FastifyInstance, opts: TelegramEventsRoute
       return;
     }
 
-    const { slug, prompt: parsedPrompt } = parseAgentSlug(rawPrompt);
+    let { slug, prompt: parsedPrompt } = parseAgentSlug(rawPrompt);
+    if (opts.plainMessage && slug && !profiles.some((p) => p.slug.toLowerCase() === slug!.toLowerCase())) {
+      slug = undefined;
+      parsedPrompt = rawPrompt;
+    }
     // Default profile resolution priority:
     //   1. explicit `@slug` in the prompt
     //   2. bot's bound_profile_id (Option A: direct-access agent bots)
@@ -1668,8 +1701,6 @@ function registerWebhookRoute(server: FastifyInstance, opts: TelegramEventsRoute
     //   - Caption-less attachment → use NO_CAPTION_PROMPT (agent sees a hint)
     //   - Otherwise the parsed prompt as-is; may be empty for /new
     const prompt = parsedPrompt || (attachments.length > 0 ? NO_CAPTION_PROMPT : "");
-    // Legacy callers (the "first message starts a session" path) still need a
-    // prompt. /new and /clear opt into the no-prompt info-card flow.
     if (!prompt && !opts.awaitFirstMessageIfNoPrompt) {
       const escapedSlug = htmlEscape(profile.slug);
       await telegramService.sendMessage(cfg.bot_token, {
@@ -1769,12 +1800,13 @@ function registerWebhookRoute(server: FastifyInstance, opts: TelegramEventsRoute
     // the continueSession path since telegram_active_sessions is set).
     if (!prompt) return;
 
-    publishUserMessage(sessionId, prompt, attachments);
+    const sentPrompt = [opts.plainMessage && quoteLine(msg), prompt].filter(Boolean).join("\n\n");
+    publishUserMessage(sessionId, sentPrompt, attachments);
     rememberMessages(cfg, msg.chat.id, sessionId, "user", [msg.message_id]);
     await runTurn(cfg, msg.chat.id, sessionId, () => taskService.submit(
       {
         mode: "session",
-        prompt,
+        prompt: sentPrompt,
         profile_id: profile.id,
         session_id: sessionId,
         attachments: attachments.length > 0 ? attachments : undefined,

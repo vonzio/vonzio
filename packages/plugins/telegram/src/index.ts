@@ -23,6 +23,8 @@ import { z } from "zod";
 import type { VonzioPlugin } from "@vonzio/plugin-api";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import { TelegramService } from "./services/telegram-service.js";
+import { UpdatePoller, usesPolling } from "./services/update-poller.js";
+import type { TelegramConfig } from "./types.js";
 import { PlatformBotService } from "./services/platform-bot-service.js";
 import { buildTelegramNotifyHandler } from "./notify-handler.js";
 import { telegramSetupRoutes, resyncTelegramBotCommands } from "./routes/setup.js";
@@ -41,6 +43,9 @@ const configSchema = z.object({
   // typed -- core has already loaded process.env.dotenv so the
   // value is set.
   BETTER_AUTH_URL: z.string().default("http://localhost:3000"),
+  // How messages arrive. "auto": sent by Telegram to a public https address,
+  // fetched otherwise. "polling" is for an https one it can't reach.
+  TELEGRAM_UPDATES: z.enum(["auto", "webhook", "polling"]).default("auto"),
 });
 
 type TelegramPluginConfig = z.infer<typeof configSchema>;
@@ -68,6 +73,24 @@ const plugin: VonzioPlugin<TelegramPluginConfig> = {
       ctx.log,
     );
     void platformBotService.init();
+
+    const poller = usesPolling(ctx.config.TELEGRAM_UPDATES, ctx.config.BETTER_AUTH_URL)
+      ? new UpdatePoller(telegramService, async (bot, update) => (await ctx.server.inject({
+        method: "POST",
+        url: `/api/telegram/webhook/${bot.botId}`,
+        headers: { "x-telegram-bot-api-secret-token": bot.secret },
+        payload: update as object,
+      })).statusCode, ctx.log)
+      : null;
+    if (poller) {
+      ctx.server.addHook("onReady", async () => {
+        const bots = (await ctx.core.integrations.listByType("telegram")).map((i) => i.config as unknown as TelegramConfig);
+        for (const b of bots) {
+          if (!b.is_platform_owned && b.bot_token) poller.start({ botId: b.bot_user_id, token: b.bot_token, secret: b.webhook_secret }, true);
+        }
+      });
+      ctx.server.addHook("onClose", async () => poller.stopAll());
+    }
 
     // Health check -- proves the route wires alongside the legacy
     // setup routes. Same /v1/integrations/telegram prefix so it sits
@@ -100,6 +123,7 @@ const plugin: VonzioPlugin<TelegramPluginConfig> = {
         profileService: ctx.core.profiles,
         workspaceService: ctx.core.workspaces,
         platformBotService,
+        poller,
         authHook: ctx.core.authHook,
       });
     });

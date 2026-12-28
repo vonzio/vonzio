@@ -126,7 +126,22 @@ export class TelegramService {
   }
 
   async deleteWebhook(botToken: string): Promise<void> {
-    await this.call(botToken, "deleteWebhook", { drop_pending_updates: true }).catch(() => {});
+    await this.call(botToken, "deleteWebhook", { drop_pending_updates: true });
+  }
+
+  /** Where the bot sends its messages, or "" when they are to be fetched. */
+  async getWebhookUrl(botToken: string): Promise<string> {
+    return (await this.call<{ url?: string }>(botToken, "getWebhookInfo", {})).url ?? "";
+  }
+
+  /** The messages since `offset`; waits for one up to `waitSeconds` (25 at most: the audited http ends a call after 30). */
+  async getUpdates(
+    botToken: string,
+    offset: number | undefined,
+    waitSeconds: number,
+    allowedUpdates: string[] = ["message", "callback_query"],
+  ): Promise<Array<{ update_id: number }>> {
+    return this.call(botToken, "getUpdates", { offset, timeout: waitSeconds, allowed_updates: allowedUpdates }, (waitSeconds + 5) * 1000);
   }
 
   async setMyCommands(
@@ -152,7 +167,7 @@ export class TelegramService {
     // Request the audited surface's max response size (5 MiB). Routing through
     // ctx.http caps downloads — attachments larger than this are rejected (a
     // v1 limitation of the audited path; raw fetch was unbounded).
-    const res = await this.http.fetch(`${this.base}/file/bot${botToken}/${filePath}`, {
+    const res = await this.request(botToken, `${this.base}/file/bot${botToken}/${filePath}`, {
       maxResponseBytes: 5 * 1024 * 1024,
     });
     if (!res.ok) {
@@ -202,7 +217,7 @@ export class TelegramService {
     if (opts?.caption) form.append("caption", opts.caption);
     if (opts?.parse_mode) form.append("parse_mode", opts.parse_mode);
 
-    const res = await this.http.fetch(`${this.base}/bot${botToken}/sendDocument`, {
+    const res = await this.request(botToken, `${this.base}/bot${botToken}/sendDocument`, {
       method: "POST",
       body: form,
     });
@@ -212,15 +227,27 @@ export class TelegramService {
     }
   }
 
+  /** The token is part of the address, which a failed call puts in its error. */
+  private async request(botToken: string, ...args: Parameters<PluginHttp["fetch"]>) {
+    try {
+      return await this.http.fetch(...args);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      throw new Error(message.replaceAll(botToken, "<token>"));
+    }
+  }
+
   private async call<T = unknown>(
     botToken: string,
     method: string,
     body: Record<string, unknown>,
+    timeoutMs?: number,
   ): Promise<T> {
-    const res = await this.http.fetch(`${this.base}/bot${botToken}/${method}`, {
+    const res = await this.request(botToken, `${this.base}/bot${botToken}/${method}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
+      ...(timeoutMs && { timeoutMs }),
     });
     const data = await res.json() as { ok: boolean; result?: T; description?: string };
     if (!data.ok) {

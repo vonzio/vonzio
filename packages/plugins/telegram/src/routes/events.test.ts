@@ -31,6 +31,8 @@ describe.skipIf(!url)("Telegram chat, end to end", () => {
   let submitted: Array<{ task_id: string; session_id: string; prompt: string }>;
   let submitError: Error | null;
   let dashboards: Set<string>;
+  let downloadMs = 0;
+  let integration: { id: string; user_id: string; type: string; updated_at?: string; config: Record<string, unknown> };
   /** Sessions the server forgot, as it does a day after they start. */
   let expired: Map<string, { user_id: string; profile_id: string; name: string; status: string }>;
   let sessions: Map<string, { user_id: string; profile_id: string; name: string; status: string }>;
@@ -67,6 +69,10 @@ describe.skipIf(!url)("Telegram chat, end to end", () => {
     const http = {
       fetch: async (target: string, init: { body: string }) => {
         const u = new URL(target);
+        if (u.pathname.startsWith("/file/")) {
+          await new Promise((r) => setTimeout(r, downloadMs));
+          return { ok: true, arrayBuffer: async () => new Uint8Array([1, 2, 3]).buffer };
+        }
         hosts.add(u.host);
         const method = u.pathname.split("/").pop()!;
         const body = JSON.parse(init.body);
@@ -76,11 +82,12 @@ describe.skipIf(!url)("Telegram chat, end to end", () => {
           sent.push(body.text);
           result = { message_id: messageId };
         } else if (method === "editMessageText") messages.set(body.message_id, { text: body.text });
+        else if (method === "getFile") result = { file_id: "f", file_path: "p.jpg", file_size: 3 };
         else if (method === "deleteMessage") messages.delete(body.message_id);
         return { ok: true, json: async () => ({ ok: true, result }) };
       },
     };
-    const integration = {
+    integration = {
       id: "int_1", user_id: "amen", type: "telegram",
       config: { bot_token: "t", bot_user_id: BOT, webhook_secret: "s", owner_tg_user_id: String(CHAT) },
     };
@@ -93,6 +100,8 @@ describe.skipIf(!url)("Telegram chat, end to end", () => {
         findByTypeAndExternalId: async () => structuredClone(integration),
         listByTypeAndExternalId: async () => [structuredClone(integration)],
         listByUserAndType: async () => [structuredClone(integration)],
+        get: async () => structuredClone(integration),
+        update: async (_id: string, u: object) => Object.assign(integration, u),
       },
       telegramService: new TelegramService(http as never),
       taskService: {
@@ -103,7 +112,7 @@ describe.skipIf(!url)("Telegram chat, end to end", () => {
           return task;
         },
       },
-      profileService: { list: async () => [profile], get: async () => profile, getResolved: async () => profile },
+      profileService: { list: async () => [profile, { id: "p2", slug: "coder", name: "Coder" }], get: async () => profile, getResolved: async () => profile },
       sessionRegistry: {
         register: async (id: string, user_id: string, profile_id: string) => { sessions.set(id, { user_id, profile_id, name: "", status: "active" }); },
         getConnectedSessionIds: () => dashboards,
@@ -183,6 +192,82 @@ describe.skipIf(!url)("Telegram chat, end to end", () => {
     await done(task, "Hi Amen");
     expect(texts()).toEqual([expect.stringContaining("New session"), "Hi Amen"]);
     expect([...hosts]).toEqual(["api.telegram.org"]);
+  });
+
+  it("starts a chat with the first message, no command needed, and goes on in it", async () => {
+    const task = await turn(() => say("hi"));
+    expect(task.prompt).toBe("hi");
+    await done(task, "Hello");
+    expect((await turn(() => say("and?"))).session_id).toBe(task.session_id);
+    await say("/end");
+    await vi.waitFor(() => expect(texts().at(-1)).toMatch(/^Session ended/));
+    expect((await turn(() => say("something else"))).session_id).not.toBe(task.session_id);
+  });
+
+  it("puts messages sent at the same moment in one chat", async () => {
+    await Promise.all([say("one"), say("two"), say("three")]);
+    await vi.waitFor(() => expect(submitted.length).toBe(3), { timeout: 3000 });
+    expect(new Set(submitted.map((t) => t.session_id)).size).toBe(1);
+    expect(sessions.size).toBe(1);
+  });
+
+  it("keeps the order of a photo, a command and what follows them", async () => {
+    downloadMs = 60;
+    const photo = { photo: [{ file_id: "f", file_unique_id: "f", width: 1, height: 1, file_size: 3 }] };
+    // The text is there at once, the photo has to be fetched first.
+    await say("", { text: undefined, caption: "@coder look", ...photo });
+    await say("what is it?");
+    await vi.waitFor(() => expect(submitted.length).toBe(2), { timeout: 3000 });
+    expect(submitted.map((t) => t.prompt)).toEqual(["look", "what is it?"]);
+    expect([...sessions.values()].map((s) => s.profile_id)).toEqual(["p2"]);
+    const first = submitted[0].session_id;
+    await say("/end");
+    await say("new subject");
+    await vi.waitFor(() => expect(submitted.length).toBe(3), { timeout: 3000 });
+    expect(submitted[2].session_id).not.toBe(first);
+    expect((await turn(() => say("go on"))).session_id).toBe(submitted[2].session_id);
+  });
+
+  it("opens one chat for an agent tapped in the list and the message right after", async () => {
+    await post({ callback_query: { id: "c", from, message: { message_id: 800, chat, date: 0, text: "Agents" }, data: "agentnew:p2" } });
+    await say("hello");
+    await vi.waitFor(() => expect(submitted.length).toBe(1), { timeout: 3000 });
+    expect([...sessions.values()].map((s) => s.profile_id)).toEqual(["p2"]);
+  });
+
+  it("picks an agent named in the first message, and keeps an @name that is none", async () => {
+    const coder = await turn(() => say("@coder fix it"));
+    expect([coder.prompt, sessions.get(coder.session_id)!.profile_id]).toEqual(["fix it", "p2"]);
+    await say("/end");
+    await vi.waitFor(() => expect(texts().at(-1)).toMatch(/^Session ended/));
+    const other = await turn(() => say("@john wrote to me"));
+    expect([other.prompt, sessions.get(other.session_id)!.profile_id]).toEqual(["@john wrote to me", "p1"]);
+  });
+
+  it("passes on what a first message quotes", async () => {
+    messages.set(900, { text: "An old notice" });
+    expect((await turn(() => replyTo(900, "what is this?"))).prompt).toBe('[The user is replying to your message: "An old notice"]\n\nwhat is this?');
+  });
+
+  it("starts nothing for a file it can't take", async () => {
+    await say("", { text: undefined, document: { file_id: "f", file_name: "a.zip", mime_type: "application/zip", file_size: 10 } });
+    await vi.waitFor(() => expect(texts().at(-1)).toMatch(/^Skipped/));
+    await new Promise((r) => setTimeout(r, 50));
+    expect([submitted.length, sessions.size]).toEqual([0, 0]);
+  });
+
+  it("never tells its pairing code, which still pairs", async () => {
+    integration.config = { bot_token: "t", bot_user_id: BOT, webhook_secret: "s", link_code: "AB12CD34" };
+    for (const text of ["/start", "hi", "/link", "/start WRONG", "/new hi"]) {
+      const n = sent.length;
+      await say(text);
+      await vi.waitFor(() => expect(sent.length).toBe(n + 1));
+    }
+    expect(sent.join()).not.toContain("AB12CD34");
+    expect([submitted.length, integration.config.owner_tg_user_id]).toEqual([0, undefined]);
+    await say("/start AB12CD34");
+    await vi.waitFor(() => expect(integration.config.owner_tg_user_id).toBe(String(CHAT)));
+    expect((await turn(() => say("hi"))).prompt).toBe("hi");
   });
 
   it("continues the chat of the message a reply quotes, and passes the quote on", async () => {
