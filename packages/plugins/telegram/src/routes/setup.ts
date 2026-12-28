@@ -33,6 +33,7 @@ function getUser(request: FastifyRequest): AuthUser {
   return (request as FastifyRequest & { user?: AuthUser }).user!;
 }
 import type { TelegramConfig } from "../types.js";
+import type { UpdatePoller } from "../services/update-poller.js";
 import type { TelegramService } from "../services/telegram-service.js";
 
 /**
@@ -70,6 +71,8 @@ export interface TelegramSetupRoutesOptions {
    * so the platform-bot connect endpoint returns 503 cleanly.
    */
   platformBotService: PluginTelegramPlatformBot;
+  /** Set when messages are fetched, for an address Telegram can't reach. */
+  poller: UpdatePoller | null;
   /** Auth hook from PluginCore -- mirrors what core wires on /v1. */
   authHook: import("fastify").onRequestHookHandler;
 }
@@ -203,7 +206,7 @@ export async function resyncTelegramBotCommands(deps: {
  */
 export const telegramSetupRoutes = fp(
   async (server: FastifyInstance, opts: TelegramSetupRoutesOptions) => {
-    const { betterAuthUrl, integrationService, telegramService, profileService, workspaceService, platformBotService, authHook } = opts;
+    const { betterAuthUrl, integrationService, telegramService, profileService, workspaceService, platformBotService, poller, authHook } = opts;
     const webhookBase = betterAuthUrl.replace(/\/$/, "");
 
     // Apply core's auth hook to every route registered inside this
@@ -227,10 +230,9 @@ export const telegramSetupRoutes = fp(
     }
 
     server.get("/v1/integrations/telegram/config", async () => {
-      // Telegram requires a publicly reachable webhook URL — surface this so the
-      // UI can warn dev users on http://localhost.
-      const url = new URL(webhookBase);
-      const publicReachable = url.protocol === "https:" || url.hostname !== "localhost";
+      // Whether a bot can be connected: a webhook needs a public https address,
+      // fetching the messages needs none.
+      const publicReachable = !!poller || new URL(webhookBase).protocol === "https:";
       const platformMeta = platformBotService.getMetadata();
       return {
         enabled: true,
@@ -321,7 +323,7 @@ export const telegramSetupRoutes = fp(
         const webhookUrl = `${webhookBase}/api/telegram/webhook/${me.id}`;
 
         try {
-          await telegramService.setWebhook(botToken, webhookUrl, webhookSecret);
+          if (!poller) await telegramService.setWebhook(botToken, webhookUrl, webhookSecret);
         } catch (err) {
           const msg = err instanceof Error ? err.message : "Failed to register webhook";
           return reply.code(502).send(errorResponse(ErrorCodes.BAD_GATEWAY, msg));
@@ -340,6 +342,7 @@ export const telegramSetupRoutes = fp(
         };
 
         const created = await integrationService.create(user.id, "telegram", cfg as unknown as Record<string, unknown>);
+        await poller?.takeOver({ botId: String(me.id), token: botToken, secret: webhookSecret });
         return {
           ...botSummary(created, null, null),
           link_instructions: `Open Telegram and tap "Start", or send /link ${linkCode} to @${me.username}.`,
@@ -555,6 +558,7 @@ export const telegramSetupRoutes = fp(
           // there's one webhook for the shared bot serving every paired
           // user, and a single disconnect would kill it for everyone.
           if (!cfg.is_platform_owned && cfg.bot_token) {
+            poller?.stop(cfg.bot_user_id);
             await telegramService.deleteWebhook(cfg.bot_token);
           }
         } catch { /* best-effort */ }

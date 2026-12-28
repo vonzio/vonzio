@@ -129,6 +129,21 @@ export class TelegramService {
     await this.call(botToken, "deleteWebhook", { drop_pending_updates: true }).catch(() => {});
   }
 
+  /** Where the bot sends its messages, or "" when they are to be fetched. */
+  async getWebhookUrl(botToken: string): Promise<string> {
+    return (await this.call<{ url?: string }>(botToken, "getWebhookInfo", {})).url ?? "";
+  }
+
+  /** The messages since `offset`; waits for one up to `waitSeconds` (25 at most: the audited http ends a call after 30). */
+  async getUpdates(
+    botToken: string,
+    offset: number | undefined,
+    waitSeconds: number,
+    allowedUpdates: string[] = ["message", "callback_query"],
+  ): Promise<Array<{ update_id: number }>> {
+    return this.call(botToken, "getUpdates", { offset, timeout: waitSeconds, allowed_updates: allowedUpdates }, (waitSeconds + 5) * 1000);
+  }
+
   async setMyCommands(
     botToken: string,
     commands: Array<{ command: string; description: string }>,
@@ -226,11 +241,13 @@ export class TelegramService {
     botToken: string,
     method: string,
     body: Record<string, unknown>,
+    timeoutMs?: number,
   ): Promise<T> {
     const res = await this.fetch(botToken, `${this.base}/bot${botToken}/${method}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
+      ...(timeoutMs && { timeoutMs }),
     });
     const data = await res.json() as { ok: boolean; result?: T; description?: string };
     if (!data.ok) {

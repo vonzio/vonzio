@@ -1,0 +1,104 @@
+import type { PluginLogger } from "@vonzio/plugin-api";
+import type { TelegramService } from "./telegram-service.js";
+
+/**
+ * Fetches the messages of the bots connected here, for an install Telegram
+ * can't reach: a webhook needs a public https address, this needs none. Each
+ * message is handed to the webhook's own route, so both ways do the same.
+ */
+
+export type UpdatesMode = "auto" | "webhook" | "polling";
+
+/** Telegram takes no webhook on plain http, nor on a machine's own name. */
+export function usesPolling(mode: UpdatesMode, publicUrl: string): boolean {
+  if (mode !== "auto") return mode === "polling";
+  const { protocol, hostname } = new URL(publicUrl);
+  return protocol !== "https:" || hostname === "localhost" || hostname.endsWith(".localhost") || hostname.endsWith(".local");
+}
+
+export interface PolledBot { botId: string; token: string; secret: string }
+
+/** Gives an update to the webhook route; its HTTP status. */
+export type Deliver = (bot: PolledBot, update: unknown) => Promise<number>;
+
+const WAIT_SECONDS = 25;
+const MAX_BACKOFF_MS = 60_000;
+
+export class UpdatePoller {
+  private running = new Map<string, { stopped: boolean }>();
+
+  constructor(
+    private telegram: TelegramService,
+    private deliver: Deliver,
+    private log: PluginLogger,
+    private sleep: (ms: number) => Promise<void> = (ms) => new Promise((done) => { setTimeout(done, ms).unref?.(); }),
+  ) {}
+
+  /** For a bot just connected: takes it over from wherever it was. */
+  async takeOver(bot: PolledBot): Promise<void> {
+    await this.telegram.deleteWebhook(bot.token);
+    this.start(bot);
+  }
+
+  /**
+   * For the bots known at startup. One with a webhook is left alone: it is
+   * served from elsewhere, as when this is a copy of another install.
+   */
+  async resume(bots: PolledBot[]): Promise<void> {
+    await Promise.all(bots.map(async (bot) => {
+      const url = await this.telegram.getWebhookUrl(bot.token).catch(() => "");
+      if (url) this.log.warn({ botId: bot.botId }, "telegram: this bot sends its messages to another address; connect it again to use it here");
+      else this.start(bot);
+    }));
+  }
+
+  stop(botId: string): void {
+    const run = this.running.get(botId);
+    if (run) run.stopped = true;
+    this.running.delete(botId);
+  }
+
+  stopAll(): void {
+    for (const botId of [...this.running.keys()]) this.stop(botId);
+  }
+
+  private start(bot: PolledBot): void {
+    this.stop(bot.botId);
+    const run = { stopped: false };
+    this.running.set(bot.botId, run);
+    void this.loop(bot, run);
+  }
+
+  private async loop(bot: PolledBot, run: { stopped: boolean }): Promise<void> {
+    let offset: number | undefined;
+    let failures = 0;
+    this.log.info({ botId: bot.botId }, "telegram: fetching messages");
+    while (!run.stopped) {
+      try {
+        const updates = await this.telegram.getUpdates(bot.token, offset, WAIT_SECONDS);
+        failures = 0;
+        for (const update of updates) {
+          if (run.stopped) return;
+          // Asking for the next one is what tells Telegram this one is done.
+          offset = update.update_id + 1;
+          const status = await this.deliver(bot, update);
+          if (status === 404) { this.stop(bot.botId); return; }
+          if (status >= 400) this.log.warn({ botId: bot.botId, status }, "telegram: a fetched message was refused");
+        }
+      } catch (err) {
+        if (run.stopped) return;
+        const message = err instanceof Error ? err.message : String(err);
+        if (/\b(?:Unauthorized|Not Found)\b/.test(message)) {
+          this.log.warn({ botId: bot.botId }, "telegram: the bot's token no longer works; connect it again");
+          this.stop(bot.botId);
+          return;
+        }
+        // "Conflict": the same bot is read by another install, or has a webhook.
+        const wait = /\bConflict\b/.test(message) ? MAX_BACKOFF_MS : Math.min(1000 * 2 ** failures, MAX_BACKOFF_MS);
+        failures++;
+        this.log.warn({ botId: bot.botId, err: message, wait }, "telegram: fetching messages failed");
+        await this.sleep(wait);
+      }
+    }
+  }
+}
