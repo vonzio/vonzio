@@ -33,6 +33,7 @@ describe.skipIf(!url)("Telegram chat, end to end", () => {
   let dashboards: Set<string>;
   let downloadMs = 0;
   let failDelete = false;
+  let submitGate: Promise<void> | null = null;
   /** The rows of the shared bot; null for a bot of one's own. */
   let rows: Array<typeof integration> | null = null;
   let integration: { id: string; user_id: string; type: string; updated_at?: string; config: Record<string, unknown> };
@@ -58,7 +59,7 @@ describe.skipIf(!url)("Telegram chat, end to end", () => {
   beforeEach(async () => {
     await server?.close();
     await pool.query("TRUNCATE telegram_active_sessions, telegram_sessions, telegram_playbook_threads, telegram_sent_messages");
-    messageId = 1000;
+    messageId = Date.now() % 1e9;
     messages = new Map();
     sent = [];
     hosts = new Set();
@@ -113,6 +114,7 @@ describe.skipIf(!url)("Telegram chat, end to end", () => {
       taskService: {
         submit: async (t: { session_id: string; prompt: string }) => {
           if (submitError) throw submitError;
+          if (submitGate) await submitGate;
           const task = { task_id: randomUUID(), session_id: t.session_id, prompt: t.prompt };
           submitted.push(task);
           return task;
@@ -267,8 +269,11 @@ describe.skipIf(!url)("Telegram chat, end to end", () => {
       id: `int_${user_id}`, user_id, type: "telegram", updated_at: "1",
       config: { bot_token: "", bot_user_id: BOT, webhook_secret: "s", is_platform_owned: true, ...extra },
     });
+    /** The last question asked; tapping it again finds it, though it was edited. */
+    let question: [number, { text: string; keyboard?: unknown }];
     const press = async (text: string) => {
-      const [id, m] = [...messages].reverse().find(([, x]) => x.keyboard)!;
+      question = [...messages].reverse().find(([, x]) => x.keyboard) ?? question;
+      const [id, m] = question;
       const button = (m.keyboard as { inline_keyboard: Array<Array<{ text: string; callback_data: string }>> }).inline_keyboard.flat().find((b) => b.text === text)!;
       await post({ callback_query: { id: "c", from, message: { message_id: id, chat, date: 0, text: m.text }, data: button.callback_data } });
     };
@@ -325,6 +330,45 @@ describe.skipIf(!url)("Telegram chat, end to end", () => {
       expect(texts().join()).not.toContain("secret");
     });
 
+    it("posts nothing of the old account that was still starting, or fails later", async () => {
+      let fail = (_e: Error) => {};
+      submitGate = new Promise((_, no) => { fail = no; });
+      await say("a slow one");
+      await vi.waitFor(() => expect(sessions.size).toBe(1));
+      submitGate = null;
+      // Its turn holds the queue until it is submitted, so go on in it first.
+      fail(new Error("the old account's key was refused"));
+      await vi.waitFor(() => expect(texts().at(-1)).toMatch(/^⚠️/));
+      submitGate = new Promise((_, no) => { fail = no; });
+      await say("again");
+      await new Promise((r) => setTimeout(r, 50));
+      await offered("AB12CD34");
+      await press("Switch");
+      await vi.waitFor(() => expect(texts().some((t) => t.startsWith("Switched."))).toBe(true));
+      const n = sent.length;
+      fail(new Error("the old account's key was refused"));
+      await new Promise((r) => setTimeout(r, 200));
+      expect(sent.length).toBe(n);
+      submitGate = null;
+    });
+
+    it("never opens the old account's session, even if its row came back", async () => {
+      await offered("AB12CD34");
+      await press("Switch");
+      await vi.waitFor(() => expect(texts().some((t) => t.startsWith("Switched."))).toBe(true));
+      dashboardChat("theirs", "amen");
+      await pool.query("INSERT INTO telegram_active_sessions (bot_user_id, chat_id, tg_user_id, session_id, profile_id, user_id, last_used_at) VALUES ($1,$2,$2,'theirs','p1','amen',$3)", [BOT, String(CHAT), new Date().toISOString()]);
+      expect((await turn(() => say("hello"))).session_id).not.toBe("theirs");
+    });
+
+    it("links one account when two links are opened at once", async () => {
+      rows = rows!.slice(1);
+      await Promise.all([say("/start AB12CD34"), say("/start FFFF0000")]);
+      await vi.waitFor(() => expect(sent.length).toBe(2));
+      expect(rows!.filter((r) => r.config.owner_tg_user_id).length).toBe(1);
+      expect(sent.join()).toMatch(/linked to another/);
+    });
+
     it("gives what is written right after Switch to the new account", async () => {
       await offered("AB12CD34");
       await Promise.all([press("Switch"), say("for the new one")]);
@@ -341,17 +385,22 @@ describe.skipIf(!url)("Telegram chat, end to end", () => {
       await vi.waitFor(() => expect(texts().some((t) => t.startsWith("Switched."))).toBe(true));
       await new Promise((r) => setTimeout(r, 100));
       expect(rows!.filter((r) => r.config.owner_tg_user_id).length).toBe(1);
-      expect(rows!.length).toBe(2);
+      await press("Switch");
+      await new Promise((r) => setTimeout(r, 50));
       expect(texts().some((t) => t.startsWith("That link"))).toBe(false);
     });
 
     it("undoes the switch when the old link can't be removed", async () => {
+      const mine = await turn(() => say("mine"));
       failDelete = true;
       await offered("AB12CD34");
       await press("Switch");
       await vi.waitFor(() => expect(texts().some((t) => t.startsWith("The switch didn't work"))).toBe(true));
       expect(owners()).toEqual([["amen", String(CHAT)], ["new", undefined], ["third", undefined]]);
       expect(rows![1].config.link_code).toBe("AB12CD34");
+      // What was open stays open, and its answer still comes.
+      await done(mine, "Still here");
+      expect((await turn(() => say("go on"))).session_id).toBe(mine.session_id);
     });
 
     it("offers nothing for a code nobody waits for", async () => {

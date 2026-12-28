@@ -214,8 +214,14 @@ interface TelegramCallbackQuery {
 // the same session. Every other turn is relayed once, when it is done, and
 // only when no dashboard is open on it.
 const liveAnswers = new Map<string, LiveAnswer>();
-/** The session each of them is for. */
-const answerSession = new WeakMap<LiveAnswer, string>();
+/**
+ * Sessions of a vonzio account that a chat no longer belongs to. Whatever of
+ * them is still under way, an answer or its error, is not posted there.
+ */
+const leftChat = new Set<string>();
+/** Questions whether to switch account that were answered: chat and message. */
+const answeredSwitches = new Set<string>();
+const inChat = (botUserId: string, chatId: number | string, sessionId: string) => `${botUserId}:${chatId}:${sessionId}`;
 
 // Tasks that are over, so a late event or a slow submit doesn't bring one back.
 const endedTasks = new Set<string>();
@@ -699,8 +705,13 @@ function registerWebhookRoute(server: FastifyInstance, opts: TelegramEventsRoute
     const text = (msg.text ?? "").trim();
     const linkMatch = text.match(/^\/(?:link|start)(?:@\w+)?\s+([A-Za-z0-9]+)/);
     if (linkMatch && cfg.link_code && linkMatch[1] === cfg.link_code) {
-      const refused = await claimBot(integration, cfg.bot_user_id, linkMatch[1], fromId, msg.chat.id);
-      if (refused) return { ok: false, reason: refused };
+      const claimed = await inOrder(cfg, msg.chat.id, async () => {
+        // Two links opened at once: the first one counts.
+        if (cfg.is_platform_owned && await rowNow({ ...integration, id: "" }, cfg, fromId)) return "linked_elsewhere";
+        return claimBot(integration, linkMatch[1], fromId);
+      });
+      if (typeof claimed === "string") return { ok: false, reason: claimed };
+      await forgetOtherAccounts(integration.user_id, cfg.bot_user_id, msg.chat.id);
       await telegramService.sendMessage(cfg.bot_token, {
         chat_id: String(msg.chat.id),
         text: "Linked. Send a message to start, or /help for commands.",
@@ -713,18 +724,16 @@ function registerWebhookRoute(server: FastifyInstance, opts: TelegramEventsRoute
 
   /**
    * Links a bot's row to the Telegram user who sent its code. Returns why not,
-   * or null when it is theirs.
+   * or what it takes to undo it.
    *
    * Race-safe via CAS on updated_at: two people sending the same code at once
    * can't both be told "Linked".
    */
   async function claimBot(
-    integration: { id: string; user_id: string },
-    botUserId: string,
+    integration: { id: string },
     code: string,
     fromId: string,
-    chatId: number,
-  ): Promise<"not_owner" | "not_linked" | null> {
+  ): Promise<"not_owner" | "not_linked" | { before: TelegramConfig; updatedAt: string }> {
     const fresh = await integrationService.get(integration.id, { decrypt: true });
     const freshCfg = fresh?.config as unknown as TelegramConfig | undefined;
     if (!fresh || !freshCfg || freshCfg.owner_tg_user_id) return "not_owner";
@@ -737,35 +746,31 @@ function registerWebhookRoute(server: FastifyInstance, opts: TelegramEventsRoute
       { expectUpdatedAt: fresh.updated_at },
     );
     if (!updated) return "not_owner";
-    // Nothing of the vonzio account this chat belonged to before: neither its
-    // open session, nor the answers of the others, even one being written.
-    const left = new Set((await sessionsHere(botUserId, chatId))
-      .filter((s) => s.user_id !== integration.user_id).map((s) => s.session_id));
-    for (const [taskId, answer] of liveAnswers) {
-      if (!left.has(answerSession.get(answer) ?? "")) continue;
-      liveAnswers.delete(taskId);
-      void answer.stop().catch(() => {});
-    }
+    return { before: freshCfg, updatedAt: updated.updated_at };
+  }
+
+  /**
+   * Nothing of the vonzio account a chat belonged to before reaches it: neither
+   * its open session, nor the answers of the others, even one being written.
+   */
+  async function forgetOtherAccounts(userId: string, botUserId: string, chatId: number): Promise<void> {
+    const left = (await db.select({ session_id: schema.telegramSessions.session_id }).from(schema.telegramSessions)
+      .where(and(
+        eq(schema.telegramSessions.bot_user_id, botUserId),
+        eq(schema.telegramSessions.chat_id, String(chatId)),
+        ne(schema.telegramSessions.user_id, userId),
+      ))).map((row) => row.session_id);
+    for (const sessionId of left) leftChat.add(inChat(botUserId, chatId, sessionId));
     await db.delete(schema.telegramActiveSessions).where(and(
       eq(schema.telegramActiveSessions.bot_user_id, botUserId),
       eq(schema.telegramActiveSessions.chat_id, String(chatId)),
-      ne(schema.telegramActiveSessions.user_id, integration.user_id),
+      ne(schema.telegramActiveSessions.user_id, userId),
     ));
     await db.delete(schema.telegramSessions).where(and(
       eq(schema.telegramSessions.bot_user_id, botUserId),
       eq(schema.telegramSessions.chat_id, String(chatId)),
-      ne(schema.telegramSessions.user_id, integration.user_id),
+      ne(schema.telegramSessions.user_id, userId),
     ));
-    return null;
-  }
-
-  function sessionsHere(botUserId: string, chatId: number) {
-    return db.select({ session_id: schema.telegramSessions.session_id, user_id: schema.telegramSessions.user_id })
-      .from(schema.telegramSessions)
-      .where(and(
-        eq(schema.telegramSessions.bot_user_id, botUserId),
-        eq(schema.telegramSessions.chat_id, String(chatId)),
-      ));
   }
 
   type Row = { id: string; user_id: string; config: Record<string, unknown> };
@@ -832,6 +837,11 @@ function registerWebhookRoute(server: FastifyInstance, opts: TelegramEventsRoute
         await telegramService.sendMessage(cfg.bot_token, {
           chat_id: String(msg.chat.id),
           text: "This bot only works in private chats.",
+        });
+      } else if (auth.reason === "linked_elsewhere") {
+        await telegramService.sendMessage(cfg.bot_token, {
+          chat_id: String(msg.chat.id),
+          text: "This chat was just linked to another vonzio account. Open the link again to switch.",
         });
       } else if (auth.reason === "not_owner") {
         await telegramService.sendMessage(cfg.bot_token, {
@@ -1111,7 +1121,8 @@ function registerWebhookRoute(server: FastifyInstance, opts: TelegramEventsRoute
         // never reaches Telegram. Found by tester report: tap claimed,
         // user replied, agent responded — but the response evaporated
         // because the relay had no chat to send it to.
-        const restored = await resumeSession(integration, cfg, chatId, tgUserId, sessionId);
+        const restored = await inOrder(cfg, chatId, async () =>
+          await rowNow(integration, cfg, fromId) === integration && resumeSession(integration, cfg, chatId, tgUserId, sessionId));
         if (!restored) {
           await telegramService.answerCallbackQuery(cfg.bot_token, cq.id, { text: "Session unavailable." });
           return;
@@ -1212,13 +1223,16 @@ function registerWebhookRoute(server: FastifyInstance, opts: TelegramEventsRoute
       void telegramService.answerCallbackQuery(cfg.bot_token, cq.id).catch(() => {});
       await inOrder(cfg, chatId, async () => {
         // Tapped twice, or on two such questions: the first one counted.
-        if (await rowNow(integration, cfg, fromId) !== integration) return;
+        const question = `${chatId}:${messageId}`;
+        if (answeredSwitches.has(question) || await rowNow(integration, cfg, fromId) !== integration) return;
+        answeredSwitches.add(question);
         if (!code) {
           await say("Nothing changed: this chat stays with your current vonzio account.");
           return;
         }
         const next = await pendingRow(cfg, integration.user_id, code);
-        if (!next || await claimBot(next, cfg.bot_user_id, code, fromId, chatId)) {
+        const claimed = next && await claimBot(next, code, fromId);
+        if (!next || !claimed || typeof claimed === "string") {
           await say("That link is no longer valid, so nothing changed. Get a new code in vonzio: Settings → Integrations → Telegram.");
           return;
         }
@@ -1227,10 +1241,14 @@ function registerWebhookRoute(server: FastifyInstance, opts: TelegramEventsRoute
           await integrationService.delete(integration.id);
         } catch (err) {
           server.log.error({ err }, "Telegram switch: the old link could not be removed");
-          await integrationService.update(next.id, { config: next.config });
-          await say("The switch didn't work, so nothing changed. Try again in a moment.");
+          await integrationService.update(
+            next.id, { config: claimed.before as unknown as Record<string, unknown> }, { expectUpdatedAt: claimed.updatedAt },
+          ).catch((e) => server.log.error({ err: e, integrationId: next.id }, "Telegram switch: could not be undone"));
+          await say("The switch didn't work, so nothing changed. Open the link again in a moment.");
           return;
         }
+        await forgetOtherAccounts(next.user_id, cfg.bot_user_id, chatId)
+          .catch((err) => server.log.error({ err }, "Telegram switch: sessions of the old account not removed"));
         await say("Switched. This chat now belongs to the vonzio account whose link you opened. Send a message to start.");
       });
       return;
@@ -1441,6 +1459,7 @@ function registerWebhookRoute(server: FastifyInstance, opts: TelegramEventsRoute
         eq(schema.telegramActiveSessions.bot_user_id, cfg.bot_user_id),
         eq(schema.telegramActiveSessions.chat_id, String(chatId)),
         eq(schema.telegramActiveSessions.tg_user_id, tgUserId),
+        eq(schema.telegramActiveSessions.user_id, integration.user_id),
       ));
     const active = rows[0];
     if (!active) {
@@ -1561,6 +1580,7 @@ function registerWebhookRoute(server: FastifyInstance, opts: TelegramEventsRoute
         eq(schema.telegramActiveSessions.bot_user_id, cfg.bot_user_id),
         eq(schema.telegramActiveSessions.chat_id, String(chatId)),
         eq(schema.telegramActiveSessions.tg_user_id, tgUserId),
+        eq(schema.telegramActiveSessions.user_id, integration.user_id),
       ));
     if (rows.length === 0) return null;
 
@@ -1613,6 +1633,8 @@ function registerWebhookRoute(server: FastifyInstance, opts: TelegramEventsRoute
         eq(schema.telegramActiveSessions.bot_user_id, cfg.bot_user_id),
         eq(schema.telegramActiveSessions.chat_id, chatIdStr),
         eq(schema.telegramActiveSessions.tg_user_id, tgUserId),
+        // Never the session of a vonzio account this chat belonged to before.
+        eq(schema.telegramActiveSessions.user_id, integration.user_id),
       )))[0] ?? null;
     // Null when the session was deleted or isn't this user's.
     const switchTo = async (sessionId: string) =>
@@ -1992,15 +2014,7 @@ function registerWebhookRoute(server: FastifyInstance, opts: TelegramEventsRoute
       const { task_id } = await submit();
       // It may be over already: a missing key fails at once.
       if (endedTasks.has(task_id)) await answer.stop();
-      else {
-        liveAnswers.set(task_id, answer);
-        answerSession.set(answer, sessionId);
-        // The chat may have moved to another vonzio account meanwhile.
-        if (cfg.is_platform_owned && !(await sessionsHere(cfg.bot_user_id, chatId)).some((s) => s.session_id === sessionId)) {
-          liveAnswers.delete(task_id);
-          await answer.stop();
-        }
-      }
+      else liveAnswers.set(task_id, answer);
     } catch (err) {
       server.log.error({ err, sessionId }, "Telegram turn could not start");
       await answer.stop(`⚠️ ${sanitizeTaskErrorForChat(err instanceof Error ? err.message : undefined)}`);
@@ -2130,6 +2144,7 @@ function registerWebhookRoute(server: FastifyInstance, opts: TelegramEventsRoute
       }
     }
 
+    leftChat.delete(inChat(cfg.bot_user_id, chatId, sessionId));
     return true;
   }
 }
@@ -2345,6 +2360,7 @@ function createLiveAnswer(
 ): LiveAnswer {
   const { telegramService: tg, imageRewriterService } = opts;
   const { botToken, chatId } = chat;
+  const gone = () => leftChat.has(inChat(chat.botUserId, chatId, sessionId));
 
   async function render(markdown: string): Promise<RenderedBlock> {
     // Strip inline `![]()` images (sent as photos below) AND sign clickable
@@ -2367,13 +2383,14 @@ function createLiveAnswer(
     return {
       chunks,
       after: async () => {
-        if (long) {
+        if (long && !gone()) {
           await tg.sendDocument(botToken, chatId, `response-${sessionId.slice(0, 8)}.md`, body, { caption: "Full response" })
             .catch((err) => server.log.error({ err, sessionId }, "Failed to upload response document"));
         }
         // Telegram's servers fetch the signed URL (the _pvt query param is
         // the auth; no cookie sharing needed).
         for (const img of images) {
+          if (gone()) return;
           await tg.sendPhoto(botToken, chatId, img.url, { caption: img.alt && img.alt !== "image" ? img.alt : undefined })
             .catch((err) => server.log.warn({ err, sessionId, url: img.url }, "Telegram sendPhoto failed"));
         }
@@ -2382,18 +2399,18 @@ function createLiveAnswer(
   }
 
   return new LiveAnswer({
-    send: async (text, o) => (await tg.sendMessage(botToken, {
+    send: async (text, o) => gone() ? 0 : (await tg.sendMessage(botToken, {
       chat_id: chatId,
       text,
       disable_web_page_preview: true,
       ...(o?.html ? { parse_mode: "HTML" as const } : {}),
     })).message_id,
-    edit: (id, text, o) => tg.editMessageText(botToken, chatId, id, text, o?.html ? { parse_mode: "HTML" } : undefined),
-    remove: (id) => tg.deleteMessage(botToken, chatId, id),
-    typing: () => void tg.sendChatAction(botToken, chatId, "typing").catch(() => {}),
+    edit: async (id, text, o) => gone() ? undefined : tg.editMessageText(botToken, chatId, id, text, o?.html ? { parse_mode: "HTML" } : undefined),
+    remove: async (id) => id === 0 ? undefined : tg.deleteMessage(botToken, chatId, id),
+    typing: () => gone() ? undefined : void tg.sendChatAction(botToken, chatId, "typing").catch(() => {}),
   }, {
     render,
-    onSent: (ids) => void recordSent(opts.db, { bot_user_id: chat.botUserId, chat_id: chatId }, sessionId, "answer", ids)
+    onSent: (ids) => gone() ? undefined : void recordSent(opts.db, { bot_user_id: chat.botUserId, chat_id: chatId }, sessionId, "answer", ids)
       .catch((err) => server.log.warn({ err, sessionId }, "Telegram message not recorded")),
     onError: (err, what) => server.log.warn({ err, sessionId, what }, "Telegram answer: a call failed"),
   });
