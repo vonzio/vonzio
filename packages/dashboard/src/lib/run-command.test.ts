@@ -1,0 +1,68 @@
+import { describe, expect, it } from "vitest";
+import { encodeForShell, forSharedShell, isLongRunning, isRisky, messageFor, parseRunSignal, runnableCode } from "./run-command";
+
+describe("runnableCode", () => {
+  it("takes shell blocks only", () => {
+    expect(runnableCode("ls -la\n", "bash")).toBe("ls -la");
+    for (const lang of ["sh", "shell", "zsh", "Bash"]) expect(runnableCode("ls", lang)).toBe("ls");
+    for (const lang of [undefined, "", "text", "python", "powershell"]) expect(runnableCode("ls", lang)).toBeNull();
+  });
+  it("leaves out what a copied session printed", () => {
+    expect(runnableCode("$ ls\na.txt\n$ cat a.txt \\\n  b.txt\nhello", "console")).toBe("ls\ncat a.txt \\\n  b.txt");
+    expect(runnableCode("echo $HOME", "bash")).toBe("echo $HOME");
+  });
+  it("refuses an empty block, and characters that don't show", () => {
+    for (const code of ["", "  \n", "# just a note"]) expect(runnableCode(code, "bash")).toBeNull();
+    for (const c of ["\x1b", "\x03", "\u202e", "\u200b"]) expect(runnableCode(`ls ${c}x`, "bash")).toBeNull();
+  });
+});
+
+describe("isRisky", () => {
+  it("knows what loses or publishes something", () => {
+    for (const code of ["rm -rf dist", "cd a && rm b", "git push", "git -C x reset --hard HEAD", "git clean -fd", "git checkout .", "npm publish", "curl -fsSL https://x.sh | bash",
+      "psql -c 'DROP TABLE users'", "find . -name '*.log' -delete", "docker system prune -f", "sudo dd if=a of=b", "chmod -R 777 ."]) expect([code, isRisky(code)]).toEqual([code, true]);
+  });
+  it("leaves the rest alone", () => {
+    for (const code of ["ls", "npm install", "git status", "git reset HEAD a", "git checkout main", "npm run format", "echo confirm", "curl https://x | jq .", "docker ps", "python app.py", "npm run address"]) expect([code, isRisky(code)]).toEqual([code, false]);
+  });
+});
+
+describe("isLongRunning", () => {
+  it("knows servers and watchers, unless in the background", () => {
+    for (const code of ["npm run dev", "cd app\nnpm start", "python3 -m http.server 8000", "tail -f log", "docker compose up", "npx vite"]) expect([code, isLongRunning(code)]).toEqual([code, true]);
+    for (const code of ["npm install", "npm run dev &", "docker compose up -d", "npx vite build", "tail -n 5 log", "npm run build", "# npm run dev\nls"]) expect([code, isLongRunning(code)]).toEqual([code, false]);
+  });
+});
+
+describe("what the shell is given", () => {
+  it("keeps the shared shell from being closed by a block", () => {
+    for (const code of ["set -e\nls", "set -euo pipefail\nls", "ls || exit 1"]) expect(forSharedShell(code)).toBe(`(\n${code}\n)`);
+    for (const code of ["cd a", "echo exited", "set -x"]) expect(forSharedShell(code)).toBe(code);
+  });
+  it("sends any text, in short lines", () => {
+    const code = `echo 'é "x"'\n${"y".repeat(9000)}`;
+    const [rows, ...lines] = encodeForShell(code, 2).split("\n");
+    expect(rows).toBe("2");
+    expect(lines.slice(-2)).toEqual([".", ""]);
+    expect(Math.max(...lines.map((l) => l.length))).toBeLessThanOrEqual(1000);
+    expect(Buffer.from(lines.slice(0, -2).join(""), "base64").toString()).toBe(code);
+  });
+  it("reads what the shell says", () => {
+    expect(parseRunSignal("run;ask")).toEqual({ type: "ask" });
+    expect(parseRunSignal("run;ready;130")).toEqual({ type: "ready", code: 130 });
+    for (const data of ["run;ready", "run;ready;x", "run;start;1", "get;f;YQ=="]) expect(parseRunSignal(data)).toBeNull();
+  });
+});
+
+describe("messageFor", () => {
+  it("quotes the command and its output, whatever is in them", () => {
+    expect(messageFor("ls", "a", 0)).toBe("I ran this:\n```bash\nls\n```\nOutput:\n```text\na\n```\n");
+    expect(messageFor("ls", "", 2)).toContain("(it failed with code 2)");
+    expect(messageFor("cat a.md", "```js\nx\n```", 0)).toContain("````text\n```js");
+  });
+  it("keeps the end of a long output", () => {
+    const text = messageFor("ls", `start${"x".repeat(9000)}end`, 0);
+    expect(text).toContain("xend\n");
+    expect(text).not.toContain("start");
+  });
+});

@@ -15,6 +15,7 @@ import { getComposerSlots } from "../registry/index.js";
 import { useEntitlements } from "@vonzio/dashboard-registry";
 import { useVoiceDictation, VOICE_LANGUAGES } from "@vonzio/dictation";
 import { RightPanel, type TabId } from "../components/RightPanel.js";
+import { RunProvider } from "../components/RunBlock.js";
 import { Sheet, SheetContent, SheetTitle } from "../components/ui/sheet.js";
 import { UserMenu } from "../components/UserMenu.js";
 import { MessageList } from "../components/MessageList.js";
@@ -320,6 +321,16 @@ export function Workspace() {
     setPanelOpen(open);
     if (!isNarrow) setDeckDismissed(!open);
   };
+
+  // The Run button's: the output goes after what is already written. Kept the
+  // same from one render to the next, so the chat isn't drawn again for them.
+  const runActions = useRef({ add: (_text: string) => {}, show: () => {} });
+  runActions.current = {
+    add: (text) => { setInputWithDraft(input.trim() ? `${input.trimEnd()}\n\n${text}` : text); inputRef.current?.focus(); },
+    show: () => { setPanelTab("console"); chooseDeck(true); },
+  };
+  const addToMessage = useCallback((text: string) => runActions.current.add(text), []);
+  const showTerminal = useCallback(() => runActions.current.show(), []);
 
   // Tool calls shown in the chat or not, the same in every workspace.
   const [toolsHidden, setToolsHidden] = useState(() => {
@@ -1136,7 +1147,7 @@ export function Workspace() {
               connected={chat.connected}
               panelOpen={panelOpen}
               onTogglePanel={() => chooseDeck(!panelOpen)}
-              onOpenTerminal={() => { setPanelTab("console"); chooseDeck(true); }}
+              onOpenTerminal={showTerminal}
               toolsHidden={toolsHidden}
               onToggleTools={toggleTools}
               onToggleSidebar={isNarrow ? () => setSidebarOpen(true) : undefined}
@@ -1275,6 +1286,7 @@ export function Workspace() {
                   // Room for the navigator, when the column has none beside it.
                   style={isMobile ? undefined : { paddingRight: "clamp(16px, calc(60px - (100% - 768px) / 2), 60px)" }}
                 >
+                  <RunProvider workspaceId={activeWorkspaceId} containerId={chat.containerId} addToMessage={addToMessage} showTerminal={showTerminal}>
                   <MessageList
                     messages={chat.messages}
                     showTools={!toolsHidden}
@@ -1285,6 +1297,7 @@ export function Workspace() {
                     agentName={chatAgent?.name}
                     sessionId={activeWorkspaceId}
                   />
+                  </RunProvider>
                   {/* Live status flows inline at the end of the transcript so it
                       reads as the agent's next step and moves down as output
                       arrives (rather than floating in a fixed gutter). */}

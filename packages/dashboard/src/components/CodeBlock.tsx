@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Copy, Check } from "lucide-react";
 import type { Highlighter } from "shiki";
 import { useTheme } from "../hooks/useTheme.js";
+import { RunButtons, RunOutput } from "./RunBlock.js";
 
 // Languages we ship with the lazy highlighter. Anything else falls back to plain text.
 const SHIKI_LANGS = [
@@ -91,10 +92,12 @@ interface Props {
   showLineNumbers?: boolean;
   /** Optional title shown in the header (e.g., file name). */
   title?: string;
+  /** For a shell block that can be run: what to run, and what tells it from the others. */
+  run?: { key: string; code: string } | null;
 }
 
 /** Syntax-highlighted code block with optional line numbers. */
-export function CodeBlock({ code, lang, showLineNumbers = true, title }: Props) {
+export function CodeBlock({ code, lang, showLineNumbers = true, title, run }: Props) {
   const normalized = normalizeLang(lang);
   const { surface } = useTheme();
   const theme = surface === "paper" ? SHIKI_THEME_LIGHT : SHIKI_THEME_DARK;
@@ -164,10 +167,12 @@ export function CodeBlock({ code, lang, showLineNumbers = true, title }: Props) 
               {normalized}
             </span>
           )}
+          <span className="ml-auto" />
+          {run && <RunButtons runKey={run.key} code={run.code} />}
           <button
             type="button"
             onClick={copy}
-            className="ml-auto vz-action-btn"
+            className="vz-action-btn"
             style={{ width: 22, height: 22 }}
             title={copied ? "Copied" : "Copy code"}
           >
@@ -194,6 +199,7 @@ export function CodeBlock({ code, lang, showLineNumbers = true, title }: Props) 
           </pre>
         </div>
       )}
+      {run && <RunOutput runKey={run.key} />}
     </div>
   );
 }

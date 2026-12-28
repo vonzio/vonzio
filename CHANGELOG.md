@@ -15,6 +15,12 @@ All notable changes to vonzio OSS core are recorded here. Releases are cut as
 
 ### Added
 
+- **Run a shell block from the chat.** Shell blocks in an answer have a Run
+  button: the command runs in the chat's workspace, and what it prints shows
+  under it. A chat's blocks share one terminal, in the Console tab, so a folder
+  or a variable set by one is there for the next. Commands that delete or
+  publish ask first, and the agent sees an output only if you add it to your
+  message.
 - **One list of model connections, in setup and in Settings → Connections.** It
   replaces the two-step setup and the Keys table. Pick the one your default
   agent uses, and its model and small model, in its row; vonzio remembers the
@@ -135,6 +141,7 @@ All notable changes to vonzio OSS core are recorded here. Releases are cut as
 
 ### Fixed
 
+- **Letters in the Console are no longer spread out,** nor its lines cramped.
 - **Links to your apps work whatever is around them.** In bold or written as
   code, a preview link broke, and took the text after it along. One written as
   code is now a link you can click.

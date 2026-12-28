@@ -2,7 +2,7 @@
  * Shared chat components.
  * Extracted from Playground.tsx to avoid duplication.
  */
-import { useState, useEffect, useMemo, useRef } from "react";
+import { memo, useState, useEffect, useMemo, useRef } from "react";
 import { ChevronDown, ChevronRight, Loader2, Copy, Check, Trash2, FileText, FilePlus, FileEdit, Search, FolderSearch, Wrench, GitBranch, Download, Terminal, MessageCircleQuestion, Maximize2, Minimize2, Globe, Image as ImageIcon } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -13,6 +13,7 @@ import { CodeBlock } from "./CodeBlock.js";
 import { mathOf } from "./Math.js";
 import { MATH_OPTIONS, normalizeMath } from "../lib/math.js";
 import { openEmphasis, rehypePreviewToken, stripPreviewToken } from "../lib/preview-token.js";
+import { runnableCode } from "../lib/run-command.js";
 import { parseWebResults, siteOf } from "../lib/web-search.js";
 
 mermaid.initialize({ startOnLoad: false, theme: "neutral", securityLevel: "strict", suppressErrorRendering: true });
@@ -297,8 +298,11 @@ function MermaidBlock({ code, isStreaming }: { code: string; isStreaming?: boole
   );
 }
 
-export function MarkdownContent({ content, isStreaming }: { content: string; isStreaming?: boolean }) {
+// memo: a render of the list would give each code block a new start.
+export const MarkdownContent = memo(function MarkdownContent({ content, isStreaming }: { content: string; isStreaming?: boolean }) {
   const processed = useMemo(() => normalizeMath(linkifyText(content)), [content]);
+  // The same when the chat is opened again. The links' tokens are not.
+  const replyKey = useMemo(() => stripPreviewToken(content).slice(0, 300), [content]);
 
   return (
     <ReactMarkdown
@@ -334,7 +338,9 @@ export function MarkdownContent({ content, isStreaming }: { content: string; isS
               return <MermaidBlock code={code} isStreaming={isStreaming} />;
             }
             const lang = cls.startsWith("language-") ? cls.slice("language-".length) : undefined;
-            return <CodeBlock code={code} lang={lang} />;
+            // Not before the answer is complete: the block may not be.
+            const command = isStreaming ? null : runnableCode(code, lang);
+            return <CodeBlock code={code} lang={lang} run={command ? { key: `${replyKey}\n${command}`, code: command } : null} />;
           }
           return <CodeBlock code={String(children ?? "")} />;
         },
@@ -367,7 +373,7 @@ export function MarkdownContent({ content, isStreaming }: { content: string; isS
       {processed}
     </ReactMarkdown>
   );
-}
+});
 
 // ─── Tool Renderers ──────────────────────────────────────────────────
 
