@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import { Image, FileText, Loader2, Target, Check, Copy, BookOpen } from "lucide-react";
-import { type ChatMessage, type ParsedTable, ToolBlock, MarkdownContent, detectCSV, TableView, extractCitations, isHiddenTool, opensItself } from "./ChatCore.js";
+import { type ChatMessage, type ParsedTable, ToolBlock, MarkdownContent, replyStart, detectCSV, TableView, extractCitations, isHiddenTool, opensItself } from "./ChatCore.js";
 import { ToolGroup } from "./ToolGroup.js";
 import { withAnsweredQuestions } from "../lib/answered-questions.js";
 import { groupToolCalls, type ToolCall } from "../lib/tool-groups.js";
@@ -351,6 +351,16 @@ export function MessageList({
   sessionId?: string | null;
 }) {
   const messages = useMemo(() => withAnsweredQuestions(received), [received]);
+  // Two replies can be the same: their blocks still run apart.
+  const repeats = useMemo(() => {
+    const seen = new Map<string, number>();
+    return new Map(messages.filter((m) => m.role === "assistant" && m.content.includes("```")).map((m) => {
+      const start = replyStart(m.content);
+      const n = seen.get(start) ?? 0;
+      seen.set(start, n + 1);
+      return [m.id, n] as const;
+    }));
+  }, [messages]);
   const agent = agentLabel(agentName);
   const [sourceViewer, setSourceViewer] = useState<DocViewerTarget | null>(null);
 
@@ -794,7 +804,7 @@ export function MessageList({
                   setSourceViewer({ url, mediaType: mediaTypeFromUrl(url), name: nameFromUrl(url) });
                 }}
               >
-                <MarkdownContent content={cleanContent} isStreaming={isLastStreaming} />
+                <MarkdownContent content={cleanContent} isStreaming={isLastStreaming} repeat={repeats.get(msg.id)} />
                 {isLastStreaming && (
                   <span
                     className="inline-block ml-0.5 animate-pulse rounded-sm"

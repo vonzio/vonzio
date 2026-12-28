@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { encodeForShell, forSharedShell, isLongRunning, isRisky, messageFor, parseRunSignal, runnableCode } from "./run-command";
+import { rehypeBlockNumber, encodeForShell, forSharedShell, isLongRunning, isRisky, messageFor, parseRunSignal, runnableCode } from "./run-command";
 
 describe("runnableCode", () => {
   it("takes shell blocks only", () => {
@@ -10,6 +10,10 @@ describe("runnableCode", () => {
   it("leaves out what a copied session printed", () => {
     expect(runnableCode("$ ls\na.txt\n$ cat a.txt \\\n  b.txt\nhello", "console")).toBe("ls\ncat a.txt \\\n  b.txt");
     expect(runnableCode("echo $HOME", "bash")).toBe("echo $HOME");
+  });
+  it("refuses a session whose command goes on below", () => {
+    for (const code of ["$ cat > a.yaml <<'EOF'\nx: 1\nEOF", "$ echo 'a\nb'", "$ for i in 1 2; do\n> echo $i\n> done", "$ ls |\nwc"]) expect([code, runnableCode(code, "bash")]).toEqual([code, null]);
+    expect(runnableCode("cat > a.yaml <<'EOF'\nx: 1\nEOF", "bash")).toBe("cat > a.yaml <<'EOF'\nx: 1\nEOF");
   });
   it("refuses an empty block, and characters that don't show", () => {
     for (const code of ["", "  \n", "# just a note"]) expect(runnableCode(code, "bash")).toBeNull();
@@ -36,8 +40,8 @@ describe("isLongRunning", () => {
 
 describe("what the shell is given", () => {
   it("keeps the shared shell from being closed by a block", () => {
-    for (const code of ["set -e\nls", "set -euo pipefail\nls", "ls || exit 1"]) expect(forSharedShell(code)).toBe(`(\n${code}\n)`);
-    for (const code of ["cd a", "echo exited", "set -x"]) expect(forSharedShell(code)).toBe(code);
+    for (const code of ["set -e\nls", "set -euo pipefail\nls", "ls || exit 1", "if [ -f a ]; then exit; fi", "set -o errexit"]) expect(forSharedShell(code)).toBe(`(\n${code}\n)`);
+    for (const code of ["cd a", "echo exited", "set -x", "cd /tmp\necho 'Type exit to leave'", "# exit when done\nls", "docker exec -it a sh"]) expect(forSharedShell(code)).toBe(code);
   });
   it("sends any text, in short lines", () => {
     const code = `echo 'é "x"'\n${"y".repeat(9000)}`;
@@ -51,6 +55,15 @@ describe("what the shell is given", () => {
     expect(parseRunSignal("run;ask")).toEqual({ type: "ask" });
     expect(parseRunSignal("run;ready;130")).toEqual({ type: "ready", code: 130 });
     for (const data of ["run;ready", "run;ready;x", "run;start;1", "get;f;YQ=="]) expect(parseRunSignal(data)).toBeNull();
+  });
+});
+
+describe("rehypeBlockNumber", () => {
+  it("tells apart the blocks of a reply", () => {
+    const pre = () => ({ tagName: "pre", properties: {} as Record<string, unknown> });
+    const [a, b] = [pre(), pre()];
+    rehypeBlockNumber()({ children: [a, { tagName: "ul", children: [b] }] });
+    expect([a.properties["data-block"], b.properties["data-block"]]).toEqual(["0", "1"]);
   });
 });
 

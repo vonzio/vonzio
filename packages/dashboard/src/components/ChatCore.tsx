@@ -13,7 +13,7 @@ import { CodeBlock } from "./CodeBlock.js";
 import { mathOf } from "./Math.js";
 import { MATH_OPTIONS, normalizeMath } from "../lib/math.js";
 import { openEmphasis, rehypePreviewToken, stripPreviewToken } from "../lib/preview-token.js";
-import { runnableCode } from "../lib/run-command.js";
+import { rehypeBlockNumber, runnableCode } from "../lib/run-command.js";
 import { parseWebResults, siteOf } from "../lib/web-search.js";
 
 mermaid.initialize({ startOnLoad: false, theme: "neutral", securityLevel: "strict", suppressErrorRendering: true });
@@ -298,16 +298,24 @@ function MermaidBlock({ code, isStreaming }: { code: string; isStreaming?: boole
   );
 }
 
+/** What tells a reply from the others. Not its links' tokens: they change. */
+export const replyStart = (content: string) => stripPreviewToken(content.slice(0, 2000)).slice(0, 300);
+
 // memo: a render of the list would give each code block a new start.
-export const MarkdownContent = memo(function MarkdownContent({ content, isStreaming }: { content: string; isStreaming?: boolean }) {
+export const MarkdownContent = memo(function MarkdownContent({ content, isStreaming, repeat = 0 }: {
+  content: string;
+  isStreaming?: boolean;
+  /** How many replies before it begin the same (see replyStart). */
+  repeat?: number;
+}) {
   const processed = useMemo(() => normalizeMath(linkifyText(content)), [content]);
-  // The same when the chat is opened again. The links' tokens are not.
-  const replyKey = useMemo(() => stripPreviewToken(content).slice(0, 300), [content]);
+  // The same when the chat is opened again, unlike the id of its message.
+  const replyKey = useMemo(() => `${repeat}\n${replyStart(content)}`, [content, repeat]);
 
   return (
     <ReactMarkdown
       remarkPlugins={[remarkGfm, [remarkMath, MATH_OPTIONS]]}
-      rehypePlugins={[rehypeRaw, rehypePreviewToken]}
+      rehypePlugins={[rehypeRaw, rehypePreviewToken, rehypeBlockNumber]}
       components={{
         a: ({ href, children, ...props }) => (
           <a
@@ -324,7 +332,7 @@ export const MarkdownContent = memo(function MarkdownContent({ content, isStream
             {stripPreviewTokenChildren(children)}
           </a>
         ),
-        pre: ({ children }) => {
+        pre: ({ children, ...props }) => {
           // Intercept code blocks: extract the inner <code> child, then route
           // by language — mermaid renders as a diagram, everything else goes
           // through the syntax-highlighted CodeBlock with line numbers.
@@ -340,7 +348,7 @@ export const MarkdownContent = memo(function MarkdownContent({ content, isStream
             const lang = cls.startsWith("language-") ? cls.slice("language-".length) : undefined;
             // Not before the answer is complete: the block may not be.
             const command = isStreaming ? null : runnableCode(code, lang);
-            return <CodeBlock code={code} lang={lang} run={command ? { key: `${replyKey}\n${command}`, code: command } : null} />;
+            return <CodeBlock code={code} lang={lang} run={command ? { key: `${(props as Record<string, unknown>)["data-block"]}\n${replyKey}\n${command}`, code: command } : null} />;
           }
           return <CodeBlock code={String(children ?? "")} />;
         },

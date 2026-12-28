@@ -17,6 +17,11 @@ export function runnableCode(code: string, lang?: string): string | null {
       goesOn = command.endsWith("\\");
     }
     text = lines.join("\n");
+    // One that goes on in the lines below, which can't be told from what it
+    // printed: without them it could do something else, such as empty a file.
+    const open = lines.some((line) => /<<|(?:\b(?:do|then|else|in)|[{(|]|&&)\s*$/.test(line)
+      || [/'/g, /"/g, /`/g].some((quote) => (line.match(quote)?.length ?? 0) % 2));
+    if (open) return null;
   }
   text = text.trim();
   // Nothing but comments.
@@ -56,10 +61,23 @@ export const isLongRunning = (code: string): boolean => {
   return !!line && !/&\s*$/.test(line);
 };
 
+interface HastNode { tagName?: string; properties?: Record<string, unknown>; children?: HastNode[] }
+/** Numbers a reply's code blocks: two can hold the same command. */
+export function rehypeBlockNumber() {
+  return (tree: HastNode) => {
+    let n = 0;
+    const visit = (node: HastNode) => {
+      if (node.tagName === "pre") node.properties = { ...node.properties, "data-block": String(n++) };
+      node.children?.forEach(visit);
+    };
+    visit(tree);
+  };
+}
+
 /** What the shared shell is given. `exit` and `set -e` would end that shell, so
  *  a block with one runs on its own: what it sets doesn't stay. */
 export const forSharedShell = (code: string): string =>
-  /\bexit\b|\bset\s+(?:-\w*e|-o\s+errexit)|\bexec\s/.test(code) ? `(\n${code}\n)` : code;
+  /(?:^|[;&|({]|\b(?:then|do|else)\b)[ \t]*(?:exit\b|exec\s|set\s+(?:-\w*e|-\w*o\s+errexit))/m.test(code) ? `(\n${code}\n)` : code;
 
 /** The lines `_vz_run` reads (terminal-run.ts). A terminal's line holds 4095 characters. */
 export function encodeForShell(code: string, rows = 1): string {
