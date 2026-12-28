@@ -16,4 +16,8 @@ describe("RUN_ENV", () => {
     const { stdout, stderr } = bash('eval "$PROMPT_COMMAND" > /dev/null; type -t _vz_run; bash -c \'echo "[$PROMPT_COMMAND$PS0$(type -t _vz_run)]"\'');
     expect([stdout, stderr]).toEqual(["function\n[]\n", ""]);
   });
+  it("goes to the folder a block run aside ended in, if it says one", () => {
+    const { stdout, stderr } = bash('cd /; f=$(mktemp); echo /usr > $f; _vz_run $f 3; echo "$? $PWD"; f=$(mktemp); _vz_run $f 0; echo "$? $PWD"; ls $f 2>/dev/null');
+    expect([stdout, stderr]).toEqual(["3 /usr\n0 /usr\n", ""]);
+  });
 });

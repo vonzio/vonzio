@@ -28,13 +28,13 @@
 const RUN = `() {
   local s l n a f c=
   if [ $# = 2 ]; then
-    l=$(cat "$1"; printf x); rm -f "$1"; l=\${l%?x}
+    l=$(cat "$1"; printf x); rm -f "$1"; l=\${l%x}; l=\${l%$'\\n'}
     [ -z "$l" ] || [ "$l" = "$PWD" ] || cd "$l"
     return "$2"
   fi
   s=$(stty -g < /dev/tty); stty -echo < /dev/tty
   printf '\\033[?1047l\\033]7337;run;ask\\007' > /dev/tty
-  read -r n a < /dev/tty
+  IFS=' ' read -r n a < /dev/tty
   while IFS= read -r l < /dev/tty && [ "$l" != . ]; do c+=$l; done
   stty "$s" < /dev/tty
   c=$(printf %s "$c" | base64 -d; printf x); c=\${c%x}
