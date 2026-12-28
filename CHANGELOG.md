@@ -141,6 +141,13 @@ All notable changes to vonzio OSS core are recorded here. Releases are cut as
 
 ### Fixed
 
+- **A new Git connection is used by your agents.** Deleting one left it on the
+  agents that used it, which then had no access and ignored the new one. They
+  now let go of it, and those already in that state are repaired. An agent left
+  with none uses all of your connections, as one without a selection does.
+- **A Console opened in an existing chat uses your current Git connections,** not
+  those of when the chat began.
+- **A Git connection that no longer works** doesn't stop a chat from starting.
 - **Letters in the Console are no longer spread out,** nor its lines cramped.
 - **Links to your apps work whatever is around them.** In bold or written as
   code, a preview link broke, and took the text after it along. One written as

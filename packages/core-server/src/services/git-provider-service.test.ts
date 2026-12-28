@@ -1,5 +1,7 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
-import { type DB } from "../db/index.js";
+import { eq, sql } from "drizzle-orm";
+import { schema, type DB } from "../db/index.js";
+import { runMigrations } from "../db/migrations.js";
 import { createTestDB } from "../db/test-utils.js";
 import { GitProviderService, type InstallationTokenMinter } from "./git-provider-service.js";
 
@@ -63,5 +65,81 @@ describe("GitProviderService — GitHub App installs", () => {
     const p = await svc.create({ name: "pat", type: "github", token: "ghp_real" });
     const secret = await svc.getWithSecret(p.id);
     expect(secret?.token).toBe("ghp_real");
+  });
+});
+
+describe("the connections of an agent", () => {
+  let handle: DB;
+  let svc: GitProviderService;
+  let n = 0;
+
+  beforeEach(async () => {
+    handle = await createTestDB();
+    svc = new GitProviderService(handle.db, ENCRYPTION_KEY, {
+      getInstallationToken: async () => { throw new Error("app uninstalled"); },
+    });
+  });
+  afterEach(async () => { await handle.close(); });
+
+  const connect = async (token: string, userId = "u1", type: "github" | "gitlab" = "github") => {
+    const { id } = await svc.create({ name: token, type, token, user_name: token }, userId);
+    await handle.db.update(schema.gitProviders).set({ created_at: `2026-01-0${++n % 9 + 1}` }).where(eq(schema.gitProviders.id, id));
+    return id;
+  };
+  const addAgent = (id: string, linked: string[]) => handle.db.execute(sql`INSERT INTO profiles (id, name, slug, user_id, git_provider_id, git_provider_ids, created_at)
+    VALUES (${id}, ${id}, ${id}, 'u1', ${linked[0] ?? null}, ${JSON.stringify(linked)}::jsonb, '2026-01-01')`);
+  const linkedTo = async (id: string) => {
+    const [row] = await handle.db.select().from(schema.profiles).where(eq(schema.profiles.id, id));
+    return [row.git_provider_id, row.git_provider_ids];
+  };
+
+  it("lose one that is deleted, and keep the others", async () => {
+    n = 0;
+    const [a, b, c] = [await connect("a"), await connect("b"), await connect("c")];
+    await addAgent("three", [a, b, c]);
+    await addAgent("only", [a]);
+    await addAgent("other", [b]);
+    expect(await svc.delete(a)).toBe(true);
+    expect(await linkedTo("three")).toEqual([b, [b, c]]);
+    expect(await linkedTo("only")).toEqual([null, []]);
+    expect(await linkedTo("other")).toEqual([b, [b]]);
+    expect(await svc.delete(a)).toBe(false);
+  });
+
+  it("are those it is linked to, or all its owner's when none of them is left", async () => {
+    n = 0;
+    const [old, newer] = [await connect("old"), await connect("newer")];
+    await connect("someone-else", "u2");
+    expect((await svc.envFor({ user_id: "u1", git_provider_ids: [old] })).GH_TOKEN).toBe("old");
+    for (const git_provider_ids of [["git_deleted"], []]) {
+      const env = await svc.envFor({ user_id: "u1", git_provider_ids });
+      expect([env.GH_TOKEN, env.GITHUB_TOKEN]).toEqual(["newer", "newer"]);
+    }
+    expect((await svc.envFor({ user_id: "u1", git_provider_ids: ["git_deleted", old, newer] })).GH_TOKEN).toBe("newer");
+    expect(await svc.envFor({ user_id: null, git_provider_ids: ["git_deleted"] })).toEqual({});
+  });
+
+  it("don't stop the chat when one gives no token, and aren't replaced by another", async () => {
+    n = 0;
+    await connect("other-account");
+    const lab = await connect("lab", "u1", "gitlab");
+    const app = await svc.createFromGitHubApp({ installationId: "1", accountLogin: "acme", userId: "u1" });
+    const failed: string[] = [];
+    const env = await svc.envFor({ user_id: "u1", git_provider_ids: [app.id, lab] }, (_err, id) => failed.push(id));
+    expect([env.GITLAB_TOKEN, env.GH_TOKEN, failed]).toEqual(["lab", undefined, [app.id]]);
+    expect((await svc.envFor({ user_id: "u1", git_provider_ids: [app.id] })).GH_TOKEN).toBeUndefined();
+  });
+
+  it("are cleaned of those deleted before (migration 43)", async () => {
+    n = 0;
+    const [a, b] = [await connect("a"), await connect("b")];
+    await addAgent("mixed", ["git_x", b, "git_y", a]);
+    await addAgent("dead", ["git_x"]);
+    await addAgent("fine", [b, a]);
+    await handle.db.execute(sql`DELETE FROM _migrations WHERE version >= 43`);
+    await runMigrations(handle);
+    expect(await linkedTo("mixed")).toEqual([b, [b, a]]);
+    expect(await linkedTo("dead")).toEqual([null, []]);
+    expect(await linkedTo("fine")).toEqual([b, [b, a]]);
   });
 });

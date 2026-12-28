@@ -10,7 +10,12 @@ import { VZ_ENV } from "./terminal-vz.js";
 export interface WorkspaceTerminalRoutesOptions {
   sessionRegistry: SessionRegistry;
   containerManager: ContainerManager;
+  /** The git variables of an agent's workspace, as they are now. */
+  gitEnv: (profileId: string) => Promise<Record<string, string>>;
 }
+
+/** A shell opens without them rather than wait longer. */
+const GIT_ENV_MS = 4000;
 
 /** Hard ceiling on concurrent shells per workspace (abuse / runaway guard). */
 const MAX_TERMINALS_PER_WORKSPACE = 12;
@@ -39,7 +44,7 @@ const MAX_TERMINALS_PER_WORKSPACE = 12;
  */
 export const workspaceTerminalRoutes = fp(
   async (server: FastifyInstance, opts: WorkspaceTerminalRoutesOptions) => {
-    const { sessionRegistry, containerManager } = opts;
+    const { sessionRegistry, containerManager, gitEnv } = opts;
 
     // key = `${workspaceId}::${terminalId}`. Distinct terminal ids coexist;
     // a same-key reconnect evicts the prior socket (dedupes StrictMode mounts).
@@ -124,6 +129,16 @@ export const workspaceTerminalRoutes = fp(
         }
         if (status !== "running") { socket.close(4004, "Container not running"); return; }
 
+        // The container has those of when it was made: a connection made since is
+        // missing there, and a GitHub App's token lasts an hour.
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const git = await Promise.race([
+          workspace.profile_id ? gitEnv(workspace.profile_id).catch(() => ({})) : {},
+          new Promise<Record<string, string>>((done) => { timer = setTimeout(done, GIT_ENV_MS, {}); }),
+        ]);
+        clearTimeout(timer);
+        if (closed) return;
+
         let session: TerminalSession;
         try {
           session = await containerManager.createTerminalSession(containerId, {
@@ -131,7 +146,7 @@ export const workspaceTerminalRoutes = fp(
             cwd: "/workspace",
             cols: pendingResize?.cols,
             rows: pendingResize?.rows,
-            env: { ...(hasVz && VZ_ENV), ...(hasRun && RUN_ENV) },
+            env: { ...git, ...(hasVz && VZ_ENV), ...(hasRun && RUN_ENV) },
           });
         } catch {
           socket.close(4011, "Failed to start shell");

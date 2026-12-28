@@ -1,4 +1,4 @@
-import { eq, or, and, isNull } from "drizzle-orm";
+import { eq, or, and, isNull, asc, sql } from "drizzle-orm";
 import { nanoid } from "nanoid";
 import { encrypt, decrypt } from "../auth/crypto.js";
 import type { DrizzleDB } from "../db/index.js";
@@ -44,8 +44,8 @@ export class GitProviderService {
   async list(userId?: string): Promise<GitProvider[]> {
     const query = this.db.select().from(schema.gitProviders);
     const rows = userId
-      ? await query.where(or(eq(schema.gitProviders.user_id, userId), isNull(schema.gitProviders.user_id)))
-      : await query;
+      ? await query.where(or(eq(schema.gitProviders.user_id, userId), isNull(schema.gitProviders.user_id))).orderBy(asc(schema.gitProviders.created_at))
+      : await query.orderBy(asc(schema.gitProviders.created_at));
     return rows.map((r) => this.mapRow(r, true));
   }
 
@@ -77,6 +77,57 @@ export class GitProviderService {
       provider.token = await this.tokenMinter.getInstallationToken(provider.installation_id);
     }
     return provider;
+  }
+
+  /**
+   * The git variables of an agent's workspace: from the connections it is
+   * linked to, or all of its owner's when it is linked to none that exist. Of
+   * two for the same host, the last one counts: the newest, of the owner's.
+   *
+   * One that can't give a token (its GitHub App was uninstalled, say) is
+   * passed over, and reported to `onError`: the chat can do without.
+   */
+  async envFor(
+    profile: { git_provider_id?: string | null; git_provider_ids?: string[] | null; user_id?: string | null },
+    onError?: (err: unknown, providerId: string) => void,
+  ): Promise<Record<string, string>> {
+    const resolve = async (ids: string[]) => {
+      const found = await Promise.all(ids.map((id) => this.getWithSecret(id).catch((err: unknown) => {
+        onError?.(err, id);
+        return "failed" as const;
+      })));
+      return found.filter((p) => p !== null);
+    };
+    const linked = profile.git_provider_ids?.length
+      ? profile.git_provider_ids
+      : profile.git_provider_id ? [profile.git_provider_id] : [];
+    let providers = await resolve(linked);
+    if (!providers.length && profile.user_id) {
+      providers = await resolve((await this.list(profile.user_id)).map((p) => p.id));
+    }
+
+    const env: Record<string, string> = {};
+    for (const provider of providers) {
+      if (provider === "failed" || !provider.token) continue;
+      if (provider.type === "github") {
+        env.GITHUB_TOKEN = provider.token;
+        env.GH_TOKEN = provider.token;
+      } else if (provider.type === "gitlab") {
+        env.GITLAB_TOKEN = provider.token;
+      } else if (provider.type === "bitbucket") {
+        env.BITBUCKET_TOKEN = provider.token;
+      }
+      // The committer is the first one that says who it is.
+      if (!env.GIT_AUTHOR_NAME && provider.user_name) {
+        env.GIT_AUTHOR_NAME = provider.user_name;
+        env.GIT_COMMITTER_NAME = provider.user_name;
+      }
+      if (!env.GIT_AUTHOR_EMAIL && provider.user_email) {
+        env.GIT_AUTHOR_EMAIL = provider.user_email;
+        env.GIT_COMMITTER_EMAIL = provider.user_email;
+      }
+    }
+    return env;
   }
 
   async create(input: CreateGitProviderInput, userId?: string): Promise<GitProvider> {
@@ -191,9 +242,17 @@ export class GitProviderService {
     return this.get(id);
   }
 
+  /** Agents linked to it are no longer: left there, it would keep them from using another. */
   async delete(id: string): Promise<boolean> {
-    const result = await this.db.delete(schema.gitProviders).where(eq(schema.gitProviders.id, id)).returning();
-    return result.length > 0;
+    return this.db.transaction(async (tx) => {
+      const result = await tx.delete(schema.gitProviders).where(eq(schema.gitProviders.id, id)).returning();
+      const { profiles } = schema;
+      await tx.update(profiles).set({
+        git_provider_ids: sql`${profiles.git_provider_ids} - ${id}::text`,
+        git_provider_id: sql`(${profiles.git_provider_ids} - ${id}::text) ->> 0`,
+      }).where(or(eq(profiles.git_provider_id, id), sql`${profiles.git_provider_ids} @> ${JSON.stringify([id])}::jsonb`));
+      return result.length > 0;
+    });
   }
 
   private mapRow(row: typeof schema.gitProviders.$inferSelect, redact: boolean): GitProvider {

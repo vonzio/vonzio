@@ -2785,40 +2785,8 @@ export class Orchestrator extends EventEmitter {
       if (!(k in env)) env[k] = "";
     }
 
-    // Inject git credentials from linked providers (or all user providers if none linked)
-    let providerIds = profile.git_provider_ids?.length
-      ? profile.git_provider_ids
-      : profile.git_provider_id ? [profile.git_provider_id] : [];
-
-    // Auto-resolve: if no providers explicitly linked, use all providers for this user
-    if (providerIds.length === 0 && profile.user_id) {
-      const userProviders = await this.deps.gitProviderService.list(profile.user_id);
-      providerIds = userProviders.map((p) => p.id);
-    }
-
-    const gitProviders = await Promise.all(providerIds.map((id) => this.deps.gitProviderService.getWithSecret(id)));
-    for (const gitProvider of gitProviders) {
-      if (!gitProvider?.token) continue;
-
-      if (gitProvider.type === "github") {
-        env.GITHUB_TOKEN = gitProvider.token;
-        env.GH_TOKEN = gitProvider.token;
-      } else if (gitProvider.type === "gitlab") {
-        env.GITLAB_TOKEN = gitProvider.token;
-      } else if (gitProvider.type === "bitbucket") {
-        env.BITBUCKET_TOKEN = gitProvider.token;
-      }
-
-      // Use the first provider with identity info for git committer
-      if (!env.GIT_AUTHOR_NAME && gitProvider.user_name) {
-        env.GIT_AUTHOR_NAME = gitProvider.user_name;
-        env.GIT_COMMITTER_NAME = gitProvider.user_name;
-      }
-      if (!env.GIT_AUTHOR_EMAIL && gitProvider.user_email) {
-        env.GIT_AUTHOR_EMAIL = gitProvider.user_email;
-        env.GIT_COMMITTER_EMAIL = gitProvider.user_email;
-      }
-    }
+    Object.assign(env, await this.deps.gitProviderService.envFor(profile, (err, providerId) =>
+      this.log.warn({ err, providerId, profileId: profile.id }, "Git connection gave no token")));
 
     return env;
   }

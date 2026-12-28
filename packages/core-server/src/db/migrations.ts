@@ -853,6 +853,19 @@ const migrations: Migration[] = [
       )`);
     },
   },
+  {
+    version: 43,
+    description: "Agents no longer linked to git connections that were deleted: they kept them from using another.",
+    up: async (handle) => {
+      await handle.db.execute(sql`UPDATE profiles SET git_provider_ids = COALESCE((
+          SELECT jsonb_agg(x.id ORDER BY x.n) FROM jsonb_array_elements_text(git_provider_ids) WITH ORDINALITY x(id, n)
+          WHERE x.id IN (SELECT id FROM git_providers)), '[]'::jsonb)
+        WHERE jsonb_typeof(git_provider_ids) = 'array'
+          AND EXISTS (SELECT 1 FROM jsonb_array_elements_text(git_provider_ids) x WHERE x NOT IN (SELECT id FROM git_providers))`);
+      await handle.db.execute(sql`UPDATE profiles SET git_provider_id = git_provider_ids ->> 0
+        WHERE git_provider_id IS NOT NULL AND git_provider_id NOT IN (SELECT id FROM git_providers)`);
+    },
+  },
 ];
 
 /**

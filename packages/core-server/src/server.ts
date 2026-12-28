@@ -757,7 +757,14 @@ export async function buildServer(deps: ServerDeps) {
     });
     v1.register(workspaceRoutes, { workspaceService, profileService, apiKeyService, eventLog, orchestrator, containerManager, encryptionKey: config.ENCRYPTION_KEY });
     v1.register(workspaceFilesRoutes, { sessionRegistry, containerManager, maxUploadBytes: config.MAX_UPLOAD_MB * 1024 * 1024 });
-    v1.register(workspaceTerminalRoutes, { sessionRegistry, containerManager });
+    v1.register(workspaceTerminalRoutes, {
+      sessionRegistry,
+      containerManager,
+      gitEnv: async (profileId) => {
+        const profile = await profileService.get(profileId);
+        return profile ? gitProviderService.envFor(profile, (err, providerId) => server.log.warn({ err, providerId, profileId }, "Git connection gave no token")) : {};
+      },
+    });
     v1.register(profileRoutes, {
       profileService,
       apiKeyService,
