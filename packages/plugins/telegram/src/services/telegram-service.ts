@@ -126,7 +126,7 @@ export class TelegramService {
   }
 
   async deleteWebhook(botToken: string): Promise<void> {
-    await this.call(botToken, "deleteWebhook", { drop_pending_updates: true }).catch(() => {});
+    await this.call(botToken, "deleteWebhook", { drop_pending_updates: true });
   }
 
   /** Where the bot sends its messages, or "" when they are to be fetched. */

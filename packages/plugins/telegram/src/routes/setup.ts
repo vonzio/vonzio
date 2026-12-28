@@ -329,9 +329,10 @@ export const telegramSetupRoutes = fp(
         const webhookUrl = `${webhookBase}/api/telegram/webhook/${me.id}`;
 
         try {
-          if (!poller) await telegramService.setWebhook(botToken, webhookUrl, webhookSecret);
+          if (poller) await poller.takeOver(botToken);
+          else await telegramService.setWebhook(botToken, webhookUrl, webhookSecret);
         } catch (err) {
-          const msg = err instanceof Error ? err.message : "Failed to register webhook";
+          const msg = err instanceof Error ? err.message : "Failed to set up the bot";
           return reply.code(502).send(errorResponse(ErrorCodes.BAD_GATEWAY, msg));
         }
 
@@ -348,7 +349,7 @@ export const telegramSetupRoutes = fp(
         };
 
         const created = await integrationService.create(user.id, "telegram", cfg as unknown as Record<string, unknown>);
-        await poller?.takeOver({ botId: String(me.id), token: botToken, secret: webhookSecret });
+        poller?.start({ botId: String(me.id), token: botToken, secret: webhookSecret });
         return {
           ...botSummary(created, null, null),
           link_instructions: ownerId

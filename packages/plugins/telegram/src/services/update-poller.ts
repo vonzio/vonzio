@@ -34,22 +34,21 @@ export class UpdatePoller {
     private sleep: (ms: number) => Promise<void> = (ms) => new Promise((done) => { setTimeout(done, ms).unref?.(); }),
   ) {}
 
-  /** For a bot just connected: takes it over from wherever it was. */
-  async takeOver(bot: PolledBot): Promise<void> {
-    await this.telegram.deleteWebhook(bot.token);
-    this.start(bot);
+  /** Takes over a bot from wherever its messages went. Throws if Telegram doesn't answer. */
+  async takeOver(token: string): Promise<void> {
+    await this.telegram.deleteWebhook(token);
   }
 
   /**
-   * For the bots known at startup. One with a webhook is left alone: it is
-   * served from elsewhere, as when this is a copy of another install.
+   * `known`: the bot was connected before this start. Should it have a webhook
+   * by now, it is served from elsewhere, as when this is a copy of another
+   * install, and is left alone.
    */
-  async resume(bots: PolledBot[]): Promise<void> {
-    await Promise.all(bots.map(async (bot) => {
-      const url = await this.telegram.getWebhookUrl(bot.token).catch(() => "");
-      if (url) this.log.warn({ botId: bot.botId }, "telegram: this bot sends its messages to another address; connect it again to use it here");
-      else this.start(bot);
-    }));
+  start(bot: PolledBot, known = false): void {
+    this.stop(bot.botId);
+    const run = { stopped: false };
+    this.running.set(bot.botId, run);
+    void this.loop(bot, run, known);
   }
 
   stop(botId: string): void {
@@ -62,19 +61,26 @@ export class UpdatePoller {
     for (const botId of [...this.running.keys()]) this.stop(botId);
   }
 
-  private start(bot: PolledBot): void {
-    this.stop(bot.botId);
-    const run = { stopped: false };
-    this.running.set(bot.botId, run);
-    void this.loop(bot, run);
+  /** Ends this run only: the bot may have been connected again meanwhile. */
+  private end(bot: PolledBot, run: { stopped: boolean }): void {
+    if (!run.stopped) this.stop(bot.botId);
   }
 
-  private async loop(bot: PolledBot, run: { stopped: boolean }): Promise<void> {
+  private async loop(bot: PolledBot, run: { stopped: boolean }, checkWebhook: boolean): Promise<void> {
     let offset: number | undefined;
     let failures = 0;
     this.log.info({ botId: bot.botId }, "telegram: fetching messages");
     while (!run.stopped) {
       try {
+        if (checkWebhook) {
+          if (await this.telegram.getWebhookUrl(bot.token)) {
+            this.log.warn({ botId: bot.botId }, "telegram: this bot sends its messages to another address; connect it again to use it here");
+            this.end(bot, run);
+            return;
+          }
+          checkWebhook = false;
+          if (run.stopped) return;
+        }
         const updates = await this.telegram.getUpdates(bot.token, offset, WAIT_SECONDS);
         failures = 0;
         for (const update of updates) {
@@ -82,7 +88,7 @@ export class UpdatePoller {
           // Asking for the next one is what tells Telegram this one is done.
           offset = update.update_id + 1;
           const status = await this.deliver(bot, update);
-          if (status === 404) { this.stop(bot.botId); return; }
+          if (status === 404) { this.end(bot, run); return; }
           if (status >= 400) this.log.warn({ botId: bot.botId, status }, "telegram: a fetched message was refused");
         }
       } catch (err) {
@@ -90,7 +96,7 @@ export class UpdatePoller {
         const message = err instanceof Error ? err.message : String(err);
         if (/\b(?:Unauthorized|Not Found)\b/.test(message)) {
           this.log.warn({ botId: bot.botId }, "telegram: the bot's token no longer works; connect it again");
-          this.stop(bot.botId);
+          this.end(bot, run);
           return;
         }
         // "Conflict": the same bot is read by another install, or has a webhook.

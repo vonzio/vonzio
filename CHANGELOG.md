@@ -18,6 +18,9 @@ All notable changes to vonzio OSS core are recorded here. Releases are cut as
 - **Telegram: just write to start.** With no session open, a message, a photo or
   a file starts one; `/new` is only for starting over. "@agent" in front picks
   the agent, as it does after `/new`.
+- **Telegram without a public address.** An install that Telegram can't reach,
+  such as one at `http://localhost`, fetches its bots' messages itself. For an
+  https address on a private network, set `TELEGRAM_UPDATES=polling`.
 - **Run a shell block from the chat.** Shell blocks in an answer have a Run
   button: the command runs in the chat's workspace, and what it prints shows
   under it. A chat's blocks share one terminal, in the Console tab, so a folder

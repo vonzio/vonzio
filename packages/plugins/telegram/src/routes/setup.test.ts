@@ -4,7 +4,7 @@ import { telegramSetupRoutes, type TelegramSetupRoutesOptions } from "./setup.js
 
 const token = `42:${"x".repeat(35)}`;
 
-async function connect(body: object, fetching = true) {
+async function connect(body: object, fetching = true, offline = false) {
   const calls: string[] = [];
   let config: Record<string, unknown> | undefined;
   const server = Fastify();
@@ -20,7 +20,10 @@ async function connect(body: object, fetching = true) {
       setWebhook: async () => { calls.push("setWebhook"); },
     },
     platformBotService: { getToken: () => null, getMetadata: () => null },
-    poller: fetching ? { takeOver: async (bot: { botId: string }) => { calls.push(`fetch ${bot.botId}`); } } : null,
+    poller: fetching ? {
+      takeOver: async () => { if (offline) throw new Error("offline"); calls.push("take over"); },
+      start: (bot: { botId: string }) => { calls.push(`fetch ${bot.botId}`); },
+    } : null,
     authHook: async (request: { user?: unknown }) => { request.user = { id: "u1" }; },
   } as unknown as TelegramSetupRoutesOptions);
   const res = await server.inject({ method: "POST", url: "/v1/integrations/telegram/connect", payload: { bot_token: token, ...body } });
@@ -35,7 +38,7 @@ describe("connecting a bot", () => {
     expect(r.body).toMatchObject({ linked: true, link_code: null, link_url: null });
     expect(r.config).toMatchObject({ owner_tg_user_id: "7" });
     expect(r.config).not.toHaveProperty("link_code");
-    expect(r.calls).toEqual(["fetch 42"]);
+    expect(r.calls).toEqual(["take over", "fetch 42"]);
   });
 
   it("gives a code when nobody is named, and a webhook when Telegram can reach us", async () => {
@@ -50,5 +53,10 @@ describe("connecting a bot", () => {
       const r = await connect({ owner_tg_user_id });
       expect([owner_tg_user_id, r.status, r.config]).toEqual([owner_tg_user_id, 400, undefined]);
     }
+  });
+
+  it("keeps nothing of a bot it couldn't take over", async () => {
+    const r = await connect({}, true, true);
+    expect([r.status, r.config, r.calls]).toEqual([502, undefined, []]);
   });
 });

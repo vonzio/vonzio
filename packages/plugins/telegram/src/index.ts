@@ -85,8 +85,9 @@ const plugin: VonzioPlugin<TelegramPluginConfig> = {
     if (poller) {
       ctx.server.addHook("onReady", async () => {
         const bots = (await ctx.core.integrations.listByType("telegram")).map((i) => i.config as unknown as TelegramConfig);
-        void poller.resume(bots.filter((b) => !b.is_platform_owned && b.bot_token)
-          .map((b) => ({ botId: b.bot_user_id, token: b.bot_token, secret: b.webhook_secret })));
+        for (const b of bots) {
+          if (!b.is_platform_owned && b.bot_token) poller.start({ botId: b.bot_user_id, token: b.bot_token, secret: b.webhook_secret }, true);
+        }
       });
       ctx.server.addHook("onClose", async () => poller.stopAll());
     }
