@@ -760,10 +760,7 @@ export async function buildServer(deps: ServerDeps) {
     v1.register(workspaceTerminalRoutes, {
       sessionRegistry,
       containerManager,
-      gitEnv: async (profileId) => {
-        const profile = await profileService.get(profileId);
-        return profile ? gitProviderService.envFor(profile, (err, providerId) => server.log.warn({ err, providerId, profileId }, "Git connection gave no token")) : {};
-      },
+      gitEnv: (profileId) => orchestrator.gitEnv(profileId),
     });
     v1.register(profileRoutes, {
       profileService,

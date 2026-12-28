@@ -2785,10 +2785,20 @@ export class Orchestrator extends EventEmitter {
       if (!(k in env)) env[k] = "";
     }
 
-    Object.assign(env, await this.deps.gitProviderService.envFor(profile, (err, providerId) =>
+    Object.assign(env, await this.deps.gitProviderService.envFor(profile, env, (err, providerId) =>
       this.log.warn({ err, providerId, profileId: profile.id }, "Git connection gave no token")));
 
     return env;
+  }
+
+  /** The git variables of an agent's workspace as they are now, for a shell opened in it. */
+  async gitEnv(profileId: string): Promise<Record<string, string>> {
+    const profile = await this.deps.profileService.get(profileId);
+    if (!profile) return {};
+    const secrets = profile.user_id && this.deps.secretVaultService
+      ? await this.deps.secretVaultService.getDecryptedForProfile(profile.user_id, profile.id) : {};
+    return this.deps.gitProviderService.envFor(profile, secrets, (err, providerId) =>
+      this.log.warn({ err, providerId, profileId }, "Git connection gave no token"));
   }
 
   private systemPromptTemplate: string | null = null;

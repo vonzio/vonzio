@@ -34,6 +34,9 @@ export interface CreateGitProviderInput {
   user_email?: string;
 }
 
+const TOKEN_VARS = ["GITHUB_TOKEN", "GH_TOKEN", "GITLAB_TOKEN", "BITBUCKET_TOKEN"];
+const IDENTITY_VARS = ["GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL"];
+
 export class GitProviderService {
   constructor(
     private db: DrizzleDB,
@@ -86,9 +89,15 @@ export class GitProviderService {
    *
    * One that can't give a token (its GitHub App was uninstalled, say) is
    * passed over, and reported to `onError`: the chat can do without.
+   *
+   * `secrets` are the agent's own variables. A token among them is used where
+   * no connection gives one, and a name or an email comes before a connection's.
+   * A token there is none for is empty, not left out: a container keeps the
+   * variables it was made with, and those of a deleted connection with them.
    */
   async envFor(
     profile: { git_provider_id?: string | null; git_provider_ids?: string[] | null; user_id?: string | null },
+    secrets: Record<string, string> = {},
     onError?: (err: unknown, providerId: string) => void,
   ): Promise<Record<string, string>> {
     const resolve = async (ids: string[]) => {
@@ -106,9 +115,12 @@ export class GitProviderService {
       providers = await resolve((await this.list(profile.user_id)).map((p) => p.id));
     }
 
-    const env: Record<string, string> = {};
-    for (const provider of providers) {
-      if (provider === "failed" || !provider.token) continue;
+    const env: Record<string, string> = Object.fromEntries(TOKEN_VARS.map((name) => [name, secrets[name] ?? ""]));
+    for (const name of IDENTITY_VARS) if (secrets[name]) env[name] = secrets[name];
+    const usable = providers.filter((p) => p !== "failed").filter((p) => p.token);
+    for (const [i, provider] of usable.entries()) {
+      // Its token isn't the one used, so nor is its name.
+      if (!provider.token || usable.slice(i + 1).some((p) => p.type === provider.type)) continue;
       if (provider.type === "github") {
         env.GITHUB_TOKEN = provider.token;
         env.GH_TOKEN = provider.token;
@@ -247,9 +259,10 @@ export class GitProviderService {
     return this.db.transaction(async (tx) => {
       const result = await tx.delete(schema.gitProviders).where(eq(schema.gitProviders.id, id)).returning();
       const { profiles } = schema;
+      const left = sql`(CASE WHEN jsonb_typeof(${profiles.git_provider_ids}) = 'array' THEN ${profiles.git_provider_ids} - ${id}::text ELSE '[]'::jsonb END)`;
       await tx.update(profiles).set({
-        git_provider_ids: sql`${profiles.git_provider_ids} - ${id}::text`,
-        git_provider_id: sql`(${profiles.git_provider_ids} - ${id}::text) ->> 0`,
+        git_provider_ids: left,
+        git_provider_id: sql`${left} ->> 0`,
       }).where(or(eq(profiles.git_provider_id, id), sql`${profiles.git_provider_ids} @> ${JSON.stringify([id])}::jsonb`));
       return result.length > 0;
     });

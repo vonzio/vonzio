@@ -116,7 +116,7 @@ describe("the connections of an agent", () => {
       expect([env.GH_TOKEN, env.GITHUB_TOKEN]).toEqual(["newer", "newer"]);
     }
     expect((await svc.envFor({ user_id: "u1", git_provider_ids: ["git_deleted", old, newer] })).GH_TOKEN).toBe("newer");
-    expect(await svc.envFor({ user_id: null, git_provider_ids: ["git_deleted"] })).toEqual({});
+    expect(await svc.envFor({ user_id: null, git_provider_ids: ["git_deleted"] })).toEqual({ GITHUB_TOKEN: "", GH_TOKEN: "", GITLAB_TOKEN: "", BITBUCKET_TOKEN: "" });
   });
 
   it("don't stop the chat when one gives no token, and aren't replaced by another", async () => {
@@ -125,9 +125,28 @@ describe("the connections of an agent", () => {
     const lab = await connect("lab", "u1", "gitlab");
     const app = await svc.createFromGitHubApp({ installationId: "1", accountLogin: "acme", userId: "u1" });
     const failed: string[] = [];
-    const env = await svc.envFor({ user_id: "u1", git_provider_ids: [app.id, lab] }, (_err, id) => failed.push(id));
-    expect([env.GITLAB_TOKEN, env.GH_TOKEN, failed]).toEqual(["lab", undefined, [app.id]]);
-    expect((await svc.envFor({ user_id: "u1", git_provider_ids: [app.id] })).GH_TOKEN).toBeUndefined();
+    const env = await svc.envFor({ user_id: "u1", git_provider_ids: [app.id, lab] }, {}, (_err, id) => failed.push(id));
+    expect([env.GITLAB_TOKEN, env.GH_TOKEN, failed]).toEqual(["lab", "", [app.id]]);
+    expect((await svc.envFor({ user_id: "u1", git_provider_ids: [app.id] })).GH_TOKEN).toBe("");
+  });
+
+  it("give way to the agent's own name, and to its token only where there is no connection", async () => {
+    n = 0;
+    await connect("older");
+    await connect("newer");
+    const secrets = { GH_TOKEN: "own", GITLAB_TOKEN: "own-lab", GIT_AUTHOR_NAME: "Release Bot", OTHER: "x" };
+    const env = await svc.envFor({ user_id: "u1" }, secrets);
+    expect([env.GH_TOKEN, env.GITLAB_TOKEN, env.GIT_AUTHOR_NAME, env.OTHER]).toEqual(["newer", "own-lab", "Release Bot", undefined]);
+    // Commits are signed by the account whose token is used.
+    expect((await svc.envFor({ user_id: "u1" })).GIT_AUTHOR_NAME).toBe("newer");
+  });
+
+  it("can be deleted whatever an agent's list holds", async () => {
+    const a = await connect("a");
+    await addAgent("odd", [a]);
+    await handle.db.execute(sql`UPDATE profiles SET git_provider_ids = 'null'::jsonb`);
+    expect(await svc.delete(a)).toBe(true);
+    expect(await linkedTo("odd")).toEqual([null, []]);
   });
 
   it("are cleaned of those deleted before (migration 43)", async () => {
