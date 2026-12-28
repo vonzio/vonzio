@@ -707,7 +707,9 @@ function registerWebhookRoute(server: FastifyInstance, opts: TelegramEventsRoute
     if (linkMatch && cfg.link_code && linkMatch[1] === cfg.link_code) {
       const claimed = await inOrder(cfg, msg.chat.id, async () => {
         // Two links opened at once: the first one counts.
-        if (cfg.is_platform_owned && await rowNow({ ...integration, id: "" }, cfg, fromId)) return "linked_elsewhere";
+        const owned = cfg.is_platform_owned ? await rowNow(integration, cfg, fromId) : null;
+        // The same link tapped twice: said already.
+        if (owned) return owned === integration ? "linked_now" : "linked_elsewhere";
         return claimBot(integration, linkMatch[1], fromId);
       });
       if (typeof claimed === "string") return { ok: false, reason: claimed };
@@ -2298,6 +2300,8 @@ function setupTelegramRelay(opts: TelegramEventsRoutesOptions, server: FastifyIn
       ]);
       inline_keyboard.push([{ text: "Skip", callback_data: `ask:${sessionId}:skip` }]);
 
+      // The chat may have moved to another vonzio account during all that.
+      if ((await findAskUserTelegramContext(sessionId))?.chatId !== ctx.chatId) return;
       const sent = await telegramService.sendMessage(ctx.botToken, {
         chat_id: ctx.chatId,
         text: questionText,

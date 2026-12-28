@@ -33,6 +33,7 @@ describe.skipIf(!url)("Telegram chat, end to end", () => {
   let dashboards: Set<string>;
   let downloadMs = 0;
   let failDelete = false;
+  let slowSend = 0;
   let submitGate: Promise<void> | null = null;
   /** The rows of the shared bot; null for a bot of one's own. */
   let rows: Array<typeof integration> | null = null;
@@ -68,6 +69,7 @@ describe.skipIf(!url)("Telegram chat, end to end", () => {
     dashboards = new Set();
     rows = null;
     failDelete = false;
+    slowSend = 0;
     sessions = new Map();
     expired = new Map();
     events = new EventEmitter();
@@ -84,6 +86,7 @@ describe.skipIf(!url)("Telegram chat, end to end", () => {
         const body = JSON.parse(init.body);
         let result: unknown = true;
         if (method === "sendMessage") {
+          if (slowSend) await new Promise((r) => setTimeout(r, slowSend));
           messages.set(++messageId, { text: body.text, keyboard: body.reply_markup });
           sent.push(body.text);
           result = { message_id: messageId };
@@ -105,7 +108,7 @@ describe.skipIf(!url)("Telegram chat, end to end", () => {
       integrationService: {
         findByTypeAndExternalId: async () => structuredClone(integration),
         listByTypeAndExternalId: async () => structuredClone(rows ?? [integration]),
-        listByUserAndType: async () => [structuredClone(integration)],
+        listByUserAndType: async (user: string) => structuredClone(rows ? rows.filter((x) => x.user_id === user) : [integration]),
         get: async (id: string) => structuredClone(rows ? rows.find((x) => x.id === id) ?? null : integration),
         update: async (id: string, u: object) => Object.assign(rows ? rows.find((x) => x.id === id)! : integration, u),
         delete: async (id: string) => { if (failDelete) throw new Error("offline"); rows = rows!.filter((x) => x.id !== id); },
@@ -359,6 +362,28 @@ describe.skipIf(!url)("Telegram chat, end to end", () => {
       dashboardChat("theirs", "amen");
       await pool.query("INSERT INTO telegram_active_sessions (bot_user_id, chat_id, tg_user_id, session_id, profile_id, user_id, last_used_at) VALUES ($1,$2,$2,'theirs','p1','amen',$3)", [BOT, String(CHAT), new Date().toISOString()]);
       expect((await turn(() => say("hello"))).session_id).not.toBe("theirs");
+    });
+
+    it("doesn't ask the old account's question after the switch", async () => {
+      const old = await turn(() => say("ask me"));
+      await offered("AB12CD34");
+      slowSend = 150;
+      events.emit("task:token", old.task_id, old.session_id, "Let me ask.");
+      events.emit("task:ask_user", old.task_id, old.session_id, { questions: [{ question: "The secret one?", options: [{ label: "Red" }] }] });
+      await new Promise((r) => setTimeout(r, 30));
+      await press("Switch");
+      await vi.waitFor(() => expect(texts().some((t) => t.startsWith("Switched."))).toBe(true));
+      await new Promise((r) => setTimeout(r, 600));
+      expect(sent).not.toContain("The secret one?");
+    });
+
+    it("says it once when a link is tapped twice", async () => {
+      rows = rows!.slice(1);
+      await Promise.all([say("/start AB12CD34"), say("/start AB12CD34")]);
+      await vi.waitFor(() => expect(sent.length).toBeGreaterThan(0));
+      await new Promise((r) => setTimeout(r, 100));
+      expect(sent.filter((t) => t.startsWith("Linked."))).toHaveLength(1);
+      expect(sent.join()).not.toMatch(/another/);
     });
 
     it("links one account when two links are opened at once", async () => {
