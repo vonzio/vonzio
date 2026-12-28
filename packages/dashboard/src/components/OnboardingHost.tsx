@@ -41,6 +41,17 @@ export function reopenOnboarding(): void {
   window.dispatchEvent(new Event(REOPEN_ONBOARDING_EVENT));
 }
 
+/** The step to offer once a first connection is set up; null when there is none. */
+export async function stepAfterSetup(): Promise<OnboardingStepReg | null> {
+  for (const step of getOnboardingSteps()) {
+    if (!step.afterSetup) continue;
+    try {
+      if (!step.predicate || await step.predicate()) return step;
+    } catch { /* a hint is never worth an error */ }
+  }
+  return null;
+}
+
 export function OnboardingHost() {
   const [active, setActive] = useState<OnboardingStepReg | null>(null);
 
@@ -48,7 +59,7 @@ export function OnboardingHost() {
     let cancelled = false;
     const scan = async (force = false) => {
       for (const step of getOnboardingSteps()) {
-        if (!force && isDismissed(step.id)) continue;
+        if (step.afterSetup || (!force && isDismissed(step.id))) continue;
         try {
           const matches = step.predicate ? await step.predicate() : true;
           if (cancelled) return;
@@ -73,10 +84,14 @@ export function OnboardingHost() {
     markDismissed(active.id);
     setActive(null);
   };
+  const next = async () => {
+    close();
+    if (!active.afterSetup) setActive(await stepAfterSetup());
+  };
   const StepComp = active.component;
   return (
     <Modal open onClose={close} dismissable={true} size="md">
-      <StepComp onNext={close} onSkip={close} />
+      <StepComp key={active.id} onNext={() => void next()} onSkip={close} />
     </Modal>
   );
 }

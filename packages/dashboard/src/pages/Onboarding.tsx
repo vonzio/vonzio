@@ -1,7 +1,9 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { createProfile, fetchConnections } from "../api/client.js";
 import { ThemeToggle } from "../components/ThemeToggle.js";
 import { ConnectionList } from "../components/connections/ConnectionList.js";
+import { stepAfterSetup } from "../components/OnboardingHost.js";
+import type { OnboardingStepReg } from "../registry/index.js";
 import { Button } from "../brand/components.js";
 import "./login.css";
 
@@ -16,6 +18,16 @@ export function Onboarding({ onDone }: { onDone: () => void; ollamaEnabled?: boo
   const [saving, setSaving] = useState(false);
   const [skipping, setSkipping] = useState(false);
   const [error, setError] = useState("");
+  // Looked up while the user checks the models, so that nobody waits for it.
+  const [hint, setHint] = useState<OnboardingStepReg | null>(null);
+  const [showHint, setShowHint] = useState(false);
+  useEffect(() => {
+    if (!ready) return;
+    let gone = false;
+    void stepAfterSetup().then((step) => { if (!gone) setHint(step); });
+    return () => { gone = true; };
+  }, [ready]);
+  const Hint = showHint ? hint?.component : undefined;
 
   // For someone who wants to look around first: an agent without a key. The
   // chat page then asks for a connection when one is needed.
@@ -46,7 +58,7 @@ export function Onboarding({ onDone }: { onDone: () => void; ollamaEnabled?: boo
           </span>
           <span><span className="vletter">v</span>onzio</span>
         </a>
-        <div className="cx-setup">
+        {Hint ? <div className="cx-setup"><Hint onNext={onDone} onSkip={onDone} /></div> : <div className="cx-setup">
           <div>
             <h1>Connect a <em>model.</em></h1>
             <p className="cx-setup__lede">
@@ -54,7 +66,7 @@ export function Onboarding({ onDone }: { onDone: () => void; ollamaEnabled?: boo
             </p>
           </div>
           <ConnectionList onReady={(ok, busy) => { setReady(ok); setSaving(busy); }} />
-          {ready && <Button type="button" className="cx-setup__start" disabled={saving} onClick={onDone}>Start chatting</Button>}
+          {ready && <Button type="button" className="cx-setup__start" disabled={saving} onClick={() => (hint ? setShowHint(true) : onDone())}>Start chatting</Button>}
           {error && <p className="login-error" role="alert">{error}</p>}
           <p className="cx-setup__foot">You can add more or switch later in Settings.</p>
           {!ready && (
@@ -62,7 +74,7 @@ export function Onboarding({ onDone }: { onDone: () => void; ollamaEnabled?: boo
               {skipping ? "Setting up…" : "Skip for now"}
             </button>
           )}
-        </div>
+        </div>}
         <div className="login-footer">
           <span className="status">self-hosted · your keys stay here</span>
         </div>

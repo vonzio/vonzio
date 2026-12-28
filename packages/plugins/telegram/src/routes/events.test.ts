@@ -32,6 +32,8 @@ describe.skipIf(!url)("Telegram chat, end to end", () => {
   let submitError: Error | null;
   let dashboards: Set<string>;
   let downloadMs = 0;
+  /** The rows of the shared bot; null for a bot of one's own. */
+  let rows: Array<typeof integration> | null = null;
   let integration: { id: string; user_id: string; type: string; updated_at?: string; config: Record<string, unknown> };
   /** Sessions the server forgot, as it does a day after they start. */
   let expired: Map<string, { user_id: string; profile_id: string; name: string; status: string }>;
@@ -62,6 +64,7 @@ describe.skipIf(!url)("Telegram chat, end to end", () => {
     submitted = [];
     submitError = null;
     dashboards = new Set();
+    rows = null;
     sessions = new Map();
     expired = new Map();
     events = new EventEmitter();
@@ -98,10 +101,11 @@ describe.skipIf(!url)("Telegram chat, end to end", () => {
       db,
       integrationService: {
         findByTypeAndExternalId: async () => structuredClone(integration),
-        listByTypeAndExternalId: async () => [structuredClone(integration)],
+        listByTypeAndExternalId: async () => structuredClone(rows ?? [integration]),
         listByUserAndType: async () => [structuredClone(integration)],
-        get: async () => structuredClone(integration),
-        update: async (_id: string, u: object) => Object.assign(integration, u),
+        get: async (id: string) => structuredClone(rows ? rows.find((x) => x.id === id) ?? null : integration),
+        update: async (id: string, u: object) => Object.assign(rows ? rows.find((x) => x.id === id)! : integration, u),
+        delete: async (id: string) => { rows = rows!.filter((x) => x.id !== id); },
       },
       telegramService: new TelegramService(http as never),
       taskService: {
@@ -132,7 +136,7 @@ describe.skipIf(!url)("Telegram chat, end to end", () => {
       eventLog: { append: () => {}, read: () => [] },
       connectionManager: { sendToSession: () => {} },
       imageRewriterService: { forSession: async () => null },
-      platformBotService: { getMetadata: () => null, getToken: () => null, getWebhookSecret: () => null },
+      platformBotService: { getMetadata: () => (rows ? { botUserId: BOT, botUsername: "VonzioBot" } : null), getToken: () => (rows ? "t" : null), getWebhookSecret: () => (rows ? "s" : null) },
       modelListService: {},
       sessionEvents: events,
       runForPrincipal: (_p: unknown, fn: () => Promise<unknown>) => fn(),
@@ -254,6 +258,57 @@ describe.skipIf(!url)("Telegram chat, end to end", () => {
     await vi.waitFor(() => expect(texts().at(-1)).toMatch(/^Skipped/));
     await new Promise((r) => setTimeout(r, 50));
     expect([submitted.length, sessions.size]).toEqual([0, 0]);
+  });
+
+  describe("on the shared bot, from another vonzio account", () => {
+    const shared = (user_id: string, extra: object) => ({
+      id: `int_${user_id}`, user_id, type: "telegram", updated_at: "1",
+      config: { bot_token: "", bot_user_id: BOT, webhook_secret: "s", is_platform_owned: true, ...extra },
+    });
+    const press = async (text: string) => {
+      const [id, m] = [...messages].reverse().find(([, x]) => x.keyboard)!;
+      const button = (m.keyboard as { inline_keyboard: Array<Array<{ text: string; callback_data: string }>> }).inline_keyboard.flat().find((b) => b.text === text)!;
+      await post({ callback_query: { id: "c", from, message: { message_id: id, chat, date: 0, text: m.text }, data: button.callback_data } });
+    };
+    beforeEach(() => { rows = [shared("amen", { owner_tg_user_id: String(CHAT) }), shared("new", { link_code: "AB12CD34" }), shared("third", { link_code: "FFFF0000" })]; });
+    const owners = () => rows!.map((r) => [r.user_id, r.config.owner_tg_user_id]);
+
+    it("asks, then moves the chat, and leaves nothing of the old account in it", async () => {
+      const old = await turn(() => say("hi"));
+      await done(old, "Hello from the old account");
+      await say("/start AB12CD34");
+      await vi.waitFor(() => expect(sent.at(-1)).toMatch(/linked to another vonzio account/));
+      expect(owners()[0]).toEqual(["amen", String(CHAT)]);
+      await press("Switch");
+      await vi.waitFor(() => expect(texts().some((t) => t.startsWith("Switched."))).toBe(true));
+      expect(owners()).toEqual([["new", String(CHAT)], ["third", undefined]]);
+      // The old account's agent answers late, or in the dashboard.
+      events.emit("task:done", "late", old.session_id, { text: "Late answer" });
+      const next = await turn(() => say("and now?"));
+      expect(next.session_id).not.toBe(old.session_id);
+      expect(sessions.get(next.session_id)!.user_id).toBe("new");
+      expect(texts()).not.toContain("Late answer");
+      expect((await pool.query("SELECT DISTINCT user_id FROM telegram_sessions")).rows).toEqual([{ user_id: "new" }]);
+    });
+
+    it("changes nothing when they keep it, or the code was used meanwhile", async () => {
+      await say("/start AB12CD34");
+      await vi.waitFor(() => expect(sent.at(-1)).toMatch(/linked to another/));
+      await press("Keep the current one");
+      await vi.waitFor(() => expect(texts().some((t) => t.startsWith("Nothing changed"))).toBe(true));
+      await say("/start AB12CD34");
+      await vi.waitFor(() => expect(sent.length).toBe(2));
+      rows![1].config = { ...rows![1].config, link_code: undefined, owner_tg_user_id: "99" };
+      await press("Switch");
+      await vi.waitFor(() => expect(texts().some((t) => t.startsWith("That link is no longer valid"))).toBe(true));
+      expect(owners()).toEqual([["amen", String(CHAT)], ["new", "99"], ["third", undefined]]);
+    });
+
+    it("offers nothing for a code nobody waits for", async () => {
+      await say("/start 00000000");
+      await vi.waitFor(() => expect(sent.at(-1)).toMatch(/Vonzio agent bot/));
+      expect(owners()[0]).toEqual(["amen", String(CHAT)]);
+    });
   });
 
   it("never tells its pairing code, which still pairs", async () => {

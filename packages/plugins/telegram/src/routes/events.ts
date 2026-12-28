@@ -18,7 +18,7 @@
 import { randomUUID, timingSafeEqual } from "node:crypto";
 import type { FastifyInstance } from "fastify";
 import fp from "fastify-plugin";
-import { eq, and, desc, gte, isNull } from "drizzle-orm";
+import { eq, and, desc, gte, isNull, ne } from "drizzle-orm";
 import type { NodePgDatabase } from "drizzle-orm/node-postgres";
 import {
   parseThreadCallback,
@@ -587,7 +587,7 @@ function registerWebhookRoute(server: FastifyInstance, opts: TelegramEventsRoute
                 await opts.telegramService.sendMessage(token, {
                   chat_id: msg.chat.id,
                   text:
-                    "That pair code is invalid or expired. Open Settings → Telegram in the dashboard, regenerate the code, and try again.",
+                    "That pair code is invalid or expired. Open Settings → Integrations → Telegram in vonzio, regenerate the code, and try again.",
                   disable_web_page_preview: true,
                 });
               } catch (err) {
@@ -697,35 +697,8 @@ function registerWebhookRoute(server: FastifyInstance, opts: TelegramEventsRoute
     const text = (msg.text ?? "").trim();
     const linkMatch = text.match(/^\/(?:link|start)(?:@\w+)?\s+([A-Za-z0-9]+)/);
     if (linkMatch && cfg.link_code && linkMatch[1] === cfg.link_code) {
-      // Race-safe via CAS on updated_at: re-fetch, verify nothing has
-      // changed, then atomically update WHERE updated_at = <observed>.
-      // If a concurrent webhook already claimed the row, our UPDATE
-      // matches zero rows (the other writer bumped updated_at) and we
-      // refuse politely. Without CAS, two simultaneous /start <code>
-      // taps from different Telegram users would both write and both
-      // see "Linked." — the second silently overwriting the first.
-      const fresh = await integrationService.get(integration.id, { decrypt: true });
-      const freshCfg = fresh?.config as unknown as TelegramConfig | undefined;
-      if (!fresh || !freshCfg || freshCfg.owner_tg_user_id) {
-        return { ok: false, reason: "not_owner" };
-      }
-      if (freshCfg.link_code !== linkMatch[1]) {
-        return { ok: false, reason: "not_linked" };
-      }
-      const newCfg: TelegramConfig = { ...freshCfg, owner_tg_user_id: fromId };
-      delete newCfg.link_code;
-      const updated = await integrationService.update(
-        integration.id,
-        { config: newCfg as unknown as Record<string, unknown> },
-        { expectUpdatedAt: fresh.updated_at },
-      );
-      if (!updated) {
-        // Another webhook beat us to the claim. Refuse without echoing
-        // "Linked." so we don't tell the loser they own the bot.
-        return { ok: false, reason: "not_owner" };
-      }
-      // Mutate the cfg the caller is holding so the rest of this turn sees the new owner.
-      Object.assign(cfg, newCfg);
+      const refused = await claimBot(integration, cfg.bot_user_id, linkMatch[1], fromId, msg.chat.id);
+      if (refused) return { ok: false, reason: refused };
       await telegramService.sendMessage(cfg.bot_token, {
         chat_id: String(msg.chat.id),
         text: "Linked. Send a message to start, or /help for commands.",
@@ -734,6 +707,57 @@ function registerWebhookRoute(server: FastifyInstance, opts: TelegramEventsRoute
     }
 
     return { ok: false, reason: "not_linked" };
+  }
+
+  /**
+   * Links a bot's row to the Telegram user who sent its code. Returns why not,
+   * or null when it is theirs.
+   *
+   * Race-safe via CAS on updated_at: two people sending the same code at once
+   * can't both be told "Linked".
+   */
+  async function claimBot(
+    integration: { id: string; user_id: string },
+    botUserId: string,
+    code: string,
+    fromId: string,
+    chatId: number,
+  ): Promise<"not_owner" | "not_linked" | null> {
+    const fresh = await integrationService.get(integration.id, { decrypt: true });
+    const freshCfg = fresh?.config as unknown as TelegramConfig | undefined;
+    if (!fresh || !freshCfg || freshCfg.owner_tg_user_id) return "not_owner";
+    if (freshCfg.link_code !== code) return "not_linked";
+    const newCfg: TelegramConfig = { ...freshCfg, owner_tg_user_id: fromId };
+    delete newCfg.link_code;
+    const updated = await integrationService.update(
+      integration.id,
+      { config: newCfg as unknown as Record<string, unknown> },
+      { expectUpdatedAt: fresh.updated_at },
+    );
+    if (!updated) return "not_owner";
+    // Nothing of the vonzio account this chat belonged to before: neither its
+    // open session, nor the answers of the others.
+    await db.delete(schema.telegramActiveSessions).where(and(
+      eq(schema.telegramActiveSessions.bot_user_id, botUserId),
+      eq(schema.telegramActiveSessions.chat_id, String(chatId)),
+      ne(schema.telegramActiveSessions.user_id, integration.user_id),
+    ));
+    await db.delete(schema.telegramSessions).where(and(
+      eq(schema.telegramSessions.bot_user_id, botUserId),
+      eq(schema.telegramSessions.chat_id, String(chatId)),
+      ne(schema.telegramSessions.user_id, integration.user_id),
+    ));
+    return null;
+  }
+
+  /** The shared bot's row that waits for this code, of another vonzio account. */
+  async function pendingRow(cfg: TelegramConfig, userId: string, code: string) {
+    if (!cfg.is_platform_owned) return null;
+    const rows = await integrationService.listByTypeAndExternalId("telegram", cfg.bot_user_id);
+    return rows.find((r) => {
+      const c = r.config as unknown as TelegramConfig;
+      return r.user_id !== userId && c.is_platform_owned && !c.owner_tg_user_id && c.link_code === code;
+    }) ?? null;
   }
 
   // Telegram sends the photos of an album, or two quick messages, at the same
@@ -771,7 +795,7 @@ function registerWebhookRoute(server: FastifyInstance, opts: TelegramEventsRoute
         // it would give them the bot.
         await telegramService.sendMessage(cfg.bot_token, {
           chat_id: String(msg.chat.id),
-          text: "This bot isn't linked yet. If it's yours, open its link in vonzio: Settings → Telegram.",
+          text: "This bot isn't linked yet. If it's yours, open its link in vonzio: Settings → Integrations → Telegram.",
         });
       } else if (auth.reason === "groups_unsupported") {
         await telegramService.sendMessage(cfg.bot_token, {
@@ -810,6 +834,22 @@ function registerWebhookRoute(server: FastifyInstance, opts: TelegramEventsRoute
         chat_id: String(msg.chat.id),
         text: `Skipped ${collected.unsupported.join(", ")}. Supported: images, PDFs, and text files up to 20 MB.`,
       });
+    }
+
+    // The link of another vonzio account, from someone who has one here already.
+    const otherCode = text.match(/^\/(?:link|start)(?:@\w+)?\s+([A-Za-z0-9]+)$/)?.[1];
+    if (otherCode && await pendingRow(cfg, integration.user_id, otherCode)) {
+      await telegramService.sendMessage(cfg.bot_token, {
+        chat_id: String(msg.chat.id),
+        text:
+          "This chat is linked to another vonzio account. Switch it to the account whose link you just opened?\n\n" +
+          "Your chats stay in each account. Switch only if you opened the link from your own vonzio settings: that account will see what you write here.",
+        reply_markup: { inline_keyboard: [[
+          { text: "Switch", callback_data: `switch:${otherCode}` },
+          { text: "Keep the current one", callback_data: "switch:" },
+        ]] },
+      });
+      return;
     }
 
     // ---- Commands ----
@@ -1122,6 +1162,29 @@ function registerWebhookRoute(server: FastifyInstance, opts: TelegramEventsRoute
           ? `Model set to ${ackLabel} for this session.`
           : "Reset to profile default.",
       ).catch(() => {});
+      return;
+    }
+
+    if (data.startsWith("switch:")) {
+      const code = data.slice("switch:".length);
+      const say = (text: string) => telegramService.editMessageText(
+        cfg.bot_token, chatId, messageId, text, { reply_markup: { inline_keyboard: [] } },
+      ).catch(() => {});
+      await telegramService.answerCallbackQuery(cfg.bot_token, cq.id);
+      if (!code) {
+        await say("Nothing changed: this chat stays with your current vonzio account.");
+        return;
+      }
+      await inOrder(cfg, chatId, async () => {
+        const next = await pendingRow(cfg, integration.user_id, code);
+        if (!next || await claimBot(next, cfg.bot_user_id, code, fromId, chatId)) {
+          await say("That link is no longer valid, so nothing changed. Get a new code in vonzio: Settings → Integrations → Telegram.");
+          return;
+        }
+        // Same as Disconnect in the settings of the account it leaves.
+        await integrationService.delete(integration.id);
+        await say("Switched. This chat now belongs to the vonzio account whose link you opened. Send a message to start.");
+      });
       return;
     }
 

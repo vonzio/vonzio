@@ -1,6 +1,6 @@
 // @vonzio/plugin-telegram -- frontend half.
 //
-// Registers two dashboard slots:
+// Registers three dashboard slots:
 //   1. IntegrationRow at Settings > Integrations > Notifications &
 //      chat -- shows a compact summary ("N bots connected, default
 //      @x") with a "Manage" button that opens the full bot list /
@@ -14,11 +14,15 @@
 //      packages/dashboard/src/components/WorkspaceHeader.tsx in
 //      Phase 3D.1e.
 //
-// Both consume the plugin-owned API client in ./dashboard/api.ts.
+//   3. OnboardingStep -- offers the shared bot once, after a first
+//      connection is set up.
+//
+// All consume the plugin-owned API client in ./dashboard/api.ts.
 
-import { registerIntegrationRow, registerWorkspaceHeaderSlot } from "@vonzio/dashboard-registry/api";
+import { registerIntegrationRow, registerOnboardingStep, registerWorkspaceHeaderSlot } from "@vonzio/dashboard-registry/api";
 import type { PluginFrontendEntry } from "@vonzio/plugin-api/frontend";
 import { TelegramIntegrationRow } from "./dashboard/TelegramIntegrationRow.js";
+import { TelegramSetupHint, canOfferTelegram } from "./dashboard/TelegramSetupHint.js";
 import { WorkspaceHeaderTelegramButton } from "./dashboard/WorkspaceHeaderTelegramButton.js";
 
 const register: PluginFrontendEntry = () => {
@@ -35,6 +39,13 @@ const register: PluginFrontendEntry = () => {
     id: "telegram",
     component: WorkspaceHeaderTelegramButton,
     order: 50,
+  });
+  registerOnboardingStep({
+    id: "telegram",
+    component: TelegramSetupHint,
+    predicate: canOfferTelegram,
+    order: 50,
+    afterSetup: true,
   });
 };
 
