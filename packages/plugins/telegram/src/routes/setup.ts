@@ -247,7 +247,9 @@ export const telegramSetupRoutes = fp(
       };
     });
 
-    server.post<{ Body: { bot_token: string; bound_profile_id?: string | null } }>(
+    // `owner_tg_user_id`: the Telegram user the bot is for, when it is known,
+    // as for a bot they created in one tap. It is then linked to them at once.
+    server.post<{ Body: { bot_token: string; bound_profile_id?: string | null; owner_tg_user_id?: string } }>(
       "/v1/integrations/telegram/connect",
       async (request, reply) => {
         const user = getUser(request);
@@ -258,6 +260,10 @@ export const telegramSetupRoutes = fp(
             ErrorCodes.VALIDATION_FAILED,
             "Invalid bot token. Get one from @BotFather (format: 123456789:ABC...).",
           ));
+        }
+        const ownerId = request.body?.owner_tg_user_id;
+        if (ownerId !== undefined && !(typeof ownerId === "string" && /^[1-9]\d{0,19}$/.test(ownerId))) {
+          return reply.code(400).send(errorResponse(ErrorCodes.VALIDATION_FAILED, "Invalid Telegram user id."));
         }
         // Anti-hijack: refuse a user-supplied token that matches the
         // platform bot's. Constant-time compare so we stay consistent
@@ -337,7 +343,7 @@ export const telegramSetupRoutes = fp(
           bot_user_id: String(me.id),
           bot_username: me.username,
           webhook_secret: webhookSecret,
-          link_code: linkCode,
+          ...(ownerId ? { owner_tg_user_id: ownerId } : { link_code: linkCode }),
           ...(boundProfileId ? { bound_profile_id: boundProfileId } : {}),
         };
 
@@ -345,7 +351,9 @@ export const telegramSetupRoutes = fp(
         await poller?.takeOver({ botId: String(me.id), token: botToken, secret: webhookSecret });
         return {
           ...botSummary(created, null, null),
-          link_instructions: `Open Telegram and tap "Start", or send /link ${linkCode} to @${me.username}.`,
+          link_instructions: ownerId
+            ? `Open @${me.username} in Telegram and send a message.`
+            : `Open Telegram and tap "Start", or send /link ${linkCode} to @${me.username}.`,
         };
       },
     );
