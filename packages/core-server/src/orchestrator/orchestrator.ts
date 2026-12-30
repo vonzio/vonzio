@@ -25,6 +25,7 @@ import { NoModelError, isAnthropicProvider, pickDefaultModel } from "../lib/defa
 import { humanizeProviderError, isAuthFailure, stripSdkErrorPrefix } from "../lib/provider-error.js";
 import { ContainerPool } from "../container/pool.js";
 import { replayReason, withoutCurrentMessage } from "../lib/context-replay.js";
+import { withoutTaskText } from "../lib/erased-task.js";
 import { ensureContainerRunning, wakeContainer } from "../container/ensure-running.js";
 import { CONTAINER_MODE_LABEL, ContainerMode, AGENT_UID, AGENT_GID, parseMemory } from "../container/docker-manager.js";
 import { SessionRegistry, VOLUME_PREFIX_WORKSPACE, VOLUME_PREFIX_SDK, VOLUME_PREFIX_DOCKER } from "../container/session-registry.js";
@@ -2570,7 +2571,7 @@ export class Orchestrator extends EventEmitter {
   }
 
   private async completeTask(task: Task, result: TaskResult): Promise<void> {
-    await this.updateTask(task.id, {
+    await this.finishTask(task, {
       status: "done",
       finished_at: new Date().toISOString(),
       result,
@@ -2609,7 +2610,7 @@ export class Orchestrator extends EventEmitter {
       const delay = this.retry.nextDelay(task);
       const retryTask = this.retry.prepareRetry(task);
 
-      await this.updateTask(task.id, {
+      await this.finishTask(task, {
         status: "queued",
         attempt: retryTask.attempt,
         error: errorMessage,
@@ -2621,7 +2622,7 @@ export class Orchestrator extends EventEmitter {
 
       this.emit("task:retry", task.id, task.session_id, retryTask.attempt, delay);
     } else {
-      await this.updateTask(task.id, {
+      await this.finishTask(task, {
         status: "failed",
         finished_at: new Date().toISOString(),
         error: errorMessage,
@@ -3474,6 +3475,12 @@ export class Orchestrator extends EventEmitter {
     } catch (err) {
       this.log.error({ err, agentId }, "Failed to apply tunnel DNS to agent — agent may not resolve tunneled hostnames");
     }
+  }
+
+  /** How a task ended. One of a chat deleted meanwhile must not bring its text back. */
+  private async finishTask(task: Task, updates: TaskUpdate): Promise<void> {
+    const erased = task.session_id && this.deletedSessions.has(task.session_id);
+    await this.updateTask(task.id, erased ? withoutTaskText(updates) : updates);
   }
 
   private async updateTask(taskId: string, updates: TaskUpdate): Promise<void> {

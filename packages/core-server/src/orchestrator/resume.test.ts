@@ -32,6 +32,7 @@ describe("a chat after a server restart", () => {
   let profileId: string;
   let created: number;
   let turns: number;
+  let whileAnswering: () => unknown;
 
   const manager = () => new Proxy({
     createContainer: async () => { const id = `ctr_${++created}`; containers.set(id, "created"); return id; },
@@ -44,8 +45,11 @@ describe("a chat after a server restart", () => {
       const payload = JSON.parse(stdin!) as TaskPayload;
       payloads.push(payload);
       yield JSON.stringify({ type: "init", session_id: payload.session_id ?? `agent_${payloads.length}` });
+      yield JSON.stringify({ type: "tool_use", tool: "Bash", id: "1", input: { command: "ANSWER" } });
+      yield JSON.stringify({ type: "tool_result", tool: "Bash", id: "1", input: { command: "ANSWER" }, output: "ANSWER" });
+      whileAnswering();
       if (fails) { yield JSON.stringify({ type: "error", error: fails }); return; }
-      yield JSON.stringify({ type: "result", result: { text: "ok", input_tokens: 1, output_tokens: 1, cost_usd: 0, turns: 1 } });
+      yield JSON.stringify({ type: "result", result: { text: "ANSWER", input_tokens: 1, output_tokens: 1, cost_usd: 0, turns: 1 } });
     },
   } as Partial<ContainerManager>, {
     get: (own, name) => (own as Record<string | symbol, unknown>)[name] ?? (name === "then" ? undefined : async () => undefined),
@@ -82,14 +86,14 @@ describe("a chat after a server restart", () => {
   const keepsFiles = (yes: boolean) =>
     handle.db.update(schema.profiles).set({ persistent_sessions: yes }).where(eq(schema.profiles.id, profileId));
 
-  async function say(prompt: string): Promise<TaskPayload> {
+  async function say(prompt: string, chat = CHAT): Promise<TaskPayload> {
     const task = {
-      id: `t${++turns}`, mode: "session", status: "queued", prompt, session_id: CHAT, profile_id: profileId,
+      id: `t${++turns}`, mode: "session", status: "queued", prompt, session_id: chat, profile_id: profileId,
       model: "claude-sonnet-5-6", priority: "normal", created_at: new Date().toISOString(), attempt: 1,
     } as Task;
     await handle.db.insert(schema.tasks).values(task as never);
     const over = new Promise<void>((resolve) => {
-      for (const event of ["task:done", "task:failed"]) server.orchestrator.on(event as "task:done", (id: string) => { if (id === task.id) resolve(); });
+      for (const event of ["task:done", "task:failed", "task:cancelled"]) server.orchestrator.on(event as "task:done", (id: string) => { if (id === task.id) resolve(); });
     });
     await server.queue.enqueue(task);
     await over;
@@ -98,7 +102,7 @@ describe("a chat after a server restart", () => {
 
   beforeEach(async () => {
     handle = await createTestDB();
-    containers = new Map(); payloads = []; fails = null; created = 0; turns = 0;
+    containers = new Map(); payloads = []; fails = null; created = 0; turns = 0; whileAnswering = () => {};
     const keys = new ApiKeyService(handle.db, KEY);
     const key = await keys.create({ name: "k", provider: "api_key", api_key: "sk-ant-test" }, "u");
     profileId = (await new ProfileService(handle.db, KEY, keys).create({ name: "p", api_key_id: key.id }, "u")).id;
@@ -133,6 +137,19 @@ describe("a chat after a server restart", () => {
     containers.clear();
     await restart();
     expect(await say("still there?")).toMatchObject({ resume: true, session_id: "agent_1", prompt: "still there?" });
+  });
+
+  it("does not bring back the text of a chat deleted while it was answering", async () => {
+    for (const how of ["done", "failed"]) {
+      if (how === "failed") fails = "ANSWER";
+      const deleted = `00000000-0000-0000-0000-00000000000${how === "done" ? 2 : 3}`;
+      whileAnswering = () => server.orchestrator.stopDeletedSession(deleted);
+      await say("hi", deleted);
+      // The turn itself ends after the chat's work was stopped.
+      await new Promise((r) => setTimeout(r, 300));
+      const [row] = await handle.db.select().from(schema.tasks).where(eq(schema.tasks.session_id, deleted));
+      expect(JSON.stringify([row.result, row.error])).not.toContain("ANSWER");
+    }
   });
 
   it("does not go back to a record that failed", async () => {

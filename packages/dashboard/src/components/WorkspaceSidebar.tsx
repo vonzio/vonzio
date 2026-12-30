@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { Plus, ChevronRight, Pin, Archive, Trash2, MessageSquare, CheckCircle2, Clock, ListChecks, CheckSquare, Square, X, Search, PanelLeftClose } from "lucide-react";
 import type { GroupedWorkspaces } from "../hooks/useWorkspaces.js";
-import type { WorkspaceSummary } from "../api/client.js";
+import { ApiError, type WorkspaceSummary } from "../api/client.js";
 import { Modal, Button } from "@/brand/components.js";
 import { cn } from "@/lib/utils.js";
 
@@ -11,7 +11,7 @@ interface Props {
   onSelect: (workspace: WorkspaceSummary) => void;
   onCreate: () => void;
   onUpdate: (id: string, fields: Record<string, unknown>) => void;
-  onDelete: (id: string) => void;
+  onDelete: (id: string) => Promise<void>;
   /** Collapse the rail (desktop only). Omitted in the mobile Sheet. */
   onCollapse?: () => void;
   inSheet?: boolean;
@@ -135,8 +135,18 @@ export function WorkspaceSidebar({ grouped, activeId, onSelect, onCreate, onUpda
 
   const exitSelect = () => { setSelectMode(false); setSelected(new Set()); };
 
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+
+  const runDelete = async (ids: string[]) => {
+    setDeleteError(null);
+    const failed = (await Promise.allSettled(ids.map((id) => onDelete(id)))).filter((r) => r.status === "rejected");
+    if (failed.length === 0) return;
+    const what = ids.length === 1 ? "This chat" : `${failed.length} of ${ids.length} chats`;
+    setDeleteError(`${what} could not be deleted. ${failed[0].reason instanceof ApiError ? failed[0].reason.message : "The server can't be reached."}`);
+  };
+
   const runBulkDelete = () => {
-    for (const id of selected) onDelete(id);
+    void runDelete([...selected]);
     setConfirmBulk(false);
     exitSelect();
   };
@@ -454,6 +464,15 @@ export function WorkspaceSidebar({ grouped, activeId, onSelect, onCreate, onUpda
         </div>
       </div>
 
+      {deleteError && (
+        <div role="alert" className="flex items-start gap-2 px-3 pb-2 text-[12px]" style={{ color: "var(--vz-fail)" }}>
+          <span className="flex-1">{deleteError}</span>
+          <button type="button" aria-label="Dismiss" className="shrink-0" onClick={() => setDeleteError(null)}>
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
       {/* Time-bucketed list */}
       <div className="flex-1 overflow-y-auto pb-3">
         <Section
@@ -543,7 +562,7 @@ export function WorkspaceSidebar({ grouped, activeId, onSelect, onCreate, onUpda
               variant="danger"
               size="sm"
               autoFocus
-              onClick={() => { if (confirmDeleteId) { onDelete(confirmDeleteId); setConfirmDeleteId(null); } }}
+              onClick={() => { if (confirmDeleteId) { void runDelete([confirmDeleteId]); setConfirmDeleteId(null); } }}
             >
               Delete
               <span
