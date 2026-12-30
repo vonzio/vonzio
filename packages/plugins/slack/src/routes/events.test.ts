@@ -153,6 +153,18 @@ describe.skipIf(!url)("Slack chat, end to end", () => {
     expect(await answer("dash", table)).toMatchObject({ thread_ts: sent, blocks: [{ type: "markdown", text: expect.stringContaining(table) }], unfurl_links: false });
   });
 
+  it("posts what a stopped agent wrote, then why it was stopped", async () => {
+    chat("dash");
+    const sent = await notice("dash");
+    await say("Build it", sent);
+    const before = posted.length;
+    events.emit("task:token", "t", "dash", "Half of it is done.");
+    events.emit("task:failed", "t", "dash", "Stopped after 30 minutes without activity.", { reason: "inactive", seconds: 1800 });
+    await vi.waitFor(() => expect(posted.length).toBe(before + 2));
+    expect(JSON.stringify(posted.at(-2))).toContain("Half of it is done.");
+    expect(posted.at(-1)).toMatchObject({ thread_ts: sent, text: ":warning: Stopped after 30 minutes without activity. Reply “continue” to go on." });
+  });
+
   it("doesn't post a dashboard chat's answers in Slack because of a notification", async () => {
     chat("dash");
     await notice("dash");
