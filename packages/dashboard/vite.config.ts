@@ -8,7 +8,7 @@ export default defineConfig({
   plugins: [react(), tailwindcss(), vonzioPlugins()],
   resolve: {
     alias: {
-      "@": path.resolve(__dirname, "./src"),
+      "@": path.resolve(import.meta.dirname, "./src"),
     },
     // Force a single copy of React and the dashboard registry across the app
     // and every bundled plugin frontend. Duplicate React breaks hooks/context;

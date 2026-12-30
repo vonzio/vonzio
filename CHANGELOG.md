@@ -80,6 +80,9 @@ All notable changes to vonzio OSS core are recorded here. Releases are cut as
 
 ### Changed
 
+- **Claude Agent SDK 0.3.358, and package updates throughout.** For agents that
+  have ToolSearch, the SDK now loads rarely used tools on demand. That works
+  with every model provider. The dashboard builds with Vite 8.
 - **The tools screen of an agent shows what is really on.** It is a plain list of switches with readable names, such as "Run commands": the standard tools first and already on, the rest under "More tools". Turning on one more adds to the standard set instead of replacing it, and plan mode is a single switch.
 - **Agents go by their own name.** Replies and the message box name the agent
   you are talking to. The agent made for you on first use is called vonzio.
