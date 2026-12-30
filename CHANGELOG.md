@@ -153,6 +153,10 @@ All notable changes to vonzio OSS core are recorded here. Releases are cut as
 
 ### Fixed
 
+- **Pictures from a chat's workspace.** One shown as code stays code, and a
+  picture that was a link leaves its description to click in Slack and Telegram.
+  Two contrived ways to send a preview's access token to another site are
+  closed, and one to keep the server busy for seconds.
 - **A Telegram bot no longer tells its pairing code.** Until its owner had
   linked it, your own bot answered anyone who wrote to it with the code, which
   let them link it to themselves. Bots already linked were not affected. A call
