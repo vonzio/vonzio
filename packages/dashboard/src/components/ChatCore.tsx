@@ -43,6 +43,8 @@ export interface ChatMessage {
   /** Structured goal-loop payload (system messages from goal_eval/goal_stop).
    *  When present, MessageList renders a verdict card instead of the plain
    *  centered system line; `content` stays as a plain-text fallback. */
+  /** The server stopped the turn; the agent can go on from there. */
+  stopped?: boolean;
   goal?: {
     kind: "eval" | "stop";
     done?: boolean;

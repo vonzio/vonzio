@@ -238,6 +238,8 @@ export interface Profile {
   memory_limit?: string;
   memory_enabled: boolean;
   max_turns?: number;
+  /** The most one message may take. Undefined → the server's TASK_TIMEOUT_SECONDS. */
+  turn_timeout_seconds?: number;
   auto_continue: boolean;
   max_continuations: number;
   continuation_budget_usd?: number;

@@ -523,6 +523,10 @@ export function useWorkspaceChat({ sessionId, profileId, onContainerIdChange, on
         if (msg.code === "SESSION_NOT_FOUND") {
           setMessages([]);
           addSystem("This chat has expired. Start a new one.");
+        } else if (msg.stop) {
+          setMessages((prev) => [...prev, {
+            id: nextId(), role: "system", content: String(msg.message), timestamp: new Date(), stopped: true,
+          }]);
         } else {
           addSystem(`Error: ${msg.message}`);
         }

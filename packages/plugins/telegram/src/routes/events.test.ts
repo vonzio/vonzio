@@ -577,6 +577,9 @@ describe.skipIf(!url)("Telegram chat, end to end", () => {
     const task = await turn(() => say("/new hello"));
     events.emit("task:failed", task.task_id, task.session_id, "The key was refused");
     await vi.waitFor(() => expect(texts()).toContain("⚠️ The key was refused"));
+    const long = await turn(() => say("build it"));
+    events.emit("task:failed", long.task_id, long.session_id, "Stopped after 30 minutes without activity.", { reason: "inactive", seconds: 1800 });
+    await vi.waitFor(() => expect(texts()).toContain("⚠️ Stopped after 30 minutes without activity. Reply “continue” to go on."));
     submitError = new Error("insert into tasks failed");
     await say("again");
     await vi.waitFor(() => expect(texts().at(-1)).toMatch(/^⚠️ Something went wrong/));

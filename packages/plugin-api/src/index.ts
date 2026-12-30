@@ -397,7 +397,8 @@ export interface SessionEvents {
   on(event: "task:tool_use", handler: (taskId: string, sessionId: string | undefined, tool: string, input?: unknown) => void): void;
   on(event: "task:ask_user", handler: (taskId: string, sessionId: string | undefined, input: unknown) => void | Promise<void>): void;
   on(event: "task:done", handler: (taskId: string, sessionId: string | undefined, result?: { text?: string }) => void | Promise<void>): void;
-  on(event: "task:failed", handler: (taskId: string, sessionId: string | undefined, error?: string) => void | Promise<void>): void;
+  /** `stop`: the server ended the turn, `error` says why in words. The agent keeps its memory of it and can go on. */
+  on(event: "task:failed", handler: (taskId: string, sessionId: string | undefined, error?: string, stop?: { reason: "inactive" | "time_limit"; seconds: number }) => void | Promise<void>): void;
   /** A running task is about to be stopped. Its own task:done or task:failed may still follow. */
   on(event: "task:cancelling", handler: (taskId: string) => void | Promise<void>): void;
   /** The task was cancelled, running or queued. */

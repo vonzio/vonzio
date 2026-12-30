@@ -374,6 +374,7 @@ export async function buildServer(deps: ServerDeps) {
     log: server.log,
     config: {
       taskTimeoutSeconds: config.TASK_TIMEOUT_SECONDS,
+      taskIdleTimeoutSeconds: config.TASK_IDLE_TIMEOUT_SECONDS,
       liveAgents: { idleMs: config.LIVE_AGENT_IDLE_SECS * 1000, max: config.LIVE_AGENT_MAX },
       promptPreread: config.PROMPT_PREREAD === "on",
       maxTurns: config.MAX_TURNS,
@@ -513,6 +514,7 @@ export async function buildServer(deps: ServerDeps) {
       memoryLimitDefault: config.CONTAINER_MEMORY_LIMIT_SESSION,
       memoryLimitMax: config.CONTAINER_MEMORY_LIMIT_MAX,
       maxTurns: config.MAX_TURNS,
+      taskTimeoutSeconds: config.TASK_TIMEOUT_SECONDS,
       ollamaEnabled: config.OLLAMA_ENABLED,
       maxDocumentMb: config.MAX_DOCUMENT_MB,
       // Shared cap for chat attachments + Files-panel uploads. The client

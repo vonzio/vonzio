@@ -123,8 +123,10 @@ describe("a playbook run", () => {
     await new ChainRunner({
       orchestrator,
       db: { update: () => ({ set: () => ({ where: async () => {} }) }) },
-      submitTask: async () => {
+      submitTask: async (task: { timeout_seconds?: number }) => {
         const id = `t${++rounds}`;
+        expect(task.timeout_seconds).toBe(3600);
+        setTimeout(() => orchestrator.emit("task:token", id, "s", "Working."));
         setTimeout(() => fails
           ? orchestrator.emit("task:failed", id, "s", fails)
           : orchestrator.emit("task:done", id, "s", mockResult({ turns: 200, cost_usd: 6, billing })));
@@ -141,8 +143,10 @@ describe("a playbook run", () => {
     return saved;
   }
 
-  it("says why a round failed", async () => {
-    expect(await run("flat", "Key rejected")).toMatchObject({ status: "failed", error: "Key rejected" });
+  it("says why a round failed, and what it had done", async () => {
+    expect(await run("flat", "Key rejected")).toMatchObject({
+      status: "failed", error: "Key rejected", activity_log: [{ type: "text", text: "Working." }],
+    });
   });
 
   it("stops at the budget cap when paid by use", async () => {

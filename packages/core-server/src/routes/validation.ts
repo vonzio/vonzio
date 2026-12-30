@@ -112,6 +112,8 @@ export const createProfileSchema = z.object({
   memory_limit: z.string().regex(/^(\d+[bkmg])?$/i, "Must be a Docker memory value (e.g. 512m, 4g)").nullable().optional(),
   memory_enabled: z.boolean().optional(),
   max_turns: z.number().int().min(1).max(10000).optional().nullable(),
+  // At most a day: that is how long a workspace's network access lasts.
+  turn_timeout_seconds: z.number().int().min(60).max(86_400).optional().nullable(),
   auto_continue: z.boolean().optional(),
   max_continuations: z.number().int().min(1).max(50).optional(),
   continuation_budget_usd: z.number().positive().optional().nullable(),

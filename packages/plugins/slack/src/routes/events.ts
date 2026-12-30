@@ -874,6 +874,53 @@ function setupSlackRelay(
     }
   });
 
+  /** Post what the agent wrote, with links and images that open without signing in. */
+  const postReply = async (ctx: NonNullable<Awaited<ReturnType<typeof getSlackContext>>>, sessionId: string, rawBody: string, toolCalls?: string[]) => {
+    // Strip preview-URL images out of the agent's text so Slack doesn't
+    // render them as broken `<url|alt>` links. They'll be reattached as
+    // image blocks after the text.
+    const rewriter = await imageRewriterService.forSession(sessionId, rawBody).catch(() => null);
+    const agentImages = rewriter?.images ?? [];
+    // Always adopt the rewritten text (not just when images exist) so the
+    // cookieless _pvt link-signing applies to clickable preview URLs too.
+    if (rewriter) {
+      rawBody = rewriter.textWithoutImages;
+    }
+
+    let responseText = rawBody;
+    if (!responseText.trim()) responseText = agentImages.length > 0 ? "_(image attached)_" : "_Agent completed with no text output._";
+
+    // Add tool summary if tools were used
+    if (toolCalls?.length) {
+      const unique = [...new Set(toolCalls)];
+      responseText = `_Used: ${unique.join(", ")}_\n\n${responseText}`;
+    }
+
+    await sendMarkdown(slackService, ctx.botToken, { channel: ctx.channel, thread_ts: ctx.threadTs }, responseText);
+
+    // Inline images the agent referenced — Slack renders image blocks
+    // by fetching the URL server-side, so the signed _pvt token works
+    // as auth without needing any session cookie. Batch all images into
+    // a single chat.postMessage (Slack's 50-block-per-message limit is
+    // far above any realistic agent response) to avoid fragmenting the
+    // thread and tripping per-channel rate limits.
+    if (agentImages.length > 0) {
+      const altSummary = agentImages.map((img) => img.alt || "image").join(", ");
+      await slackService.sendMessage(ctx.botToken, {
+        channel: ctx.channel,
+        thread_ts: ctx.threadTs,
+        text: altSummary,
+        blocks: agentImages.map((img) => ({
+          type: "image",
+          image_url: img.url,
+          alt_text: img.alt || "image",
+        })),
+      }).catch((err) => {
+        server.log.warn({ err, sessionId, count: agentImages.length }, "Slack image blocks send failed");
+      });
+    }
+  };
+
   // Send complete response when turn finishes
   sessionEvents.on("task:done", async (_taskId: string, sessionId: string | undefined, result?: { text?: string }) => {
     if (!sessionId) return;
@@ -895,70 +942,29 @@ function setupSlackRelay(
       // Remove thinking reaction
       await slackService.removeReaction(ctx.botToken, ctx.channel, ctx.messageTs, "eyes").catch(() => {});
 
-      // Strip preview-URL images out of the agent's text so Slack doesn't
-      // render them as broken `<url|alt>` links. They'll be reattached as
-      // image blocks after the text.
-      let rawBody = result?.text ?? buffer?.tokens.join("") ?? "";
-      const rewriter = await imageRewriterService.forSession(sessionId, rawBody).catch(() => null);
-      const agentImages = rewriter?.images ?? [];
-      // Always adopt the rewritten text (not just when images exist) so the
-      // cookieless _pvt link-signing applies to clickable preview URLs too.
-      if (rewriter) {
-        rawBody = rewriter.textWithoutImages || rawBody;
-      }
-
-      let responseText = rawBody;
-      if (!responseText.trim()) responseText = agentImages.length > 0 ? "_(image attached)_" : "_Agent completed with no text output._";
-
-      // Add tool summary if tools were used
-      if (buffer?.toolCalls.length) {
-        const unique = [...new Set(buffer.toolCalls)];
-        responseText = `_Used: ${unique.join(", ")}_\n\n${responseText}`;
-      }
-
-      await sendMarkdown(slackService, ctx.botToken, { channel: ctx.channel, thread_ts: ctx.threadTs }, responseText);
-
-      // Inline images the agent referenced — Slack renders image blocks
-      // by fetching the URL server-side, so the signed _pvt token works
-      // as auth without needing any session cookie. Batch all images into
-      // a single chat.postMessage (Slack's 50-block-per-message limit is
-      // far above any realistic agent response) to avoid fragmenting the
-      // thread and tripping per-channel rate limits.
-      if (agentImages.length > 0) {
-        const altSummary = agentImages.map((img) => img.alt || "image").join(", ");
-        await slackService.sendMessage(ctx.botToken, {
-          channel: ctx.channel,
-          thread_ts: ctx.threadTs,
-          text: altSummary,
-          blocks: agentImages.map((img) => ({
-            type: "image",
-            image_url: img.url,
-            alt_text: img.alt || "image",
-          })),
-        }).catch((err) => {
-          server.log.warn({ err, sessionId, count: agentImages.length }, "Slack image blocks send failed");
-        });
-      }
-
+      await postReply(ctx, sessionId, result?.text ?? buffer?.tokens.join("") ?? "", buffer?.toolCalls);
     } catch (err) {
       server.log.error({ err, sessionId }, "Failed to send response to Slack");
     }
   });
 
   // Send errors to Slack
-  sessionEvents.on("task:failed", async (_taskId: string, sessionId: string | undefined, error?: string) => {
+  sessionEvents.on("task:failed", async (_taskId: string, sessionId: string | undefined, error?: string, stop?: unknown) => {
     if (!sessionId) return;
     const ctx = await getSlackContext(sessionId);
     if (!ctx) return;
 
+    // A stopped turn may have run for hours: post what it had said so far.
+    const written = stop ? sessionBuffers.get(sessionId)?.tokens.join("").trim() : undefined;
     sessionBuffers.delete(sessionId);
 
     try {
       await slackService.removeReaction(ctx.botToken, ctx.channel, ctx.messageTs, "eyes").catch(() => {});
+      if (written) await postReply(ctx, sessionId, written);
       await slackService.sendMessage(ctx.botToken, {
         channel: ctx.channel,
         thread_ts: ctx.threadTs,
-        text: `:warning: Error: ${error ?? "Agent task failed"}`,
+        text: stop ? `:warning: ${error} Reply “continue” to go on.` : `:warning: Error: ${error ?? "Agent task failed"}`,
       });
     } catch (err) {
       server.log.error({ err, sessionId }, "Failed to send error to Slack");

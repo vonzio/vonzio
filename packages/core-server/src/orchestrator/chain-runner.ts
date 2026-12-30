@@ -76,6 +76,10 @@ export interface WebhookTrigger {
 }
 
 // Cap the injected payload so a huge body can't blow the agent's context.
+/** The task's own limit ends it at the chain's timeout; this is how much longer
+ *  to wait for word of that, as its clock starts once its workspace is ready. */
+const STOP_GRACE_MS = 5 * 60_000;
+
 const MAX_TRIGGER_PAYLOAD_CHARS = 16_000;
 
 /** Render the inbound payload as a clearly-delimited DATA block appended
@@ -163,6 +167,7 @@ export class ChainRunner {
           : "Continue working on the task. Review your previous progress and continue where you left off.";
         const prompt = `${basePrompt}${CHAIN_OUTPUT_CONTRACT}`;
 
+        const chainTimeoutMs = (playbook.chain_config.timeout_per_chain_seconds ?? 3600) * 1000;
         const taskInput: SubmitTaskInput = {
           mode: "session",
           prompt,
@@ -170,6 +175,7 @@ export class ChainRunner {
           session_id: sessionId,
           output_schema: CHAIN_OUTPUT_SCHEMA,
           max_turns: max_turns_per_chain,
+          timeout_seconds: chainTimeoutMs / 1000,
           allowed_tools: playbook.chain_config.allowed_tools,
         };
 
@@ -192,9 +198,7 @@ export class ChainRunner {
 
         // Wait for task completion, capturing activity along the way
         const effectiveMaxTurns = max_turns_per_chain ?? 200;
-        const chainTimeoutMs = (playbook.chain_config.timeout_per_chain_seconds ?? 3600) * 1000;
-        const { result, activity } = await this.waitForTask(task_id, effectiveMaxTurns, chainTimeoutMs);
-        activityLog.push(...activity);
+        const result = await this.waitForTask(task_id, activityLog, chainTimeoutMs + STOP_GRACE_MS);
 
         totalTurns += result.turns;
         totalCost += result.cost_usd;
@@ -305,9 +309,9 @@ export class ChainRunner {
     return true;
   }
 
-  private waitForTask(taskId: string, _maxTurns = 200, timeoutMs = 3_600_000): Promise<{ result: TaskResult; activity: ActivityLogEntry[] }> {
+  /** The task's result. What it does goes in `activity`, also when it fails. */
+  private waitForTask(taskId: string, activity: ActivityLogEntry[], timeoutMs: number): Promise<TaskResult> {
     return new Promise((resolve, reject) => {
-      const activity: ActivityLogEntry[] = [];
       let textBuffer = "";
       let timer: ReturnType<typeof setTimeout>;
 
@@ -336,12 +340,8 @@ export class ChainRunner {
 
       const onDone = (id: string, _sessionId: string, result: TaskResult) => {
         if (id !== taskId) return;
-        // Flush remaining text
-        if (textBuffer.trim()) {
-          activity.push({ type: "text", text: textBuffer.trim(), ts: new Date().toISOString() });
-        }
         cleanup();
-        resolve({ result, activity });
+        resolve(result);
       };
 
       const onFailed = (id: string, _sessionId: string, error: string) => {
@@ -351,6 +351,10 @@ export class ChainRunner {
       };
 
       const cleanup = () => {
+        // Flush remaining text
+        if (textBuffer.trim()) {
+          activity.push({ type: "text", text: textBuffer.trim(), ts: new Date().toISOString() });
+        }
         clearTimeout(timer);
         this.deps.orchestrator.removeListener("task:token", onToken);
         this.deps.orchestrator.removeListener("task:tool_use", onToolUse);

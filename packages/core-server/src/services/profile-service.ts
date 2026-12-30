@@ -42,6 +42,7 @@ export interface CreateProfileInput {
   memory_limit?: string | null;
   memory_enabled?: boolean;
   max_turns?: number | null;
+  turn_timeout_seconds?: number | null;
   auto_continue?: boolean;
   max_continuations?: number;
   continuation_budget_usd?: number | null;
@@ -337,6 +338,7 @@ export class ProfileService {
       concurrency_limit: input.concurrency_limit ?? 5,
       memory_enabled: true,
       max_turns: input.max_turns ?? null,
+      turn_timeout_seconds: input.turn_timeout_seconds ?? null,
       auto_continue: input.auto_continue ?? false,
       max_continuations: input.max_continuations ?? 5,
       continuation_budget_usd: input.continuation_budget_usd ?? null,
@@ -545,6 +547,7 @@ export class ProfileService {
     if (input.memory_limit !== undefined) updates.memory_limit = input.memory_limit || null;
     if (input.memory_enabled !== undefined) updates.memory_enabled = input.memory_enabled;
     if (input.max_turns !== undefined) updates.max_turns = input.max_turns;
+    if (input.turn_timeout_seconds !== undefined) updates.turn_timeout_seconds = input.turn_timeout_seconds;
     if (input.auto_continue !== undefined) updates.auto_continue = input.auto_continue;
     if (input.max_continuations !== undefined) updates.max_continuations = input.max_continuations;
     if (input.continuation_budget_usd !== undefined) updates.continuation_budget_usd = input.continuation_budget_usd;
@@ -662,6 +665,7 @@ export class ProfileService {
       memory_limit: row.memory_limit ?? undefined,
       memory_enabled: row.memory_enabled,
       max_turns: row.max_turns ?? undefined,
+      turn_timeout_seconds: row.turn_timeout_seconds ?? undefined,
       auto_continue: row.auto_continue,
       max_continuations: row.max_continuations,
       continuation_budget_usd: row.continuation_budget_usd ?? undefined,

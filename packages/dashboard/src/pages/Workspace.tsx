@@ -1296,6 +1296,7 @@ export function Workspace() {
                     profileId={activeWorkspace?.profile_id}
                     agentName={chatAgent?.name}
                     sessionId={activeWorkspaceId}
+                    onContinue={() => { chat.send("Continue where you left off."); }}
                   />
                   </RunProvider>
                   {/* Live status flows inline at the end of the transcript so it

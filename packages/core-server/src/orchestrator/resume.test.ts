@@ -28,6 +28,9 @@ describe("a chat after a server restart", () => {
   let containers: Map<string, string>;
   let payloads: TaskPayload[];
   let fails: string | null;
+  /** The agent says nothing more until this settles. */
+  let hangs: Promise<void> | null;
+  let idleSeconds: number;
   let server: { orchestrator: Orchestrator; queue: InMemoryTaskQueue; registry: SessionRegistry };
   let profileId: string;
   let created: number;
@@ -48,6 +51,7 @@ describe("a chat after a server restart", () => {
       yield JSON.stringify({ type: "tool_use", tool: "Bash", id: "1", input: { command: "ANSWER" } });
       yield JSON.stringify({ type: "tool_result", tool: "Bash", id: "1", input: { command: "ANSWER" }, output: "ANSWER" });
       whileAnswering();
+      if (hangs) { await hangs; return; }
       if (fails) { yield JSON.stringify({ type: "error", error: fails }); return; }
       yield JSON.stringify({ type: "result", result: { text: "ANSWER", input_tokens: 1, output_tokens: 1, cost_usd: 0, turns: 1 } });
     },
@@ -73,7 +77,7 @@ describe("a chat after a server restart", () => {
       eventLog: { buildTranscript: () => "[User]: before\n[Assistant]: ok", append: () => {}, exists: () => true } as never,
       db: handle.db,
       config: {
-        taskTimeoutSeconds: 300, maxTurns: 30, agentImage: "agent", containerCpuBatch: 1, containerCpuSession: 1,
+        taskTimeoutSeconds: 300, taskIdleTimeoutSeconds: idleSeconds, maxTurns: 30, agentImage: "agent", containerCpuBatch: 1, containerCpuSession: 1,
         containerMemoryBatch: "1g", containerMemorySession: "1g", previewUrlTemplate: "http://localhost/{container_id}/{port}/",
       },
     } as OrchestratorDeps);
@@ -102,7 +106,7 @@ describe("a chat after a server restart", () => {
 
   beforeEach(async () => {
     handle = await createTestDB();
-    containers = new Map(); payloads = []; fails = null; created = 0; turns = 0; whileAnswering = () => {};
+    containers = new Map(); payloads = []; fails = null; created = 0; turns = 0; whileAnswering = () => {}; hangs = null; idleSeconds = 0;
     const keys = new ApiKeyService(handle.db, KEY);
     const key = await keys.create({ name: "k", provider: "api_key", api_key: "sk-ant-test" }, "u");
     profileId = (await new ProfileService(handle.db, KEY, keys).create({ name: "p", api_key_id: key.id }, "u")).id;
@@ -162,6 +166,33 @@ describe("a chat after a server restart", () => {
     const told = await say("still there?");
     expect(told.resume).toBe(false);
     expect(told.prompt).toContain("[User]: before");
+  });
+
+  it("says why it stopped a turn, and goes on from there", async () => {
+    idleSeconds = 1;
+    await restart();
+    let over = () => {};
+    hangs = new Promise((resolve) => { over = resolve; });
+    // Stopping kills the agent, which ends its output.
+    setTimeout(over, 1500);
+    const failed = new Promise<unknown[]>((resolve) => { server.orchestrator.on("task:failed", (...args) => resolve(args)); });
+    await say("hi");
+    hangs = null;
+    const [id, , error, stop] = await failed;
+    expect(error).toBe("Stopped after 1 second without activity. Your files are kept.");
+    expect(stop).toEqual({ reason: "inactive", seconds: 1 });
+    const [row] = await handle.db.select().from(schema.tasks).where(eq(schema.tasks.id, id as string));
+    expect(row).toMatchObject({ status: "failed", error, result: { stopped: stop } });
+    expect(await say("continue")).toMatchObject({ resume: true, session_id: "agent_1", prompt: "continue" });
+  });
+
+  it("takes the agent's own time limit over the server's", async () => {
+    await handle.db.update(schema.profiles).set({ turn_timeout_seconds: 1 }).where(eq(schema.profiles.id, profileId));
+    hangs = new Promise((resolve) => { setTimeout(resolve, 1500); });
+    const failed = new Promise<unknown[]>((resolve) => { server.orchestrator.on("task:failed", (...args) => resolve(args)); });
+    const told = await say("hi");
+    expect((await failed)[3]).toEqual({ reason: "time_limit", seconds: 1 });
+    expect(told.system_prompt).toContain("A turn is stopped after 1 second in all.");
   });
 
   it("does not go back to a record that failed", async () => {

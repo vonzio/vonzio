@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback } from "react";
-import { Image, FileText, Loader2, Target, Check, Copy, BookOpen } from "lucide-react";
+import { Image, FileText, Loader2, Target, Check, Copy, BookOpen, Clock } from "lucide-react";
 import { type ChatMessage, type ParsedTable, ToolBlock, MarkdownContent, replyStart, detectCSV, TableView, extractCitations, isHiddenTool, opensItself } from "./ChatCore.js";
 import { ToolGroup } from "./ToolGroup.js";
 import { withAnsweredQuestions } from "../lib/answered-questions.js";
@@ -12,7 +12,7 @@ import {
 } from "../api/client.js";
 import { useOptionalUser } from "../contexts/UserContext.js";
 import { useTheme } from "../hooks/useTheme.js";
-import { WordmarkText } from "../brand/components.js";
+import { Button, WordmarkText } from "../brand/components.js";
 import { agentLabel, HOUSE_NAME } from "../lib/agent-name.js";
 
 /** Compact token count: 1234 → "1.2k", 980 → "980". */
@@ -347,6 +347,7 @@ export function MessageList({
   profileId,
   agentName,
   sessionId,
+  onContinue,
 }: {
   messages: ChatMessage[];
   showTools: boolean;
@@ -359,6 +360,8 @@ export function MessageList({
   agentName?: string;
   /** Workspace session id — lets Source chips resolve to a doc + open it. */
   sessionId?: string | null;
+  /** Have the agent go on after the server stopped it. */
+  onContinue?: () => void;
 }) {
   const messages = useMemo(() => withAnsweredQuestions(received), [received]);
   // Two replies can be the same: their blocks still run apart.
@@ -642,6 +645,31 @@ export function MessageList({
                   <ul style={{ margin: "6px 0 0", paddingLeft: 16, color: "var(--vz-muted)" }}>
                     {g.missing.map((m, i) => <li key={i} style={{ marginTop: 2 }}>{m}</li>)}
                   </ul>
+                )}
+              </div>
+            </div>
+          );
+        }
+
+        if (msg.role === "system" && msg.stopped) {
+          return (
+            <div key={msg.id} className="py-2">
+              <div
+                className="flex flex-wrap items-center gap-x-3 gap-y-2"
+                style={{
+                  border: "1px solid var(--vz-border)",
+                  borderRadius: "var(--vz-radius-sm)",
+                  background: "var(--vz-mute)",
+                  padding: "8px 12px",
+                  fontFamily: "var(--vz-font-sans)",
+                  fontSize: 12.5,
+                  color: "var(--vz-ink)",
+                }}
+              >
+                <Clock className="w-3.5 h-3.5 shrink-0" style={{ color: "var(--vz-muted)" }} />
+                <span className="flex-1 min-w-0">{msg.content}</span>
+                {onContinue && !working && msg === messages[messages.length - 1] && (
+                  <Button size="sm" variant="ghost" onClick={onContinue}>Continue</Button>
                 )}
               </div>
             </div>

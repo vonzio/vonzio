@@ -134,12 +134,12 @@ const configSchema = z.object({
 
   // Batch + pooled concurrency
   MAX_CONCURRENT_AGENTS: z.coerce.number().default(4),
-  // Per-TURN watchdog (reset each goal-loop round), not a whole-loop cap. Only
-  // meant to catch a genuinely hung turn (model never responds / tool deadlock)
-  // so it can't hold a container + slot forever. 300s cut legitimate heavy
-  // turns (deps + tests + build in one turn); 1800s only trips on a real hang.
-  // 0 disables the watchdog entirely.
-  TASK_TIMEOUT_SECONDS: z.coerce.number().default(1800),
+  // Stops a hung turn (model never responds / tool deadlock) so it can't hold a
+  // container + slot forever: how long nothing at all may happen in it. 0 = never.
+  TASK_IDLE_TIMEOUT_SECONDS: z.coerce.number().default(1800),
+  // The most a turn may take, busy or not (each goal-loop round is a turn).
+  // An agent's or a task's own limit goes first. 0 = no limit.
+  TASK_TIMEOUT_SECONDS: z.coerce.number().default(14400),
   MAX_TURNS: z.coerce.number().default(200),
 
   // Per-agent knowledge documents (mounted at /knowledge). Stored base64 in
