@@ -15,6 +15,7 @@ import { makeUpstreamReq } from "./proxy.js";
 import { substituteClaudeModel } from "./model.js";
 import { answerSearch, searchQueryOf, type SearchBackend } from "./web-search.js";
 import type { AnthropicRequest } from "./translate.js";
+import { spellOutLoadedTools } from "./loaded-tools.js";
 import { ollamaAuth } from "./ollama-device-key.js";
 
 // Hop-by-hop headers (RFC 7230 §6.1) must not be blindly forwarded upstream:
@@ -71,7 +72,8 @@ export function relocateToolResultImages(body: { messages?: AnthropicMessage[] }
 export function rewriteMessagesBody(raw: Buffer): Buffer {
   try {
     const json = JSON.parse(raw.toString("utf8")) as { model?: string; messages?: AnthropicMessage[] };
-    let changed = relocateToolResultImages(json);
+    let changed = spellOutLoadedTools(json);
+    if (relocateToolResultImages(json)) changed = true;
     const model = substituteClaudeModel(json.model);
     if (model !== (json.model || "")) {
       json.model = model;

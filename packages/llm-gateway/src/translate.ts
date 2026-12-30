@@ -8,6 +8,7 @@
  * lets the model choose). None of these change what an agent turn can do.
  */
 import type { ChatRequest } from "@amenophis1er/byok/core";
+import { spellOutLoadedTools } from "./loaded-tools.js";
 
 type Block = Record<string, unknown> & { type?: string };
 type Message = { role?: string; content?: string | Block[] };
@@ -164,6 +165,7 @@ export function joinUserMessages(messages: ChatRequest["messages"]): ChatRequest
 
 /** Full Anthropic Messages request body → byok ChatRequest (model excluded). */
 export function anthropicToChatRequest(body: AnthropicRequest): Omit<ChatRequest, "model"> {
+  spellOutLoadedTools(body);
   const messages: ChatRequest["messages"] = [];
   // tool_result blocks name only the tool_use id; byok's tool message also
   // carries the tool's name, so remember it from the assistant turn.
