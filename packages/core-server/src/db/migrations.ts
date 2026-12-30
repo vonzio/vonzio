@@ -866,6 +866,13 @@ const migrations: Migration[] = [
         WHERE git_provider_id IS NOT NULL AND git_provider_id NOT IN (SELECT id FROM git_providers)`);
     },
   },
+  {
+    version: 44,
+    description: "Chats: agent_session, the agent's own record of the conversation, to resume it after a server restart.",
+    up: async (handle) => {
+      await handle.db.execute(sql`ALTER TABLE workspaces ADD COLUMN IF NOT EXISTS agent_session JSONB`);
+    },
+  },
 ];
 
 /**

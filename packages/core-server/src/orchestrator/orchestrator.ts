@@ -25,6 +25,7 @@ import { NoModelError, isAnthropicProvider, pickDefaultModel } from "../lib/defa
 import { humanizeProviderError, isAuthFailure, stripSdkErrorPrefix } from "../lib/provider-error.js";
 import { ContainerPool } from "../container/pool.js";
 import { replayReason, withoutCurrentMessage } from "../lib/context-replay.js";
+import { eraseTaskText } from "../lib/erased-task.js";
 import { ensureContainerRunning, wakeContainer } from "../container/ensure-running.js";
 import { CONTAINER_MODE_LABEL, ContainerMode, AGENT_UID, AGENT_GID, parseMemory } from "../container/docker-manager.js";
 import { SessionRegistry, VOLUME_PREFIX_WORKSPACE, VOLUME_PREFIX_SDK, VOLUME_PREFIX_DOCKER } from "../container/session-registry.js";
@@ -32,7 +33,7 @@ import { removeSessionVolumes } from "../container/session-volumes.js";
 import { WorkspaceProvisioner } from "../container/workspace.js";
 import { agentFingerprint } from "./live-agents.js";
 import { AgentCommunicator, type AgentMessage, type TaskPayload, type GoalVerdict, type GoalStopReason } from "./agent-comms.js";
-import { decideGoalNext } from "./goal-loop.js";
+import { decideGoalNext, goalBudgetCap } from "./goal-loop.js";
 import { isPrivateEndpointAllowed } from "../services/byok-connection.js";
 import { modelHostsFromEnv, modelEndpointsFromEnv, planEgress, buildProxyEnv, routeModelThroughGateway, internalServerHost } from "./egress.js";
 import { judgeServerSide } from "./judge-server.js";
@@ -1175,7 +1176,7 @@ export class Orchestrator extends EventEmitter {
     const goalModeOn = task.goal_mode ?? profile.auto_continue;
     if (goalModeOn && task.session_id) {
       const maxIterations = profile.max_continuations ?? 5;
-      const budgetCap = profile.continuation_budget_usd ?? Infinity;
+      const budgetCap = goalBudgetCap(profile.continuation_budget_usd, profile.resolved_provider);
       // Resolve the judge's model the SAME way the turn does — task →
       // workspace.model_override → profile.model. Using profile.model alone
       // sent the profile default (e.g. an ollama model) to the workspace's
@@ -1750,7 +1751,8 @@ export class Orchestrator extends EventEmitter {
     let sdkSessionId: string | undefined;
     if (isResume && task.session_id) {
       const session = this.deps.sessionRegistry.get(task.session_id);
-      sdkSessionId = (session as Record<string, unknown> | null)?.sdk_session_id as string | undefined;
+      const known = session?.agent_session;
+      if (known && known.kept_in === (session.volume_id ?? containerId)) sdkSessionId = known.id;
     }
 
     // Resolve profile's MCP servers and tool files
@@ -2118,9 +2120,8 @@ export class Orchestrator extends EventEmitter {
     //       gone (or never existed). Without replay the agent wakes
     //       up with no memory of the prior conversation — exactly the
     //       "What were we doing?" → "no prior session context" bug.
-    //   (3) The chat has run before but there is nothing to resume: the
-    //       server restarted since (sdk_session_id lives in memory), or a
-    //       failed turn cleared it.
+    //   (3) The chat has run before but there is nothing to resume: its
+    //       container is a new one, or a failed turn cleared it.
     // Force a fresh SDK session in each case so the new model issues
     // its own session_id we can resume against next turn. The flag in
     // (2) is transient/in-memory only and is cleared below.
@@ -2318,12 +2319,11 @@ export class Orchestrator extends EventEmitter {
       this.relayMessage(task.id, relaySessionId, msg);
 
       if (msg.type === "init" && msg.session_id) {
-        // Persist the SDK's session ID on the workspace for resume across server restarts
         if (task.session_id) {
-          const ws = this.deps.sessionRegistry.get(task.session_id);
-          if (ws) {
-            (ws as unknown as Record<string, unknown>).sdk_session_id = msg.session_id;
-          }
+          const keptIn = this.deps.sessionRegistry.get(task.session_id)?.volume_id ?? containerId;
+          await this.deps.sessionRegistry.setAgentSession(task.session_id, { id: msg.session_id, kept_in: keptIn }).catch((err: unknown) => {
+            this.log.warn({ err, sessionId: task.session_id }, "Failed to persist the agent's session");
+          });
           // Track the model that produced this turn so the next turn can
           // detect a cross-model switch and trigger transcript replay.
           if (model) {
@@ -2571,7 +2571,7 @@ export class Orchestrator extends EventEmitter {
   }
 
   private async completeTask(task: Task, result: TaskResult): Promise<void> {
-    await this.updateTask(task.id, {
+    await this.finishTask(task, {
       status: "done",
       finished_at: new Date().toISOString(),
       result,
@@ -2598,9 +2598,10 @@ export class Orchestrator extends EventEmitter {
     // instead of replaying the broken history. Prior context is lost, but the
     // chat keeps working rather than being permanently stuck.
     if (task.session_id) {
-      const session = this.deps.sessionRegistry.get(task.session_id) as Record<string, unknown> | null;
-      if (session && session.sdk_session_id) {
-        session.sdk_session_id = undefined;
+      if (this.deps.sessionRegistry.get(task.session_id)) {
+        await this.deps.sessionRegistry.setAgentSession(task.session_id, null).catch((err: unknown) => {
+          this.log.warn({ err, sessionId: task.session_id }, "Failed to persist the agent's session");
+        });
         this.log.info({ taskId: task.id, sessionId: task.session_id }, "Cleared SDK resume after failure (fresh session next turn)");
       }
     }
@@ -2609,7 +2610,7 @@ export class Orchestrator extends EventEmitter {
       const delay = this.retry.nextDelay(task);
       const retryTask = this.retry.prepareRetry(task);
 
-      await this.updateTask(task.id, {
+      await this.finishTask(task, {
         status: "queued",
         attempt: retryTask.attempt,
         error: errorMessage,
@@ -2621,7 +2622,7 @@ export class Orchestrator extends EventEmitter {
 
       this.emit("task:retry", task.id, task.session_id, retryTask.attempt, delay);
     } else {
-      await this.updateTask(task.id, {
+      await this.finishTask(task, {
         status: "failed",
         finished_at: new Date().toISOString(),
         error: errorMessage,
@@ -3473,6 +3474,14 @@ export class Orchestrator extends EventEmitter {
       this.log.info({ agentId, dns, searchDomains }, "Applied tunnel DNS to agent");
     } catch (err) {
       this.log.error({ err, agentId }, "Failed to apply tunnel DNS to agent — agent may not resolve tunneled hostnames");
+    }
+  }
+
+  /** How a task ended. One of a chat deleted meanwhile must not bring its text back. */
+  private async finishTask(task: Task, updates: TaskUpdate): Promise<void> {
+    await this.updateTask(task.id, updates);
+    if (task.session_id && this.deletedSessions.has(task.session_id)) {
+      await eraseTaskText(this.deps.db, eq(schema.tasks.id, task.id));
     }
   }
 

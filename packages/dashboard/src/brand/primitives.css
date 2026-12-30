@@ -380,10 +380,6 @@ button.vz-menu__item:focus-visible { outline: 2px solid var(--vz-sodium); outlin
 .vz-toast__body { flex: 1; font-size: 14px; line-height: 1.45; color: var(--vz-ink); }
 .vz-toast__title { font-weight: 600; margin-bottom: 2px; }
 .vz-toast__desc { color: var(--vz-muted); font-size: 13px; }
-.vz-toast--ok   { border-left: 3px solid var(--vz-ok); }
-.vz-toast--warn { border-left: 3px solid var(--vz-warn); }
-.vz-toast--fail { border-left: 3px solid var(--vz-fail); }
-.vz-toast--info { border-left: 3px solid var(--vz-info); }
 
 .vz-banner {
   display: flex; align-items: center; gap: 12px;

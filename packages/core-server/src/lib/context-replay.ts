@@ -4,8 +4,8 @@ export type ReplayReason = "model-switch" | "restarted";
  * Must this message carry the conversation so far, because the agent can't
  * resume it by itself?
  *
- * `resumeId` is the agent's own id of the conversation. The server only keeps
- * it in memory, so after a server restart a chat that has run before has none.
+ * `resumeId` is the agent's own id of the conversation. It keeps its record
+ * with the chat's files, so in a new container without them there is none.
  */
 export function replayReason(chat: {
   lastRunModel?: string | null;

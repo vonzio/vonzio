@@ -12,6 +12,13 @@ export interface PreviewCodeAccess {
 /** Resolved access mode for a single preview port. */
 export type PreviewPortMode = "private" | "public" | "code";
 
+/** The agent's own record of a conversation, and where it is kept: the chat's
+ *  volume if it has one, else its container. */
+export interface AgentSession {
+  id: string;
+  kept_in: string;
+}
+
 export interface Workspace {
   session_id: string;
   container_id: string | null;
@@ -47,6 +54,8 @@ export interface Workspace {
    *  cross-model switch and trigger transcript replay (the SDK's resume
    *  doesn't carry context across model identity changes). */
   last_run_model: string | null;
+  /** What the next turn resumes, as long as the chat still has its place. */
+  agent_session?: AgentSession | null;
   status: WorkspaceStatus;
   last_active_at: string;
   created_at: string;

@@ -157,6 +157,19 @@ All notable changes to vonzio OSS core are recorded here. Releases are cut as
   picture that was a link leaves its description to click in Slack and Telegram.
   Two contrived ways to send a preview's access token to another site are
   closed, and one to keep the server busy for seconds.
+- **Budget caps no longer stop flat-rate plans.** On a subscription, Ollama Cloud
+  or OpenCode, goal mode and playbooks stopped on a list price nobody pays. The
+  caps now count only what is billed by use.
+- **A failed playbook run says why.** It showed an internal id for an error.
+- **Chats remember everything after a restart of the server.** The agent goes on
+  from its own record of the conversation, with its pictures and long outputs,
+  instead of a shortened transcript.
+- **Deleting a chat erases its text everywhere.** The database kept the messages
+  and answers of deleted chats; only their usage figures stay now. Chats deleted
+  before this update are not cleaned up. A delete that fails says so.
+- **`GET /v1/tasks`.** `total` is a number, no longer a string. `status` takes
+  the values tasks really have, so `done` works. The API description no longer
+  offers a `stream` mode that was always refused.
 - **A Telegram bot no longer tells its pairing code.** Until its owner had
   linked it, your own bot answered anyone who wrote to it with the code, which
   let them link it to themselves. Bots already linked were not affected. A call

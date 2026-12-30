@@ -5,7 +5,7 @@ import fp from "fastify-plugin";
 import { TaskService, ForbiddenError } from "../services/task-service.js";
 import { ProfileService } from "../services/profile-service.js";
 import { ErrorCodes, errorResponse } from "../errors.js";
-import type { TaskMode, TaskStatus } from "@vonzio/shared";
+import { TASK_MODES, TASK_STATUSES, type TaskMode, type TaskStatus } from "@vonzio/shared";
 import { submitTaskSchema, sendValidationError } from "./validation.js";
 import { getActiveOrgId } from "../lib/active-org.js";
 
@@ -44,8 +44,8 @@ export const taskRoutes = fp(
         description:
           "Fires an agent run against a profile. Returns immediately with the `Task` row; for `mode='batch'` " +
           "the run continues in the background — poll `/v1/tasks/:id` for status. For `mode='session'`, the task " +
-          "becomes a long-lived workspace and is reachable via `/v1/workspaces/:session_id`. For `mode='stream'`, " +
-          "open the WebSocket at `/ws` to follow output live. Body validated by `SubmitTaskInput`.",
+          "becomes a long-lived workspace and is reachable via `/v1/workspaces/:session_id`. " +
+          "Open the WebSocket at `/ws` to follow output live. Body validated by `SubmitTaskInput`.",
         tags: ["Tasks"],
         body: { $ref: "SubmitTaskInput#" },
       },
@@ -146,8 +146,8 @@ export const taskRoutes = fp(
         querystring: {
           type: "object",
           properties: {
-            status: { type: "string", enum: ["queued", "running", "completed", "failed", "cancelled"] },
-            mode: { type: "string", enum: ["batch", "session", "stream"] },
+            status: { type: "string", enum: [...TASK_STATUSES] },
+            mode: { type: "string", enum: [...TASK_MODES] },
             page: { type: "string" },
             limit: { type: "string" },
           },

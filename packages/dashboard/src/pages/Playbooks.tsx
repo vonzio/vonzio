@@ -611,7 +611,7 @@ export function Playbooks() {
                   onChange={(e) => setMaxChains(Number(e.target.value))}
                 />
               </Field>
-              <Field label="Budget cap ($)" hint="server range: 0.1–100">
+              <Field label="Budget cap ($)" hint="0.1 to 100. Subscriptions and flat-rate plans are not capped.">
                 <Input
                   type="number"
                   min={0.1}
