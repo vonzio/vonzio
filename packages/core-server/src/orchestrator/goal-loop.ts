@@ -1,3 +1,4 @@
+import { usageBillingFor } from "@vonzio/shared";
 import type { GoalVerdict, GoalStopReason } from "./agent-comms.js";
 
 export interface GoalLoopState {
@@ -36,4 +37,9 @@ export function decideGoalNext(
   // Two consecutive rounds without progress → bail (avoid spinning).
   if (!verdict.progress_made && !state.prevProgress) return { action: "stop", reason: "no_progress" };
   return { action: "continue" };
+}
+
+/** No ceiling on a flat-rate plan: what a round costs there is only an estimate. */
+export function goalBudgetCap(capUsd: number | null | undefined, provider: string | null | undefined): number {
+  return usageBillingFor(provider) === "flat" ? Infinity : capUsd ?? Infinity;
 }

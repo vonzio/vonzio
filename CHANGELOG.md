@@ -153,6 +153,10 @@ All notable changes to vonzio OSS core are recorded here. Releases are cut as
 
 ### Fixed
 
+- **Budget caps no longer stop flat-rate plans.** On a subscription, Ollama Cloud
+  or OpenCode, goal mode and playbooks stopped on a list price nobody pays. The
+  caps now count only what is billed by use.
+- **A failed playbook run says why.** It showed an internal id for an error.
 - **A Telegram bot no longer tells its pairing code.** Until its owner had
   linked it, your own bot answered anyone who wrote to it with the code, which
   let them link it to themselves. Bots already linked were not affected. A call

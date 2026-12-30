@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { decideGoalNext } from "./goal-loop.js";
+import { decideGoalNext, goalBudgetCap } from "./goal-loop.js";
 import type { GoalVerdict } from "./agent-comms.js";
 
 const verdict = (v: Partial<GoalVerdict>): GoalVerdict => ({
@@ -45,5 +45,15 @@ describe("decideGoalNext", () => {
     // max_iterations beats no_progress
     expect(decideGoalNext(verdict({ progress_made: false }), { iteration: 5, totalCost: 0, prevProgress: false }, limits))
       .toEqual({ action: "stop", reason: "max_iterations" });
+  });
+});
+
+describe("goalBudgetCap", () => {
+  it("caps what is paid by use, and not a flat-rate plan", () => {
+    expect(goalBudgetCap(2, "api_key")).toBe(2);
+    expect(goalBudgetCap(2, "openai")).toBe(2);
+    expect(goalBudgetCap(2, undefined)).toBe(2);
+    expect(goalBudgetCap(null, "api_key")).toBe(Infinity);
+    for (const flat of ["claude_subscription", "openai_subscription", "ollama", "opencode"]) expect(goalBudgetCap(2, flat)).toBe(Infinity);
   });
 });
