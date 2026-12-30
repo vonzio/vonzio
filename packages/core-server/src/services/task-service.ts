@@ -214,7 +214,7 @@ export class TaskService {
       .offset(offset);
 
     const countResult = await this.db
-      .select({ count: sql<number>`count(*)` })
+      .select({ count: sql<number>`count(*)::int` })
       .from(schema.tasks)
       .where(where);
 

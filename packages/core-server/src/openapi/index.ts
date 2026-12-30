@@ -25,7 +25,7 @@
  * truth, refs work in both directions. (Verified by the boot smoke
  * test in `openapi.test.ts`.)
  */
-import { PROFILE_PROVIDERS } from "@vonzio/shared";
+import { PLAYBOOK_RUN_STATUSES, PROFILE_PROVIDERS, TASK_MODES, TASK_STATUSES } from "@vonzio/shared";
 import type { FastifyDynamicSwaggerOptions } from "@fastify/swagger";
 import type { FastifySwaggerUiOptions } from "@fastify/swagger-ui";
 import type { FastifyInstance, FastifyServerOptions } from "fastify";
@@ -404,7 +404,7 @@ export const componentSchemas = {
     properties: {
       id: { type: "string" },
       playbook_id: { type: "string" },
-      status: { type: "string", enum: ["queued", "running", "completed", "failed", "cancelled"] },
+      status: { type: "string", enum: [...PLAYBOOK_RUN_STATUSES] },
       decision: { type: "string", nullable: true, enum: ["pass", "fail", "skipped"] },
       chains_used: { type: "integer" },
       turns_used: { type: "integer" },
@@ -468,8 +468,8 @@ export const componentSchemas = {
     additionalProperties: true,
     properties: {
       id: { type: "string" },
-      mode: { type: "string", enum: ["batch", "session", "stream"] },
-      status: { type: "string", enum: ["queued", "running", "completed", "failed", "cancelled"] },
+      mode: { type: "string", enum: [...TASK_MODES] },
+      status: { type: "string", enum: [...TASK_STATUSES] },
       profile_id: { type: "string" },
       session_id: { type: "string", nullable: true },
       prompt: { type: "string" },
@@ -492,7 +492,7 @@ export const componentSchemas = {
     properties: {
       profile_id: { type: "string" },
       prompt: { type: "string" },
-      mode: { type: "string", enum: ["batch", "session", "stream"], default: "batch" },
+      mode: { type: "string", enum: [...TASK_MODES], default: "batch" },
       session_id: { type: "string" },
       model: { type: "string" },
       allowed_tools: { type: "array", items: { type: "string" } },
