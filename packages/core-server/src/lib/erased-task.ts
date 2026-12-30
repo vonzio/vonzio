@@ -1,16 +1,17 @@
-import type { schema } from "../db/index.js";
+import { sql, type SQL } from "drizzle-orm";
+import { schema, type DrizzleDB } from "../db/index.js";
 
-type TaskRow = typeof schema.tasks.$inferInsert;
-
-/** What is left of a task whose chat was deleted: its usage, and none of its text. */
-export function withoutTaskText<T extends Partial<TaskRow>>(task: T): T {
-  return {
-    ...task,
-    ...("prompt" in task && { prompt: "" }),
-    ...("error" in task && { error: null }),
-    ...("claude_md" in task && { claude_md: null }),
-    ...("workspace" in task && { workspace: null }),
-    ...("output_schema" in task && { output_schema: null }),
-    ...(task.result && { result: { ...task.result, text: "", tool_calls: [], structured_output: undefined } }),
-  };
+/**
+ * Erase the text of a deleted chat's tasks. The rows and their usage stay. In
+ * one statement: a turn that is ending may write its own at the same time.
+ */
+export async function eraseTaskText(db: DrizzleDB, which: SQL): Promise<void> {
+  await db.update(schema.tasks).set({
+    prompt: "",
+    error: null,
+    claude_md: null,
+    workspace: null,
+    output_schema: null,
+    result: sql`(${schema.tasks.result} - 'structured_output') || '{"text": "", "tool_calls": []}'::jsonb`,
+  }).where(which);
 }

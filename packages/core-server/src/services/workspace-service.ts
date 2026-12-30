@@ -6,7 +6,7 @@ import type { ContainerManager } from "@vonzio/shared";
 import type { Workspace, WorkspaceStatus } from "@vonzio/shared";
 import type { SessionPresenceRegistry } from "../lib/session-presence.js";
 import { removeSessionVolumes } from "../container/session-volumes.js";
-import { withoutTaskText } from "../lib/erased-task.js";
+import { eraseTaskText } from "../lib/erased-task.js";
 
 export interface WorkspaceFilters {
   userId?: string;
@@ -296,7 +296,7 @@ export class WorkspaceService {
     await removeSessionVolumes(this.containerManager, sessionId, volumeId);
     this.cleanup?.eventLog.delete(sessionId);
     await this.db.delete(schema.documents).where(eq(schema.documents.session_id, sessionId));
-    await this.eraseTaskText(sessionId);
+    await eraseTaskText(this.db, eq(schema.tasks.session_id, sessionId));
     if (live) this.registry.remove(sessionId);
     // Defense in depth: scope DELETE to org_id when supplied so we
     // can't accidentally cross-tenant delete via a smuggled session_id.
@@ -308,16 +308,5 @@ export class WorkspaceService {
       : eq(schema.workspaces.session_id, sessionId);
     await this.db.delete(schema.workspaces).where(whereExpr);
     return true;
-  }
-
-  /** The rows of its messages stay, for the usage figures. */
-  private async eraseTaskText(sessionId: string): Promise<void> {
-    const tasks = await this.db.select().from(schema.tasks).where(eq(schema.tasks.session_id, sessionId));
-    for (const task of tasks) {
-      const { prompt, error, claude_md, workspace, output_schema, result } = withoutTaskText(task);
-      await this.db.update(schema.tasks)
-        .set({ prompt, error, claude_md, workspace, output_schema, result })
-        .where(eq(schema.tasks.id, task.id));
-    }
   }
 }

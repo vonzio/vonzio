@@ -388,8 +388,6 @@ export class SessionRegistry {
   async setAgentSession(sessionId: string, agentSession: AgentSession | null): Promise<void> {
     const session = this.sessions.get(sessionId);
     if (!session) return;
-    const known = session.agent_session;
-    if (known?.id === agentSession?.id && known?.kept_in === agentSession?.kept_in) return;
     session.agent_session = agentSession;
     await this.db
       .update(schema.workspaces)

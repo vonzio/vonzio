@@ -25,7 +25,7 @@ import { NoModelError, isAnthropicProvider, pickDefaultModel } from "../lib/defa
 import { humanizeProviderError, isAuthFailure, stripSdkErrorPrefix } from "../lib/provider-error.js";
 import { ContainerPool } from "../container/pool.js";
 import { replayReason, withoutCurrentMessage } from "../lib/context-replay.js";
-import { withoutTaskText } from "../lib/erased-task.js";
+import { eraseTaskText } from "../lib/erased-task.js";
 import { ensureContainerRunning, wakeContainer } from "../container/ensure-running.js";
 import { CONTAINER_MODE_LABEL, ContainerMode, AGENT_UID, AGENT_GID, parseMemory } from "../container/docker-manager.js";
 import { SessionRegistry, VOLUME_PREFIX_WORKSPACE, VOLUME_PREFIX_SDK, VOLUME_PREFIX_DOCKER } from "../container/session-registry.js";
@@ -2321,7 +2321,7 @@ export class Orchestrator extends EventEmitter {
       if (msg.type === "init" && msg.session_id) {
         if (task.session_id) {
           const keptIn = this.deps.sessionRegistry.get(task.session_id)?.volume_id ?? containerId;
-          this.deps.sessionRegistry.setAgentSession(task.session_id, { id: msg.session_id, kept_in: keptIn }).catch((err: unknown) => {
+          await this.deps.sessionRegistry.setAgentSession(task.session_id, { id: msg.session_id, kept_in: keptIn }).catch((err: unknown) => {
             this.log.warn({ err, sessionId: task.session_id }, "Failed to persist the agent's session");
           });
           // Track the model that produced this turn so the next turn can
@@ -2598,7 +2598,7 @@ export class Orchestrator extends EventEmitter {
     // instead of replaying the broken history. Prior context is lost, but the
     // chat keeps working rather than being permanently stuck.
     if (task.session_id) {
-      if (this.deps.sessionRegistry.get(task.session_id)?.agent_session) {
+      if (this.deps.sessionRegistry.get(task.session_id)) {
         await this.deps.sessionRegistry.setAgentSession(task.session_id, null).catch((err: unknown) => {
           this.log.warn({ err, sessionId: task.session_id }, "Failed to persist the agent's session");
         });
@@ -3479,8 +3479,10 @@ export class Orchestrator extends EventEmitter {
 
   /** How a task ended. One of a chat deleted meanwhile must not bring its text back. */
   private async finishTask(task: Task, updates: TaskUpdate): Promise<void> {
-    const erased = task.session_id && this.deletedSessions.has(task.session_id);
-    await this.updateTask(task.id, erased ? withoutTaskText(updates) : updates);
+    await this.updateTask(task.id, updates);
+    if (task.session_id && this.deletedSessions.has(task.session_id)) {
+      await eraseTaskText(this.deps.db, eq(schema.tasks.id, task.id));
+    }
   }
 
   private async updateTask(taskId: string, updates: TaskUpdate): Promise<void> {

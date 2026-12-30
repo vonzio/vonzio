@@ -49,8 +49,8 @@ describe("WorkspaceService.delete", () => {
 
   const service = () => new WorkspaceService(
     {
-      // No messages; the other test has some.
-      select: () => ({ from: () => ({ where: () => Object.assign(Promise.resolve([]), { limit: async () => rows }) }) }),
+      select: () => ({ from: () => ({ where: () => ({ limit: async () => rows }) }) }),
+      update: () => ({ set: () => ({ where: async () => { steps.push("task text"); } }) }),
       delete: (table: unknown) => ({
         where: async () => { steps.push(table === schema.documents ? "documents" : "row"); },
       }),
@@ -80,7 +80,7 @@ describe("WorkspaceService.delete", () => {
   it("stops the work first and drops the row last", async () => {
     expect(await service().delete("s")).toBe(true);
     expect(steps).toEqual([
-      "stop", "container c", "vonzio-ws-s", "vonzio-sdk-s", "vonzio-dind-s", "log s", "documents", "registry", "row",
+      "stop", "container c", "vonzio-ws-s", "vonzio-sdk-s", "vonzio-dind-s", "log s", "documents", "task text", "registry", "row",
     ]);
   });
 

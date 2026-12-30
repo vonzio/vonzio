@@ -149,6 +149,7 @@ describe("a chat after a server restart", () => {
       await new Promise((r) => setTimeout(r, 300));
       const [row] = await handle.db.select().from(schema.tasks).where(eq(schema.tasks.session_id, deleted));
       expect(JSON.stringify([row.result, row.error])).not.toContain("ANSWER");
+      if (how === "done") expect(row.result).toMatchObject({ turns: expect.any(Number), cost_usd: 0, text: "", tool_calls: [] });
     }
   });
 
