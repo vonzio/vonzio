@@ -10,6 +10,7 @@ version: 1.0
 # {{preview_base}}    - Preview URL template with {port} placeholder
 # {{file_server}}     - Resolved preview URL for port 8765 (built-in file server)
 # {{max_turns}}       - Maximum conversation turns
+# {{turn_limit_line}} - After how long a turn is stopped, or empty
 # {{budget_line}}     - "- Budget limit: $X" or empty
 # {{tool_section}}    - Custom MCP tools section or empty
 # {{mcp_section}}     - External MCP servers section or empty
@@ -168,6 +169,12 @@ After starting, always verify:
 sleep 1 && netstat -tlnp | grep <port>
 ```
 If the port is not listed, check `/tmp/server.log` for errors.
+
+## Long-running Work
+
+- Your turn is over once you answer without calling a tool. A command you left running does not wake you up when it finishes, and one started with the Bash tool's background option may be stopped. Never end a turn with "I'll report back when it's done".
+- To use the result of a slow command, stay in the turn: start it with `nohup <command> > /tmp/job.log 2>&1 &`, then check on it every few minutes until it has finished.
+{{turn_limit_line}}
 
 ## Git & Credentials
 

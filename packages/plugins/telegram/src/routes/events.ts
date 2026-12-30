@@ -2328,12 +2328,12 @@ function setupTelegramRelay(opts: TelegramEventsRoutesOptions, server: FastifyIn
     if (ctx) await createLiveAnswer(opts, server, ctx, sessionId).finish(result?.text);
   });
 
-  sessionEvents.on("task:failed", async (taskId, sessionId, error) => {
+  sessionEvents.on("task:failed", async (taskId, sessionId, error, stop) => {
     if (!sessionId || endedTasks.has(taskId)) return;
     const answer = endTask(taskId);
     askedTasks.delete(taskId);
     server.log.error({ taskId, sessionId, error }, "task failed (telegram surface)");
-    const note = `⚠️ ${sanitizeTaskErrorForChat(error)}`;
+    const note = stop ? `⚠️ ${error} Reply “continue” to go on.` : `⚠️ ${sanitizeTaskErrorForChat(error)}`;
     if (answer) return answer.stop(note);
     if (dashboardIsLive(sessionId)) return;
     const ctx = await getTelegramContext(sessionId);

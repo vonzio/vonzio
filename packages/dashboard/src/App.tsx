@@ -51,6 +51,7 @@ export function App() {
       setEmailEnabled(!!c.emailEnabled);
       if (c.version) { setAppVersion(c.version); (window as any).__VONZIO_VERSION = c.version; }
       if (c.maxTurns) { (window as any).__VONZIO_MAX_TURNS = c.maxTurns; }
+      if (typeof c.taskTimeoutSeconds === "number") { (window as any).__VONZIO_TASK_TIMEOUT_SECONDS = c.taskTimeoutSeconds; }
       if (c.maxDocumentMb) { (window as any).__VONZIO_MAX_DOCUMENT_MB = c.maxDocumentMb; }
       if (c.maxUploadMb) { (window as any).__VONZIO_MAX_UPLOAD_MB = c.maxUploadMb; }
       if (c.ollamaEnabled) { (window as any).__VONZIO_OLLAMA_ENABLED = true; }

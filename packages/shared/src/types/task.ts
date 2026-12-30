@@ -54,6 +54,28 @@ export interface ToolCall {
  *  Ollama Cloud, and any other provider kind). */
 export type UsageBilling = "metered" | "flat";
 
+/** Why the server stopped a turn: nothing had happened in it for `seconds`, or
+ *  it had run for `seconds` in all. */
+export interface TurnStop {
+  reason: "inactive" | "time_limit";
+  seconds: number;
+}
+
+export function describeTurnStop({ reason, seconds }: TurnStop): string {
+  const time = describeDuration(seconds);
+  return reason === "inactive"
+    ? `Stopped after ${time} without activity.`
+    : `Stopped after ${time}, the time limit for one message.`;
+}
+
+/** 90 → "90 seconds", 1800 → "30 minutes", 14400 → "4 hours". */
+export function describeDuration(seconds: number): string {
+  const [n, unit] = seconds >= 3600 && seconds % 3600 === 0 ? [seconds / 3600, "hour"]
+    : seconds >= 60 && seconds % 60 === 0 ? [seconds / 60, "minute"]
+    : [seconds, "second"];
+  return `${n} ${unit}${n === 1 ? "" : "s"}`;
+}
+
 export interface TaskResult {
   text: string;
   structured_output?: unknown;
@@ -71,6 +93,8 @@ export interface TaskResult {
    *  rather than the agent stopping on its own. The goal loop uses this to
    *  continue without a (blind) judge call. */
   max_turns_hit?: boolean;
+  /** Set when the server stopped this turn before it was over. */
+  stopped?: TurnStop;
   /** True when this turn ended on a question (or a plan) for the user. */
   waiting_for_user?: boolean;
 }

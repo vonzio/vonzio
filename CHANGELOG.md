@@ -15,6 +15,16 @@ All notable changes to vonzio OSS core are recorded here. Releases are cut as
 
 ### Added
 
+- **Agents are only stopped when they are stuck.** A turn used to end after 30
+  minutes, however busy it was. The 30 minutes now count time without any
+  activity (`TASK_IDLE_TIMEOUT_SECONDS`), and a busy turn may take up to 4 hours
+  (`TASK_TIMEOUT_SECONDS`, or per agent under Limits). A playbook run gets its
+  own timeout for this instead of 30 minutes.
+- **A stopped turn says so.** The chat shows why it ended, with a Continue
+  button; Slack and Telegram say it as text; playbook runs fail with the reason.
+  Before, the turn just ended as if it were done.
+- **Agents know a background command won't wake them up**, and after how long
+  their turn is stopped, so they wait for the result or split the work.
 - **Setup offers Telegram.** Where vonzio has a shared bot, the last step of the
   first-run setup links it with one tap or a QR code. It can be skipped, and
   nobody already set up sees it.

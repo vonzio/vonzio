@@ -40,6 +40,7 @@ import { fetchDockerImages, type DockerImageInfo } from "../api/admin.js";
 import { useUser } from "../contexts/UserContext.js";
 import { useApi } from "../hooks/useApi.js";
 import { slugify } from "../lib/utils.js";
+import { describeDuration } from "@vonzio/shared";
 import { ToolList } from "../components/ToolList.js";
 import { KnowledgeSection } from "../components/KnowledgeSection.js";
 import { OllamaModelPicker } from "../components/OllamaModelPicker.js";
@@ -156,6 +157,8 @@ export function EditAgent() {
   // new general-purpose chat profiles, server-cap fallback for
   // pre-existing profiles with null max_turns).
   const [maxTurns, setMaxTurns] = useState("50");
+  const serverTimeLimit = (window as { __VONZIO_TASK_TIMEOUT_SECONDS?: number }).__VONZIO_TASK_TIMEOUT_SECONDS ?? 14400;
+  const [timeLimitMinutes, setTimeLimitMinutes] = useState("");
   const [autoContinue, setAutoContinue] = useState(false);
   const [maxContinuations, setMaxContinuations] = useState(3);
   const [continuationBudgetUsd, setContinuationBudgetUsd] = useState("5");
@@ -298,6 +301,7 @@ export function EditAgent() {
         setMemoryLimit((full.memory_limit as string) ?? "");
         setMemoryEnabled((full.memory_enabled as boolean) ?? true);
         setMaxTurns(String(full.max_turns ?? serverMaxTurns));
+        setTimeLimitMinutes(full.turn_timeout_seconds != null ? String((full.turn_timeout_seconds as number) / 60) : "");
         setAutoContinue((full.auto_continue as boolean) ?? true);
         setMaxContinuations((full.max_continuations as number) ?? 5);
         setContinuationBudgetUsd(full.continuation_budget_usd != null ? String(full.continuation_budget_usd) : "");
@@ -397,6 +401,7 @@ export function EditAgent() {
           const n = parseInt(maxTurns);
           return Number.isFinite(n) && n > 0 ? n : null;
         })(),
+        turn_timeout_seconds: timeLimitMinutes.trim() ? Math.round(Number(timeLimitMinutes) * 60) : null,
         auto_continue: autoContinue,
         max_continuations: autoContinue ? maxContinuations : undefined,
         continuation_budget_usd: autoContinue && continuationBudgetUsd ? parseFloat(continuationBudgetUsd) : null,
@@ -700,6 +705,16 @@ export function EditAgent() {
                         value={maxTurns}
                         onChange={(e) => setMaxTurns(e.target.value)}
                         placeholder="No limit"
+                      />
+                    </Field>
+                    <Field label="Time limit / message (minutes)" hint={`Empty = ${serverTimeLimit > 0 ? describeDuration(serverTimeLimit) : "no limit"}. An agent with no activity is stopped sooner.`}>
+                      <Input
+                        type="number"
+                        min={1}
+                        max={1440}
+                        value={timeLimitMinutes}
+                        onChange={(e) => setTimeLimitMinutes(e.target.value)}
+                        placeholder={serverTimeLimit > 0 ? String(serverTimeLimit / 60) : "No limit"}
                       />
                     </Field>
                     {autoContinue && (

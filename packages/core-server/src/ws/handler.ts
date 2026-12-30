@@ -15,7 +15,7 @@ import type { ProfileService } from "../services/profile-service.js";
 import type { ContainerManager } from "@vonzio/shared";
 import type { Workspace } from "@vonzio/shared";
 import type { ClientMessage } from "@vonzio/shared";
-import type { TaskAttachment } from "@vonzio/shared";
+import type { TaskAttachment, TurnStop } from "@vonzio/shared";
 import type { ImageRewriterService } from "../services/image-rewriter-service.js";
 import { rewriteAgentImages } from "../services/agent-output-rewriter.js";
 import type { EventLog } from "../events/event-log.js";
@@ -256,8 +256,8 @@ export function setupWsHandler(
     }
   });
 
-  orchestrator.on("task:failed", (taskId: string, sessionId: string | undefined, error: string) => {
-    const msg = { type: "error", task_id: taskId, session_id: sessionId, code: ErrorCodes.TASK_FAILED, message: error };
+  orchestrator.on("task:failed", (taskId: string, sessionId: string | undefined, error: string, stop?: TurnStop) => {
+    const msg = { type: "error", task_id: taskId, session_id: sessionId, code: ErrorCodes.TASK_FAILED, message: error, ...(stop ? { stop } : {}) };
     // Use the shared relay so session-mode tasks reach the chat WS AND
     // persist to the event log — refreshing after a failed turn will
     // still show the error inline instead of a blank thread.

@@ -212,6 +212,8 @@ The full env var reference is in [packages/core-server/src/config.ts](../package
 | `SESSION_IDLE_TTL_SECS` | `14400` | How long a paused session sticks around |
 | `SESSION_IDLE_PAUSE_SECS` | `900` | Idle seconds before a chat's container is paused (`docker pause`) — near-zero CPU while parked, instant resume on the next message. `0` disables. Persistent workstations use `WORKSTATION_IDLE_PAUSE_SECS` instead. |
 | `CONTAINER_CPU_LIMIT_SESSION` | `2` | CPU cores a chat's container may use, at most what the machine has. Starting an agent takes CPU: `0.5` makes a new chat several seconds slower |
+| `TASK_IDLE_TIMEOUT_SECONDS` | `1800` | Stop an agent after this long without any activity: no text, no tool call, no command finishing. `0` = never |
+| `TASK_TIMEOUT_SECONDS` | `14400` | The most an agent may work on one message, busy or not. An agent's own limit (Agents → Limits) goes first. `0` = no limit |
 | `LIVE_AGENT_IDLE_SECS` | `600` | How long a chat's agent process stays open after a message, so the next one skips its start. Uses its memory (a few hundred MB) meanwhile. `0` starts a new process for every message |
 | `LIVE_AGENT_MAX` | `20` | Most agent processes kept open at once on the server; the longest-idle one makes room |
 | `PREPARED_WORKSPACES_MAX` | `5` | Workspaces started when users open **New chat**, before their first message (one per user, this many on the server). `0` disables |

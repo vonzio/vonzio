@@ -41,6 +41,24 @@ describe("runTask", () => {
       .map((l) => JSON.parse(l));
   }
 
+  it("tells now and then that it is busy, but not because a command still runs", async () => {
+    vi.useFakeTimers();
+    const think = { type: "stream_event", event: { type: "content_block_delta", delta: { type: "thinking_delta", thinking: "…" } } };
+    const waiting = { type: "tool_progress", tool_use_id: "t1", elapsed_time_seconds: 40 };
+    mockQuery.mockReturnValue({
+      [Symbol.asyncIterator]: async function* () {
+        for (const message of [think, waiting, think, think]) {
+          vi.advanceTimersByTime(message === waiting ? 40_000 : 20_000);
+          yield message;
+        }
+      },
+    } as ReturnType<typeof query>);
+    await runTask({ prompt: "x" });
+    vi.useRealTimers();
+    // 20 s: too soon. 60 s: only a running command. 80 s: said. 100 s: too soon.
+    expect(parsedOutput().filter((m) => m.type === "activity")).toHaveLength(1);
+  });
+
   it("reports a failed tool call, which PostToolUse doesn't", async () => {
     mockMessages([
       { type: "assistant", message: { content: [

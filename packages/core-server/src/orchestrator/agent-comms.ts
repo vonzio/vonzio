@@ -36,7 +36,9 @@ export interface JudgePayload {
 export interface AgentMessage {
   type: "init" | "token" | "tool_use" | "tool_result" | "result" | "error" | "exit" | "ask_user" | "verdict"
     /** Live agents only (see live-agents.ts). */
-    | "turn_end" | "restart";
+    | "turn_end" | "restart"
+    /** The agent is busy with something none of the others tell about. */
+    | "activity";
   session_id?: string;
   /** Set on `verdict` messages from a judge-mode dispatch. */
   verdict?: GoalVerdict;

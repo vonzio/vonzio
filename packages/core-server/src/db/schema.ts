@@ -190,6 +190,7 @@ export const profiles = pgTable("profiles", {
   concurrency_limit: integer("concurrency_limit").notNull().default(5),
   memory_enabled: boolean("memory_enabled").notNull().default(true),
   max_turns: integer("max_turns"),
+  turn_timeout_seconds: integer("turn_timeout_seconds"),
   auto_continue: boolean("auto_continue").notNull().default(false),
   max_continuations: integer("max_continuations").notNull().default(5),
   continuation_budget_usd: doublePrecision("continuation_budget_usd"),

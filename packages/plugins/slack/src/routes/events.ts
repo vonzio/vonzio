@@ -946,19 +946,22 @@ function setupSlackRelay(
   });
 
   // Send errors to Slack
-  sessionEvents.on("task:failed", async (_taskId: string, sessionId: string | undefined, error?: string) => {
+  sessionEvents.on("task:failed", async (_taskId: string, sessionId: string | undefined, error?: string, stop?: unknown) => {
     if (!sessionId) return;
     const ctx = await getSlackContext(sessionId);
     if (!ctx) return;
 
+    // A stopped turn may have run for hours: post what it had said so far.
+    const written = stop ? sessionBuffers.get(sessionId)?.tokens.join("").trim() : undefined;
     sessionBuffers.delete(sessionId);
 
     try {
       await slackService.removeReaction(ctx.botToken, ctx.channel, ctx.messageTs, "eyes").catch(() => {});
+      if (written) await sendMarkdown(slackService, ctx.botToken, { channel: ctx.channel, thread_ts: ctx.threadTs }, written);
       await slackService.sendMessage(ctx.botToken, {
         channel: ctx.channel,
         thread_ts: ctx.threadTs,
-        text: `:warning: Error: ${error ?? "Agent task failed"}`,
+        text: stop ? `:warning: ${error} Reply “continue” to go on.` : `:warning: Error: ${error ?? "Agent task failed"}`,
       });
     } catch (err) {
       server.log.error({ err, sessionId }, "Failed to send error to Slack");

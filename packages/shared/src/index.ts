@@ -4,6 +4,8 @@ export {
   TASK_PRIORITIES,
   LOG_LEVELS,
   usageBillingFor,
+  describeTurnStop,
+  describeDuration,
 } from "./types/task.js";
 
 export type {
@@ -12,6 +14,7 @@ export type {
   TaskPriority,
   Task,
   TaskResult,
+  TurnStop,
   UsageBilling,
   TaskAttachment,
   RetryPolicy,

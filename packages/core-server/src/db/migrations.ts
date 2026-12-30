@@ -873,6 +873,13 @@ const migrations: Migration[] = [
       await handle.db.execute(sql`ALTER TABLE workspaces ADD COLUMN IF NOT EXISTS agent_session JSONB`);
     },
   },
+  {
+    version: 45,
+    description: "Agents: turn_timeout_seconds, the most one message may take. Null: the server's TASK_TIMEOUT_SECONDS.",
+    up: async (handle) => {
+      await handle.db.execute(sql`ALTER TABLE profiles ADD COLUMN IF NOT EXISTS turn_timeout_seconds INTEGER`);
+    },
+  },
 ];
 
 /**

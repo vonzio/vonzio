@@ -6,8 +6,9 @@ import { existsSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { TaskQueue } from "@vonzio/shared";
-import type { Task, TaskResult } from "@vonzio/shared";
-import { usageBillingFor } from "@vonzio/shared";
+import type { Task, TaskResult, TurnStop } from "@vonzio/shared";
+import { describeDuration, describeTurnStop, usageBillingFor } from "@vonzio/shared";
+import { TurnClock } from "./turn-clock.js";
 import type { ContainerManager } from "@vonzio/shared";
 import { FILE_SERVER_PORT, PLATFORM_TOOLS_CAPABILITY } from "@vonzio/shared";
 import type { ConcurrencyLimiter, VpnTunnelProvider } from "@vonzio/shared";
@@ -175,6 +176,8 @@ export interface OrchestratorDeps {
   log?: Logger;
   config: {
     taskTimeoutSeconds: number;
+    /** Undefined or 0: a turn may be silent for as long as it may last. */
+    taskIdleTimeoutSeconds?: number;
     maxTurns: number;
     agentImage: string;
     containerCpuBatch: number;
@@ -254,6 +257,12 @@ export function finishPrompt(prompt: string): string {
   return prompt.replace(AGENT_SECTIONS, "").replace(/\n{3,}/g, "\n\n").trim();
 }
 
+class TurnStoppedError extends Error {
+  constructor(stop: TurnStop) {
+    super(describeTurnStop(stop));
+  }
+}
+
 class SessionDeletedError extends Error {
   constructor() {
     super("This chat was deleted.");
@@ -265,7 +274,8 @@ export class Orchestrator extends EventEmitter {
   private retry: RetryHandler;
   private running = false;
   private processing = false;
-  private activeTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  /** The turn each task is on, to stop it when it hangs or takes too long. */
+  private turnClocks = new Map<string, TurnClock>();
   private activeTasks = new Map<string, ActiveTask>();
   // Tracks per-agent attachment to a shared VPN sidecar so
   // safeRemoveContainer can decrement the tunnel's refcount. Empty
@@ -662,10 +672,8 @@ export class Orchestrator extends EventEmitter {
   async stop(): Promise<void> {
     this.running = false;
     this.agentComms.live.closeAll();
-    for (const timer of this.activeTimers.values()) {
-      clearTimeout(timer);
-    }
-    this.activeTimers.clear();
+    for (const clock of this.turnClocks.values()) clock.clear();
+    this.turnClocks.clear();
     for (const timer of this.sidecarTeardownTimers.values()) {
       clearTimeout(timer);
     }
@@ -712,7 +720,7 @@ export class Orchestrator extends EventEmitter {
         status: "cancelled",
         cancelled_at: new Date().toISOString(),
       });
-      this.clearTaskTimeout(taskId);
+      this.clearTurnClock(taskId);
       this.activeTasks.delete(taskId);
       this.deps.concurrencyLimiter.release(active.profileId);
       this.emit("task:cancelled", taskId);
@@ -791,8 +799,8 @@ export class Orchestrator extends EventEmitter {
     });
     this.emit("task:started", task.id);
 
-    const timeout = (task.timeout_seconds ?? this.deps.config.taskTimeoutSeconds) * 1000;
-    this.startTaskTimeout(task.id, timeout);
+    // Its workspace has to be ready first; the agent's turn has its own clock.
+    this.startTurnClock(task.id, this.turnLimit(task));
 
     try {
       switch (task.mode) {
@@ -809,7 +817,7 @@ export class Orchestrator extends EventEmitter {
     } catch (err) {
       await this.handleFailure(task, err);
     } finally {
-      this.clearTaskTimeout(task.id);
+      this.clearTurnClock(task.id);
       this.deps.concurrencyLimiter.release(task.profile_id);
       this.activeTasks.delete(task.id);
     }
@@ -1343,6 +1351,12 @@ export class Orchestrator extends EventEmitter {
             break;
           }
           verdict = judged;
+          if (result.stopped) {
+            // Met anyway: how the round ended no longer matters. Not met: say
+            // why it ended early, to the user and to the agent's next round.
+            if (verdict.done) result = { ...result, stopped: undefined };
+            else verdict = { ...verdict, missing: [describeTurnStop(result.stopped), ...verdict.missing] };
+          }
           this.emit("task:goal_eval", task.id, task.session_id, { iteration, verdict });
 
           const decision = decideGoalNext(
@@ -1373,14 +1387,6 @@ export class Orchestrator extends EventEmitter {
             : this.buildContinuationPrompt(priorMissing ?? []),
           attempt: 1,
         };
-
-        // Reset the task timeout for each round: it bounds a single turn (the
-        // safety net for a stuck turn), NOT the whole goal loop. Without this,
-        // the one per-task window (default 300s) elapses across rounds and the
-        // timeout aborts a productive multi-round loop. The loop's own caps
-        // (max_continuations, budget) bound the total.
-        this.clearTaskTimeout(task.id);
-        this.startTaskTimeout(task.id, (task.timeout_seconds ?? this.deps.config.taskTimeoutSeconds) * 1000);
 
         // A continuation turn can hard-error (runAgent throws). Bail gracefully:
         // keep the work from prior rounds, emit goal_stop, and let completeTask
@@ -1940,7 +1946,7 @@ export class Orchestrator extends EventEmitter {
     const presenceSection = buildPresenceSection(presence);
     let systemPrompt = this.buildSystemPrompt(
       task, containerId, containerName, sdkToolNames, nonSdkServers,
-      memorySection, resolvedMaxTurns, presenceSection,
+      memorySection, resolvedMaxTurns, presenceSection, this.turnLimit(task, profile),
       !!this.dockerAccessOptions(profile),
     );
     // When the platform-control MCP ("vonzio") is wired in, bake a short primer
@@ -2302,10 +2308,15 @@ export class Orchestrator extends EventEmitter {
     let currentToolName: string | undefined;
     let asked = false;
 
+    // One clock per turn: in a goal loop every round gets its own, and the
+    // loop's caps (max_continuations, budget) bound the total.
+    const clock = this.startTurnClock(task.id, this.turnLimit(task, profile));
+    try {
     const messages = live
       ? this.agentComms.dispatchLive(containerId, payload, env, { fingerprint, release })
       : this.agentComms.dispatch(containerId, payload, env);
     for await (const msg of messages) {
+      clock.active();
       // The SDK reports an upstream rejection as assistant text ("API Error:
       // 400 {…json…}") and as the turn's result. Reword it before it reaches
       // any surface (and the event log) so the user sees a readable message
@@ -2374,6 +2385,14 @@ export class Orchestrator extends EventEmitter {
         throw new Error(msg.error ?? "Agent error");
       }
     }
+    } catch (err) {
+      // What a stopped agent says on its way out is not why the turn ended.
+      if (!clock.stopped) throw err;
+    } finally {
+      clock.clear();
+    }
+    // Stopped with its answer already in: only something left running was cut.
+    const stopped = result ? undefined : clock.stopped;
 
     if (!result) {
       // In session mode, the agent may have done useful work (edits, commands)
@@ -2388,7 +2407,10 @@ export class Orchestrator extends EventEmitter {
           output_tokens: 0,
           cost_usd: 0,
           turns: 0,
+          ...(stopped ? { stopped } : {}),
         };
+      } else if (stopped) {
+        throw new TurnStoppedError(stopped);
       } else {
         throw new Error("Agent completed without producing a result");
       }
@@ -2571,6 +2593,14 @@ export class Orchestrator extends EventEmitter {
   }
 
   private async completeTask(task: Task, result: TaskResult): Promise<void> {
+    if (result.stopped) {
+      // Not handleFailure: the agent did nothing wrong, so it keeps its memory
+      // of the conversation and can go on from there.
+      const error = `${describeTurnStop(result.stopped)} Your files are kept.`;
+      await this.finishTask(task, { status: "failed", finished_at: new Date().toISOString(), error, result });
+      this.emit("task:failed", task.id, task.session_id, error, result.stopped);
+      return;
+    }
     await this.finishTask(task, {
       status: "done",
       finished_at: new Date().toISOString(),
@@ -2587,7 +2617,7 @@ export class Orchestrator extends EventEmitter {
     const errorMessage = humanizeProviderError(cleanMessage) ?? cleanMessage;
     // A rejected key fails the same way on every attempt — don't retry it.
     const authFailure = isAuthFailure(rawMessage);
-    const errorType = rawMessage.includes("timeout") ? "timeout" as const : "error" as const;
+    const errorType = err instanceof TurnStoppedError || rawMessage.includes("timeout") ? "timeout" as const : "error" as const;
     this.log.error({ taskId: task.id, sessionId: task.session_id, error: rawMessage, errorType }, "Task failed");
 
     // Self-heal a poisoned SDK conversation. A failed turn can leave content in
@@ -2876,6 +2906,7 @@ export class Orchestrator extends EventEmitter {
     memorySection: string = "",
     resolvedMaxTurns?: number,
     presenceSection: string = "",
+    turnLimitSeconds: number = 0,
     dockerAccess: boolean = false,
   ): string {
     const template = this.loadSystemPromptTemplate();
@@ -2885,6 +2916,14 @@ export class Orchestrator extends EventEmitter {
     const dockerNote = dockerAccess
       ? "- Docker is available — you can run `docker` and `docker compose` inside the container (a nested daemon; image/build cache persists in this workspace)"
       : "- No Docker-in-Docker — you cannot run `docker` or `docker compose` inside the container";
+    const idleSeconds = this.deps.config.taskIdleTimeoutSeconds ?? 0;
+    const stoppedAfter = [
+      ...(idleSeconds > 0 ? [`${describeDuration(idleSeconds)} in which no command finishes and you write nothing`] : []),
+      ...(turnLimitSeconds > 0 ? [`${describeDuration(turnLimitSeconds)} in all`] : []),
+    ].join(", or after ");
+    const turnLimitLine = stoppedAfter
+      ? `- A turn is stopped after ${stoppedAfter}. Split longer work into steps that each save their result under \`/workspace\`, so the next message can go on from there.`
+      : "";
     const previewBase = this.deps.config.previewUrlTemplate.replace("{container_id}", containerName);
 
     const toolSection = sdkToolNames.length > 0
@@ -2906,6 +2945,7 @@ export class Orchestrator extends EventEmitter {
       // URL becomes `http://...vonz.localhostfilename.png` and 404s.
       .replace(/\{\{file_server\}\}/g, previewBase.replace("{port}", String(this.deps.config.fileServerPort ?? FILE_SERVER_PORT)).replace(/\/?$/, "/"))
       .replace(/\{\{max_turns\}\}/g, String(resolvedMaxTurns ?? task.max_turns ?? this.deps.config.maxTurns))
+      .replace(/\{\{turn_limit_line\}\}/g, turnLimitLine)
       .replace(/\{\{budget_line\}\}/g, task.max_budget_usd ? `- Budget limit: $${task.max_budget_usd}` : "")
       // Functions, because `$$` and `$&` in a replacement string mean something else.
       .replace(/\{\{tool_section\}\}/g, () => toolSection)
@@ -3492,38 +3532,33 @@ export class Orchestrator extends EventEmitter {
       .where(eq(schema.tasks.id, taskId));
   }
 
-  private startTaskTimeout(taskId: string, ms: number): void {
-    if (ms <= 0) return; // 0/negative = watchdog disabled
-    const timer = setTimeout(async () => {
-      const active = this.activeTasks.get(taskId);
-      if (!active) return;
-      // Make this death greppable. A timeout-induced abort surfaces three
-      // layers away (abort → stopContainer → judge 409 → "completion check
-      // unavailable"); without this line, diagnosing it meant archaeology.
-      this.log.warn(
-        { taskId, ms, containerId: active.containerId, session: !!active.sessionId },
-        "task watchdog fired — aborting hung turn (container kept for sessions)",
-      );
-      try {
-        // Keep the container for session tasks — the timeout aborts the stuck
-        // turn's exec but must NOT destroy a warm/persistent session container
-        // (doing so killed it mid-goal-loop → continuation "container not
-        // running"). Batch tasks have no session and get the full stop.
-        await this.agentComms.abort(active.containerId, !!active.sessionId);
-      } catch (err) {
-        // Don't let an abort failure become an unhandled rejection in the
-        // timer callback — log and move on; the task's own paths still clean up.
-        this.log.warn({ err: errMsg(err), taskId }, "task watchdog: abort failed");
-      }
-    }, ms);
-    this.activeTimers.set(taskId, timer);
+  /** The most one turn may take, in seconds. 0: no limit. */
+  private turnLimit(task: Task, profile?: Profile): number {
+    return task.timeout_seconds ?? profile?.turn_timeout_seconds ?? this.deps.config.taskTimeoutSeconds;
   }
 
-  private clearTaskTimeout(taskId: string): void {
-    const timer = this.activeTimers.get(taskId);
-    if (timer) {
-      clearTimeout(timer);
-      this.activeTimers.delete(taskId);
-    }
+  private startTurnClock(taskId: string, limitSeconds: number): TurnClock {
+    this.clearTurnClock(taskId);
+    const clock = new TurnClock(limitSeconds, this.deps.config.taskIdleTimeoutSeconds ?? 0, (stop) => {
+      const active = this.activeTasks.get(taskId);
+      if (!active) return false;
+      this.log.warn(
+        { taskId, ...stop, containerId: active.containerId, session: !!active.sessionId },
+        "task watchdog fired — stopping the turn (container kept for sessions)",
+      );
+      // Keep the container of a chat: only the turn is stopped. Batch tasks
+      // have no session and get the full stop.
+      this.agentComms.abort(active.containerId, !!active.sessionId).catch((err: unknown) => {
+        this.log.warn({ err: errMsg(err), taskId }, "task watchdog: abort failed");
+      });
+      return true;
+    });
+    this.turnClocks.set(taskId, clock);
+    return clock;
+  }
+
+  private clearTurnClock(taskId: string): void {
+    this.turnClocks.get(taskId)?.clear();
+    this.turnClocks.delete(taskId);
   }
 }

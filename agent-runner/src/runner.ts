@@ -221,6 +221,8 @@ async function* single(content: ContentBlock[]) {
 }
 
 /** Turns the SDK's messages for one user message into runner messages. */
+const ACTIVITY_EVERY_MS = 30_000;
+
 export class TurnReader {
   // The SDK reports a failed API call twice: as a synthetic assistant message
   // carrying the error text, then as an error result (and finally a thrown
@@ -228,6 +230,7 @@ export class TurnReader {
   // report the failure once, as an error.
   private heldErrorText: string | null = null;
   private errorEmitted = false;
+  private activityShownAt = Date.now();
   private toolNames = new Map<string, string>();
   private reply = new ReplyText((text, partial) => emit({ type: "token", text, ...(partial ? { partial } : {}) }));
 
@@ -253,6 +256,7 @@ export class TurnReader {
 
   /** Handle one SDK message. False: the key was rejected, stop here. */
   read(message: Record<string, unknown>): boolean {
+    this.showActivity(message);
     if (message.type === "system" && (message as Record<string, unknown>).subtype === "api_retry") {
       // A rejected key won't start working on a retry — fail the turn now.
       const status = (message as Record<string, unknown>).error_status;
@@ -375,6 +379,16 @@ export class TurnReader {
       }
     }
     return true;
+  }
+
+  /** Thinking, a long answer being written or a subagent at work can go without
+   *  any other message for long: tell the server the turn is not stuck. A
+   *  command that merely still runs, or a retry, is no sign of that. */
+  private showActivity(message: Record<string, unknown>): void {
+    if (message.type === "tool_progress" || message.subtype === "api_retry") return;
+    if (Date.now() - this.activityShownAt < ACTIVITY_EVERY_MS) return;
+    this.activityShownAt = Date.now();
+    emit({ type: "activity" });
   }
 
   private costOf(m: Record<string, unknown>): number {

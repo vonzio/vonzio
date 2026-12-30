@@ -95,6 +95,8 @@ export interface RunnerMessage {
   type: "init" | "token" | "tool_use" | "tool_result" | "result" | "error" | "exit" | "ask_user" | "verdict"
     /** Live mode: this message is done, the process is waiting for the next. */
     | "turn_end"
+    /** Busy with something none of the others tell about, such as thinking. */
+    | "activity"
     /** Live mode: project settings changed on disk; the message was NOT run,
      *  start a new process for it. */
     | "restart";
