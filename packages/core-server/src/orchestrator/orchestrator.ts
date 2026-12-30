@@ -1750,7 +1750,8 @@ export class Orchestrator extends EventEmitter {
     let sdkSessionId: string | undefined;
     if (isResume && task.session_id) {
       const session = this.deps.sessionRegistry.get(task.session_id);
-      sdkSessionId = (session as Record<string, unknown> | null)?.sdk_session_id as string | undefined;
+      const known = session?.agent_session;
+      if (known && known.kept_in === (session.volume_id ?? containerId)) sdkSessionId = known.id;
     }
 
     // Resolve profile's MCP servers and tool files
@@ -2118,9 +2119,8 @@ export class Orchestrator extends EventEmitter {
     //       gone (or never existed). Without replay the agent wakes
     //       up with no memory of the prior conversation — exactly the
     //       "What were we doing?" → "no prior session context" bug.
-    //   (3) The chat has run before but there is nothing to resume: the
-    //       server restarted since (sdk_session_id lives in memory), or a
-    //       failed turn cleared it.
+    //   (3) The chat has run before but there is nothing to resume: its
+    //       container is a new one, or a failed turn cleared it.
     // Force a fresh SDK session in each case so the new model issues
     // its own session_id we can resume against next turn. The flag in
     // (2) is transient/in-memory only and is cleared below.
@@ -2318,12 +2318,11 @@ export class Orchestrator extends EventEmitter {
       this.relayMessage(task.id, relaySessionId, msg);
 
       if (msg.type === "init" && msg.session_id) {
-        // Persist the SDK's session ID on the workspace for resume across server restarts
         if (task.session_id) {
-          const ws = this.deps.sessionRegistry.get(task.session_id);
-          if (ws) {
-            (ws as unknown as Record<string, unknown>).sdk_session_id = msg.session_id;
-          }
+          const keptIn = this.deps.sessionRegistry.get(task.session_id)?.volume_id ?? containerId;
+          this.deps.sessionRegistry.setAgentSession(task.session_id, { id: msg.session_id, kept_in: keptIn }).catch((err: unknown) => {
+            this.log.warn({ err, sessionId: task.session_id }, "Failed to persist the agent's session");
+          });
           // Track the model that produced this turn so the next turn can
           // detect a cross-model switch and trigger transcript replay.
           if (model) {
@@ -2598,9 +2597,10 @@ export class Orchestrator extends EventEmitter {
     // instead of replaying the broken history. Prior context is lost, but the
     // chat keeps working rather than being permanently stuck.
     if (task.session_id) {
-      const session = this.deps.sessionRegistry.get(task.session_id) as Record<string, unknown> | null;
-      if (session && session.sdk_session_id) {
-        session.sdk_session_id = undefined;
+      if (this.deps.sessionRegistry.get(task.session_id)?.agent_session) {
+        await this.deps.sessionRegistry.setAgentSession(task.session_id, null).catch((err: unknown) => {
+          this.log.warn({ err, sessionId: task.session_id }, "Failed to persist the agent's session");
+        });
         this.log.info({ taskId: task.id, sessionId: task.session_id }, "Cleared SDK resume after failure (fresh session next turn)");
       }
     }
