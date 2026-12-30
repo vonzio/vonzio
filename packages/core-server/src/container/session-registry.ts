@@ -1,7 +1,7 @@
 import { eq, and, isNotNull, lte, inArray } from "drizzle-orm";
 import type { DrizzleDB } from "../db/index.js";
 import { schema } from "../db/index.js";
-import type { Workspace, WorkspaceStatus } from "@vonzio/shared";
+import type { AgentSession, Workspace, WorkspaceStatus } from "@vonzio/shared";
 import type { ContainerManager } from "@vonzio/shared";
 import { getActiveOrgId } from "../lib/active-org.js";
 
@@ -179,6 +179,7 @@ export class SessionRegistry {
       .update(schema.workspaces)
       .set({
         container_id: containerId,
+        agent_session: null,
         profile_id: profileId,
         persistent,
         status: "active",
@@ -384,6 +385,17 @@ export class SessionRegistry {
     }
   }
 
+  /** Which of the agent's own records the next turn resumes, null for none. */
+  async setAgentSession(sessionId: string, agentSession: AgentSession | null): Promise<void> {
+    const session = this.sessions.get(sessionId);
+    if (!session) return;
+    session.agent_session = agentSession;
+    await this.db
+      .update(schema.workspaces)
+      .set({ agent_session: agentSession })
+      .where(eq(schema.workspaces.session_id, sessionId));
+  }
+
   setWsConnection(sessionId: string, wsConnectionId: string | undefined): void {
     const session = this.sessions.get(sessionId);
     if (session) {
@@ -479,7 +491,8 @@ export class SessionRegistry {
     this.sessions.set(sessionId, session);
     await this.db
       .update(schema.workspaces)
-      .set({ status: "resumable", container_id: null, last_active_at: session.last_active_at, expires_at: expiresAt })
+      // Its volumes may be gone, and new ones get the same name.
+      .set({ status: "resumable", container_id: null, agent_session: null, last_active_at: session.last_active_at, expires_at: expiresAt })
       .where(eq(schema.workspaces.session_id, sessionId));
     this.log.info({ sessionId, userId }, "Expired session resurrected (will replay EventLog on next task)");
     return session;
@@ -653,6 +666,7 @@ export class SessionRegistry {
         model_override: row.model_override ?? null,
         api_key_id_override: row.api_key_id_override ?? null,
         last_run_model: row.last_run_model ?? null,
+        agent_session: row.agent_session,
         status: row.status as WorkspaceStatus,
         last_active_at: row.last_active_at,
         created_at: row.created_at,
@@ -910,6 +924,7 @@ export class SessionRegistry {
       model_override: (row.model_override as string | null) ?? null,
       api_key_id_override: (row.api_key_id_override as string | null) ?? null,
       last_run_model: (row.last_run_model as string | null) ?? null,
+      agent_session: row.agent_session as AgentSession | null,
       status: "resumable",
       last_active_at: row.last_active_at as string,
       created_at: row.created_at as string,

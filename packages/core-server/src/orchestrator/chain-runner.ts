@@ -131,6 +131,7 @@ export class ChainRunner {
     let chainCount = 0;
     let totalTurns = 0;
     let totalCost = 0;
+    let spent = 0;
     const taskIds: string[] = [];
     const activityLog: ActivityLogEntry[] = [];
     let lastSummary: string | undefined;
@@ -141,7 +142,7 @@ export class ChainRunner {
     // turned every notification into "[…] [Budget cap reached]" soup).
     //   - "agent_done"               agent self-signaled DONE
     //   - "agent_finished_in_limit"  agent stopped before max_turns w/o DONE
-    //   - "budget_cap"               total cost ≥ playbook budget cap
+    //   - "budget_cap"               money spent ≥ playbook budget cap
     //   - "chain_limit"              max_chains reached
     //   - undefined                  failed/cancelled (see status + error)
     let terminationReason: "agent_done" | "agent_finished_in_limit" | "budget_cap" | "chain_limit" | undefined;
@@ -197,6 +198,8 @@ export class ChainRunner {
 
         totalTurns += result.turns;
         totalCost += result.cost_usd;
+        // On a flat-rate plan the cost is only an estimate: nobody pays it.
+        if (result.billing !== "flat") spent += result.cost_usd;
 
         // Update run progress
         await this.deps.playbookService.updateRun(run.id, {
@@ -219,8 +222,8 @@ export class ChainRunner {
         }
 
         // Priority 2: Budget cap
-        if (totalCost >= budget_cap_usd) {
-          this.log.warn({ runId: run.id, cost: totalCost, cap: budget_cap_usd }, "Budget cap reached");
+        if (spent >= budget_cap_usd) {
+          this.log.warn({ runId: run.id, cost: spent, cap: budget_cap_usd }, "Budget cap reached");
           terminationReason = "budget_cap";
           break;
         }
@@ -341,7 +344,7 @@ export class ChainRunner {
         resolve({ result, activity });
       };
 
-      const onFailed = (id: string, error: string) => {
+      const onFailed = (id: string, _sessionId: string, error: string) => {
         if (id !== taskId) return;
         cleanup();
         reject(new Error(error));
