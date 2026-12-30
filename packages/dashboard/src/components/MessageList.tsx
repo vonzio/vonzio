@@ -613,7 +613,6 @@ export function MessageList({
               <div
                 style={{
                   border: "1px solid var(--vz-border)",
-                  borderLeft: `3px solid ${accent}`,
                   borderRadius: "var(--vz-radius-sm)",
                   background: "var(--vz-mute)",
                   padding: "8px 12px",
@@ -843,7 +842,7 @@ export function MessageList({
                         disabled={!resolvable}
                         className="text-left"
                         style={{
-                          border: "1px solid var(--vz-border)", borderLeft: "3px solid var(--vz-sodium)",
+                          border: "1px solid var(--vz-border)",
                           borderRadius: "var(--vz-radius-sm)", background: "var(--vz-mute)",
                           padding: "6px 10px", cursor: resolvable ? "pointer" : "default",
                         }}
