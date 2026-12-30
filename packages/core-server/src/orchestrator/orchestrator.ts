@@ -2391,8 +2391,10 @@ export class Orchestrator extends EventEmitter {
     } finally {
       clock.clear();
     }
-    // Stopped with its answer already in: only something left running was cut.
-    const stopped = result ? undefined : clock.stopped;
+    // Also with an answer already in, such as "I'll tell you when it's done":
+    // the command it was waiting for was stopped with it.
+    const stopped = clock.stopped;
+    if (result && stopped) result.stopped = stopped;
 
     if (!result) {
       // In session mode, the agent may have done useful work (edits, commands)
@@ -2918,11 +2920,11 @@ export class Orchestrator extends EventEmitter {
       : "- No Docker-in-Docker — you cannot run `docker` or `docker compose` inside the container";
     const idleSeconds = this.deps.config.taskIdleTimeoutSeconds ?? 0;
     const stoppedAfter = [
-      ...(idleSeconds > 0 ? [`${describeDuration(idleSeconds)} in which no command finishes and you write nothing`] : []),
+      ...(idleSeconds > 0 && !(turnLimitSeconds > 0 && turnLimitSeconds <= idleSeconds) ? [`${describeDuration(idleSeconds)} without activity (no text, no new tool call, no command finishing)`] : []),
       ...(turnLimitSeconds > 0 ? [`${describeDuration(turnLimitSeconds)} in all`] : []),
     ].join(", or after ");
     const turnLimitLine = stoppedAfter
-      ? `- A turn is stopped after ${stoppedAfter}. Split longer work into steps that each save their result under \`/workspace\`, so the next message can go on from there.`
+      ? `- A turn is stopped after ${stoppedAfter}. Run a command that takes longer than that with \`nohup\` and check on it, and split long work into steps that each save their result under \`/workspace\`, so the next message can go on from there.`
       : "";
     const previewBase = this.deps.config.previewUrlTemplate.replace("{container_id}", containerName);
 

@@ -401,7 +401,7 @@ export function EditAgent() {
           const n = parseInt(maxTurns);
           return Number.isFinite(n) && n > 0 ? n : null;
         })(),
-        turn_timeout_seconds: timeLimitMinutes.trim() ? Math.round(Number(timeLimitMinutes) * 60) : null,
+        turn_timeout_seconds: Number(timeLimitMinutes) > 0 ? Math.round(Number(timeLimitMinutes) * 60) : null,
         auto_continue: autoContinue,
         max_continuations: autoContinue ? maxContinuations : undefined,
         continuation_budget_usd: autoContinue && continuationBudgetUsd ? parseFloat(continuationBudgetUsd) : null,
@@ -712,6 +712,7 @@ export function EditAgent() {
                         type="number"
                         min={1}
                         max={1440}
+                        step="any"
                         value={timeLimitMinutes}
                         onChange={(e) => setTimeLimitMinutes(e.target.value)}
                         placeholder={serverTimeLimit > 0 ? String(serverTimeLimit / 60) : "No limit"}

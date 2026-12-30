@@ -23,8 +23,8 @@ All notable changes to vonzio OSS core are recorded here. Releases are cut as
 - **A stopped turn says so.** The chat shows why it ended, with a Continue
   button; Slack and Telegram say it as text; playbook runs fail with the reason.
   Before, the turn just ended as if it were done.
-- **Agents know a background command won't wake them up**, and after how long
-  their turn is stopped, so they wait for the result or split the work.
+- **Agents know how to wait for long commands**: which ones they are woken for,
+  and after how long their turn is stopped.
 - **Setup offers Telegram.** Where vonzio has a shared bot, the last step of the
   first-run setup links it with one tap or a QR code. It can be skipped, and
   nobody already set up sees it.

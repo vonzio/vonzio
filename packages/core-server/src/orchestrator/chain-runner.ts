@@ -198,8 +198,7 @@ export class ChainRunner {
 
         // Wait for task completion, capturing activity along the way
         const effectiveMaxTurns = max_turns_per_chain ?? 200;
-        const { result, activity } = await this.waitForTask(task_id, effectiveMaxTurns, chainTimeoutMs + STOP_GRACE_MS);
-        activityLog.push(...activity);
+        const result = await this.waitForTask(task_id, activityLog, chainTimeoutMs + STOP_GRACE_MS);
 
         totalTurns += result.turns;
         totalCost += result.cost_usd;
@@ -310,9 +309,9 @@ export class ChainRunner {
     return true;
   }
 
-  private waitForTask(taskId: string, _maxTurns = 200, timeoutMs = 3_600_000): Promise<{ result: TaskResult; activity: ActivityLogEntry[] }> {
+  /** The task's result. What it does goes in `activity`, also when it fails. */
+  private waitForTask(taskId: string, activity: ActivityLogEntry[], timeoutMs: number): Promise<TaskResult> {
     return new Promise((resolve, reject) => {
-      const activity: ActivityLogEntry[] = [];
       let textBuffer = "";
       let timer: ReturnType<typeof setTimeout>;
 
@@ -341,12 +340,8 @@ export class ChainRunner {
 
       const onDone = (id: string, _sessionId: string, result: TaskResult) => {
         if (id !== taskId) return;
-        // Flush remaining text
-        if (textBuffer.trim()) {
-          activity.push({ type: "text", text: textBuffer.trim(), ts: new Date().toISOString() });
-        }
         cleanup();
-        resolve({ result, activity });
+        resolve(result);
       };
 
       const onFailed = (id: string, _sessionId: string, error: string) => {
@@ -356,6 +351,10 @@ export class ChainRunner {
       };
 
       const cleanup = () => {
+        // Flush remaining text
+        if (textBuffer.trim()) {
+          activity.push({ type: "text", text: textBuffer.trim(), ts: new Date().toISOString() });
+        }
         clearTimeout(timer);
         this.deps.orchestrator.removeListener("task:token", onToken);
         this.deps.orchestrator.removeListener("task:tool_use", onToolUse);
