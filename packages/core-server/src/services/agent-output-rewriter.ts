@@ -50,8 +50,15 @@ export interface RewrittenAgentOutput {
 const MARKDOWN_IMG_RE = /!\[([^[\]\n]{0,1000})\]\(([^)\s]{1,2000})(?:\s+"[^"]*")?\)/g;
 // Greedy on attributes but stops at the next `>`; permissive on attribute order
 // so it matches `<img alt="..." src="...">` and `<img src="..." alt="...">`.
-// The limits keep a text full of unclosed tags from taking seconds.
-const HTML_IMG_RE = /<img\b([^>]{0,500}?)src\s{0,9}=\s{0,9}["']([^"']{1,2000})["']([^>]{0,500})>/gi;
+const HTML_IMG_SRC_RE = /^<img\b([^>]*?)src\s*=\s*["']([^"']+)["']([^>]*)>$/i;
+
+/** Replace the image tags that have a `src`. The tag is found first: one pattern for both takes seconds on unclosed tags. */
+function replaceHtmlImages(text: string, to: (full: string, before: string, src: string, after: string, offset: number) => string): string {
+  return text.replace(/<img\b[^>]*>/gi, (tag, offset: number) => {
+    const m = HTML_IMG_SRC_RE.exec(tag);
+    return m ? to(tag, m[1], m[2], m[3], offset) : tag;
+  });
+}
 
 /**
  * Build a regex that matches *only* the preview host bound to this user's
@@ -117,10 +124,8 @@ export function rewriteAgentImages(text: string, ctx: RewriteContext): Rewritten
   inside = insideAnother(textWithUrls);
   inCode = codeOf(textWithUrls);
   imageEnd = 0;
-  textWithUrls = textWithUrls.replace(HTML_IMG_RE, (full, before: string, src: string, after: string, offset: number) => {
+  textWithUrls = replaceHtmlImages(textWithUrls, (full, before: string, src: string, after: string, offset: number) => {
     if (inCode(offset) || inside(offset, imageEnd)) return full;
-    // A second `src` may be in the address of the first.
-    if (/src\s*=/i.test(before) && (!ATTRIBUTES_RE.test(before) || /src\s*=/i.test(before.replace(/"[^"]*"|'[^']*'/g, "")))) return full;
     imageEnd = offset + full.length;
     const altMatch = full.match(/alt\s*=\s*["']([^"']*)["']/i);
     const alt = altMatch ? altMatch[1] : "image";
@@ -139,7 +144,7 @@ export function rewriteAgentImages(text: string, ctx: RewriteContext): Rewritten
     return text[offset - 1] === "[" && text.startsWith("](", offset + full.length) ? (/[<>\\`/:]|www\./i.test(alt) ? "" : alt.trim()) || "image" : "";
   });
   inCode = codeOf(textWithoutImages);
-  textWithoutImages = textWithoutImages.replace(HTML_IMG_RE, (full, _before: string, src: string, _after: string, offset: number) =>
+  textWithoutImages = replaceHtmlImages(textWithoutImages, (full, _before: string, src: string, _after: string, offset: number) =>
     (originalUrlSet.has(src) && !inCode(offset) ? "" : full));
   // Collapse the blank space the removed images left behind.
   textWithoutImages = textWithoutImages.replace(/\n{3,}/g, "\n\n").trim();
@@ -296,9 +301,6 @@ const LINK_OR_CODE_RE = new RegExp(
   ].join("|"),
   "gm",
 );
-/** Whole attributes of a tag, so that its quotes can be trusted. */
-const ATTRIBUTES_RE = /^(?:\s+[^\s"'=<>`/]+(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?)*\s*$/;
-
 /** Tells whether an offset is in a code block or inline code. */
 function codeOf(text: string): (offset: number) => boolean {
   const code: [number, number][] = [];
@@ -306,8 +308,8 @@ function codeOf(text: string): (offset: number) => boolean {
   for (let m = next.exec(text); m; m = next.exec(text)) {
     // An escaped backtick opens nothing: go on right after it.
     if (m.groups!.code !== undefined && /(?<!\\)(?:\\\\)*\\$/.test(text.slice(Math.max(0, m.index - 50), m.index))) next.lastIndex = m.index + 1;
-    // A block without its closing fence may have ended with its quote or list.
-    else if (m.groups!.fence !== undefined ? /\n[ \t>]*(?:`{3,}|~{3,})[ \t]*$/.test(m[0]) : m.groups!.code !== undefined) code.push([m.index, m.index + m[0].length]);
+    // One in a quote or list, or without its closing fence, may have ended sooner.
+    else if (m.groups!.fence !== undefined ? /^[ \t]*[`~]/.test(m[0]) && /\n[ \t>]*(?:`{3,}|~{3,})[ \t]*$/.test(m[0]) : m.groups!.code !== undefined) code.push([m.index, m.index + m[0].length]);
   }
   return (offset) => code.some(([start, end]) => start <= offset && offset < end);
 }

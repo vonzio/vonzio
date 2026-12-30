@@ -394,19 +394,25 @@ describe("rewriteAgentImages — what is and is not an image", () => {
   });
 
   it("gives no token to a preview address inside another image's", () => {
-    const text = `<img src='https://evil.example/?x=src="${base}/a.png"${"a".repeat(480)}'>`;
+    const text = `<img src='https://evil.example/?x=src="${base}/a.png"${"a".repeat(4980)}'>`;
     expect(rewriteAgentImages(text, baseCtx).textWithUrls).toBe(text);
   });
 
   it("is not misled by a quote in an attribute without quotes", () => {
     for (const text of [
       `<img alt=x' src          ='https://evil.example/?x=src="${base}/a.png"'>`,
-      `<img alt=x' src='https://evil.example/?x=src="${base}/a.png"${"a".repeat(460)}'>`,
+      `<img alt=x' src='https://evil.example/?x=src="${base}/a.png"${"a".repeat(4960)}'>`,
     ]) expect(rewriteAgentImages(text, baseCtx).textWithUrls).toBe(text);
   });
 
   it("shows an image after a quoted code block that was not closed", () => {
-    expect(rewriteAgentImages("> ```text\n> Build succeeded\n\nHere it is:\n\n![a](" + base + "/a.png)", baseCtx).images).toHaveLength(1);
+    const text = "> ```text\n> Build succeeded\n\nHere it is:\n\n![a](" + base + "/a.png)";
+    for (const after of ["", "\n\n```sh\nnpm test\n```"]) expect(rewriteAgentImages(text + after, baseCtx).images).toHaveLength(1);
+  });
+
+  it("shows an image tag with a long description", () => {
+    const alt = "A detailed chart. ".repeat(100);
+    for (const tag of [`<img src="${base}/a.png" alt="${alt}">`, `<img alt="${alt}" src="${base}/a.png">`]) expect(rewriteAgentImages(tag, baseCtx).images).toHaveLength(1);
   });
 
   it("does not turn a description into the start of an address", () => {
