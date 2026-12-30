@@ -1010,9 +1010,9 @@ export async function buildServer(deps: ServerDeps) {
     server.log.info("cp-server mounted (multi-tenant control plane)");
     if (!config.REGISTRATION_ENABLED) {
       server.log.warn(
-        "cp-server is mounted but REGISTRATION_ENABLED=false — signin works, " +
-          "but no new users can be created via signup or invite-accept. Set " +
-          "REGISTRATION_ENABLED=true if this SaaS deployment expects new accounts.",
+        "cp-server is mounted but REGISTRATION_ENABLED=false — nobody can sign up " +
+          "by themselves. Invites still work. Set REGISTRATION_ENABLED=true if this " +
+          "SaaS deployment expects new accounts.",
       );
     }
   } else {

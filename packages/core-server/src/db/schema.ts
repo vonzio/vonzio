@@ -3,7 +3,7 @@ import { TASK_MODES, TASK_STATUSES, TASK_PRIORITIES, LOG_LEVELS } from "@vonzio/
 import { WORKSPACE_STATUSES } from "@vonzio/shared";
 import { PROFILE_PROVIDERS } from "@vonzio/shared";
 import { MEMORY_TYPES } from "@vonzio/shared";
-import type { TaskResult, RetryPolicy, WorkspaceConfig } from "@vonzio/shared";
+import type { AgentSession, TaskResult, RetryPolicy, WorkspaceConfig } from "@vonzio/shared";
 import type { McpServerConfig, RegistryConfig } from "@vonzio/shared";
 
 export const tasks = pgTable(
@@ -75,6 +75,7 @@ export const workspaces = pgTable(
     // Per-conversation key override (cross-key model selection). Null = profile key.
     api_key_id_override: text("api_key_id_override"),
     last_run_model: text("last_run_model"),
+    agent_session: jsonb("agent_session").$type<AgentSession>(),
     status: text("status", { enum: [...WORKSPACE_STATUSES] }).notNull(),
     last_active_at: text("last_active_at").notNull(),
     created_at: text("created_at").notNull(),
