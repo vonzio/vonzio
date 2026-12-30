@@ -120,7 +120,7 @@ export function rewriteAgentImages(text: string, ctx: RewriteContext): Rewritten
   textWithUrls = textWithUrls.replace(HTML_IMG_RE, (full, before: string, src: string, after: string, offset: number) => {
     if (inCode(offset) || inside(offset, imageEnd)) return full;
     // A second `src` may be in the address of the first.
-    if (/src\s*=/i.test(before)) return full;
+    if (/src\s*=/i.test(before.replace(/"[^"]*"|'[^']*'/g, ""))) return full;
     imageEnd = offset + full.length;
     const altMatch = full.match(/alt\s*=\s*["']([^"']*)["']/i);
     const alt = altMatch ? altMatch[1] : "image";
@@ -299,10 +299,11 @@ const LINK_OR_CODE_RE = new RegExp(
 /** Tells whether an offset is in a code block or inline code. */
 function codeOf(text: string): (offset: number) => boolean {
   const code: [number, number][] = [];
-  for (const m of text.matchAll(LINK_OR_CODE_RE)) {
-    // An escaped backtick opens nothing.
-    if (m.groups!.code !== undefined && text[m.index - 1] === "\\") continue;
-    if (m.groups!.fence !== undefined || m.groups!.code !== undefined) code.push([m.index, m.index + m[0].length]);
+  const next = new RegExp(LINK_OR_CODE_RE);
+  for (let m = next.exec(text); m; m = next.exec(text)) {
+    // An escaped backtick opens nothing: go on right after it.
+    if (m.groups!.code !== undefined && /(?<!\\)(?:\\\\)*\\$/.test(text.slice(Math.max(0, m.index - 50), m.index))) next.lastIndex = m.index + 1;
+    else if (m.groups!.fence !== undefined || m.groups!.code !== undefined) code.push([m.index, m.index + m[0].length]);
   }
   return (offset) => code.some(([start, end]) => start <= offset && offset < end);
 }

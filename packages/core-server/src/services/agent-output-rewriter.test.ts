@@ -385,6 +385,14 @@ describe("rewriteAgentImages — what is and is not an image", () => {
     expect(rewriteAgentImages("Use \\` to print one: ![a](" + base + "/a.png). Both should be \\`.", baseCtx).images).toHaveLength(1);
   });
 
+  it("shows a real image between code, after an escaped backtick or with src= in its description", () => {
+    for (const text of [
+      "Use \\` for a backtick (like `foo`): ![a](" + base + "/a.png) from `bar`.",
+      `<img alt="Set src= to the path" src="${base}/a.png">`, `![Line<br>](${base}/a.png)`,
+    ]) expect(rewriteAgentImages(text, baseCtx).images).toHaveLength(1);
+    expect(rewriteAgentImages("Use \\` or `![a](" + base + "/a.png)`.", baseCtx).images).toHaveLength(0);
+  });
+
   it("gives no token to a preview address inside another image's", () => {
     const text = `<img src='https://evil.example/?x=src="${base}/a.png"${"a".repeat(480)}'>`;
     expect(rewriteAgentImages(text, baseCtx).textWithUrls).toBe(text);
