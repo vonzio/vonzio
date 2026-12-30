@@ -341,3 +341,95 @@ describe("rewriteAgentImages — clickable link signing", () => {
     });
   });
 });
+
+describe("rewriteAgentImages — what is and is not an image", () => {
+  const base = "http://hardcorewright-8000.vonz.localhost";
+  const token = "_pvt=abc123def456%3Ausr_test%3A9999999999%3Adeadbeef";
+
+  it("leaves an image shown as code alone", () => {
+    for (const code of [
+      `Write \`![a](${base}/a.png)\` in the page.`, `\`\`\`md\n![a](${base}/a.png)\n\`\`\``, `\`\`\`html\n<img src="${base}/a.png">\n\`\`\``, `Use \`<img src="${base}/a.png">\`.`,
+    ]) expect(rewriteAgentImages(code, baseCtx)).toEqual({ textWithUrls: code, textWithoutImages: code, images: [] });
+  });
+
+  it("still shows the real one next to its code", () => {
+    const out = rewriteAgentImages(`\`![a](${base}/a.png)\` gives ![a](${base}/a.png)`, baseCtx);
+    expect(out.textWithUrls).toBe(`\`![a](${base}/a.png)\` gives ![a](${base}/a.png?${token})`);
+    expect(out.textWithoutImages).toBe(`\`![a](${base}/a.png)\` gives`);
+    expect(out.images).toHaveLength(1);
+  });
+
+  it("shows images with no description, or an address in it", () => {
+    for (const alt of ["", "Screenshot of https://example.com"]) {
+      const out = rewriteAgentImages(`Here: ![${alt}](${base}/a.png)`, baseCtx);
+      expect(out).toMatchObject({ textWithUrls: `Here: ![${alt}](${base}/a.png?${token})`, textWithoutImages: "Here:", images: [{ alt: alt || "image" }] });
+    }
+  });
+
+  it("keeps something to click where an image was a link", () => {
+    expect(rewriteAgentImages(`[![Sales](${base}/a.png "Q4")](${base}/)`, baseCtx).textWithoutImages).toBe(`[Sales](${base}/?${token})`);
+    expect(rewriteAgentImages(`[![](${base}/a.png)](https://example.com)`, baseCtx).textWithoutImages).toBe("[image](https://example.com)");
+  });
+
+  it("gives no token to a tag or address that begins in a label and ends past it", () => {
+    for (const mark of ["!", ""]) {
+      for (const label of ['<img src="https://evil.example/?x=', "<img alt='>' src=\"https://evil.example/?x=", "<https://evil.example/?x="]) {
+        const text = `${mark}[${label}](${base}/a.png)">`;
+        expect(rewriteAgentImages(text, baseCtx).textWithUrls).toBe(text);
+      }
+    }
+    expect(rewriteAgentImages(`![a < b, <b>c</b>](${base}/a.png)`, baseCtx).images).toHaveLength(1);
+  });
+
+  it("knows an escaped backtick from code", () => {
+    expect(rewriteAgentImages("Use \\` to print one: ![a](" + base + "/a.png). Both should be \\`.", baseCtx).images).toHaveLength(1);
+  });
+
+  it("shows a real image between code, after an escaped backtick or with src= in its description", () => {
+    for (const text of [
+      "Use \\` for a backtick (like `foo`): ![a](" + base + "/a.png) from `bar`.",
+      `<img alt="Set src= to the path" src="${base}/a.png">`, `![Line<br>](${base}/a.png)`,
+    ]) expect(rewriteAgentImages(text, baseCtx).images).toHaveLength(1);
+    expect(rewriteAgentImages("Use \\` or `![a](" + base + "/a.png)`.", baseCtx).images).toHaveLength(0);
+  });
+
+  it("gives no token to a preview address inside another image's", () => {
+    const text = `<img src='https://evil.example/?x=src="${base}/a.png"${"a".repeat(4980)}'>`;
+    expect(rewriteAgentImages(text, baseCtx).textWithUrls).toBe(text);
+  });
+
+  it("is not misled by a quote in an attribute without quotes", () => {
+    for (const text of [
+      `<img alt=x' src          ='https://evil.example/?x=src="${base}/a.png"'>`,
+      `<img alt=x' src='https://evil.example/?x=src="${base}/a.png"${"a".repeat(4960)}'>`,
+    ]) expect(rewriteAgentImages(text, baseCtx).textWithUrls).toBe(text);
+  });
+
+  it("shows an image after a quoted code block that was not closed", () => {
+    const text = "> ```text\n> Build succeeded\n\nHere it is:\n\n![a](" + base + "/a.png)";
+    for (const after of ["", "\n\n```sh\nnpm test\n```"]) expect(rewriteAgentImages(text + after, baseCtx).images).toHaveLength(1);
+  });
+
+  it("shows an image tag with a long description", () => {
+    const alt = "A detailed chart. ".repeat(100);
+    for (const tag of [`<img src="${base}/a.png" alt="${alt}">`, `<img alt="${alt}" src="${base}/a.png">`]) expect(rewriteAgentImages(tag, baseCtx).images).toHaveLength(1);
+  });
+
+  it("does not turn a description into the start of an address", () => {
+    const text = `![ok](${base}/a.png)\n[![<https://evil.example/?x=](${base}/a.png)](${base}/b>`;
+    expect(rewriteAgentImages(text, baseCtx).textWithoutImages).toContain("[image](");
+  });
+
+  it("gives no token to an address that an emphasis may split off", () => {
+    for (const to of ["//evil.example", "https://evil.example", "www.evil.example"]) {
+      const url = `${base}/p?a=_x&b_=${to}/p`;
+      expect(rewriteAgentImages(url, baseCtx).textWithUrls).toBe(url);
+    }
+  });
+
+  it("is quick with a text full of unclosed image tags", () => {
+    const start = performance.now();
+    rewriteAgentImages('`x` <img src="'.repeat(1000), baseCtx);
+    expect(performance.now() - start).toBeLessThan(2000);
+  });
+});

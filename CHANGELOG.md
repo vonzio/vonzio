@@ -153,6 +153,10 @@ All notable changes to vonzio OSS core are recorded here. Releases are cut as
 
 ### Fixed
 
+- **Pictures from a chat's workspace.** One shown as code stays code, and a
+  picture that was a link leaves its description to click in Slack and Telegram.
+  Two contrived ways to send a preview's access token to another site are
+  closed, and one to keep the server busy for seconds.
 - **Budget caps no longer stop flat-rate plans.** On a subscription, Ollama Cloud
   or OpenCode, goal mode and playbooks stopped on a list price nobody pays. The
   caps now count only what is billed by use.
