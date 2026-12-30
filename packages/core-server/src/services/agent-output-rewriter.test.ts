@@ -381,6 +381,20 @@ describe("rewriteAgentImages — what is and is not an image", () => {
     expect(rewriteAgentImages(`![a < b, <b>c</b>](${base}/a.png)`, baseCtx).images).toHaveLength(1);
   });
 
+  it("knows an escaped backtick from code", () => {
+    expect(rewriteAgentImages("Use \\` to print one: ![a](" + base + "/a.png). Both should be \\`.", baseCtx).images).toHaveLength(1);
+  });
+
+  it("gives no token to a preview address inside another image's", () => {
+    const text = `<img src='https://evil.example/?x=src="${base}/a.png"${"a".repeat(480)}'>`;
+    expect(rewriteAgentImages(text, baseCtx).textWithUrls).toBe(text);
+  });
+
+  it("does not turn a description into the start of an address", () => {
+    const text = `![ok](${base}/a.png)\n[![<https://evil.example/?x=](${base}/a.png)](${base}/b>`;
+    expect(rewriteAgentImages(text, baseCtx).textWithoutImages).toContain("[image](");
+  });
+
   it("gives no token to an address that an emphasis may split off", () => {
     for (const to of ["//evil.example", "https://evil.example", "www.evil.example"]) {
       const url = `${base}/p?a=_x&b_=${to}/p`;
