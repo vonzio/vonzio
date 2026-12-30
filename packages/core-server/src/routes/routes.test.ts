@@ -24,12 +24,13 @@ import { SubagentService } from "../services/subagent-service.js";
 import { DocumentService } from "../services/document-service.js";
 import { GitProviderService } from "../services/git-provider-service.js";
 import { MemoryService } from "../services/memory-service.js";
+import { ajvOptions, registerSchemas } from "../openapi/index.js";
 import { taskRoutes } from "./tasks.js";
 import { workspaceRoutes } from "./workspaces.js";
 import { profileRoutes } from "./profiles.js";
 import { poolRoutes } from "./pool.js";
 import { memoryRoutes } from "./memories.js";
-import type { ContainerManager } from "@vonzio/shared";
+import { TASK_STATUSES, type ContainerManager } from "@vonzio/shared";
 
 const ENCRYPTION_KEY = "a]3Kf9$mPqR7vXw2LnB5tYhJ8cDgE0sU";
 const TEST_TOKEN = "rc_test_key_12345";
@@ -57,7 +58,7 @@ function createMockManager(): ContainerManager {
     async getContainerMemoryLimit() { return 0; },
     async getContainerMemoryUsage() { return 0; },
     async *execInContainer(id, cmd, stdin) {
-      if (cmd.includes("node")) {
+      if (cmd.join(" ").includes("node /app/dist/index.js")) {
         yield JSON.stringify({ type: "init", session_id: "sess_auto" });
         yield JSON.stringify({
           type: "result",
@@ -189,7 +190,8 @@ describe("REST API Routes", () => {
     const memoryService = new MemoryService(handle.db);
     const modelListService = new ModelListService(profileService, apiKeyService);
 
-    app = Fastify({ logger: false });
+    app = Fastify({ logger: false, ajv: ajvOptions });
+    registerSchemas(app);
     const hook = userAuthHook(mockAuth, new DefaultTokenValidator(handle.db));
     app.register(async (scoped) => {
       scoped.addHook("onRequest", hook);
@@ -239,8 +241,7 @@ describe("REST API Routes", () => {
       payload: { profile_id: seededProfileId }, // missing prompt
     });
     expect(res.statusCode).toBe(400);
-    expect(res.json().error).toBe("Validation failed");
-    expect(res.json().details).toBeTruthy();
+    expect(res.json().message).toContain("prompt");
   });
 
   it("POST /v1/tasks returns 400 for empty prompt", async () => {
@@ -325,7 +326,15 @@ describe("REST API Routes", () => {
     expect(res.statusCode).toBe(200);
     const body = res.json();
     expect(body.tasks.length).toBeGreaterThanOrEqual(2);
-    expect(body.total).toBeGreaterThanOrEqual(2);
+    expect(body.total).toBe(2);
+  });
+
+  it("GET /v1/tasks filters by each status a task can have", async () => {
+    for (const status of TASK_STATUSES) {
+      const res = await app.inject({ method: "GET", url: `/v1/tasks?status=${status}`, headers: auth });
+      expect(res.statusCode).toBe(200);
+    }
+    expect((await app.inject({ method: "GET", url: "/v1/tasks?status=completed", headers: auth })).statusCode).toBe(400);
   });
 
   // --- Profile Routes ---

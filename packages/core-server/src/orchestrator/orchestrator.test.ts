@@ -24,6 +24,8 @@ const ENCRYPTION_KEY = "a]3Kf9$mPqR7vXw2LnB5tYhJ8cDgE0sU";
 
 // --- Mock ContainerManager ---
 
+const runsAgent = (cmd: string[]) => cmd.join(" ").includes("node /app/dist/index.js");
+
 function createMockManager(): ContainerManager & {
   execOutputs: Map<string, string[]>;
 } {
@@ -65,7 +67,7 @@ function createMockManager(): ContainerManager & {
       }
 
       // Default: simulate agent runner producing a result
-      if (cmd.includes("node")) {
+      if (runsAgent(cmd)) {
         yield JSON.stringify({
           type: "init",
           session_id: "sess_auto",
@@ -413,7 +415,7 @@ describe("Orchestrator", () => {
     // Override exec to return an error
     const origExec = errorManager.execInContainer.bind(errorManager);
     errorManager.execInContainer = async function* (id, cmd, stdin) {
-      if (cmd.includes("node")) {
+      if (runsAgent(cmd)) {
         yield JSON.stringify({ type: "error", error: "Agent crashed" });
         yield JSON.stringify({ type: "exit", code: 1 });
       }

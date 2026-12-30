@@ -1,29 +1,13 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
-import { sql } from "drizzle-orm";
-import { createDB, type DB } from "../db/index.js";
-import { runMigrations } from "../db/migrations.js";
+import type { DB } from "../db/index.js";
+import { createTestDB } from "../db/test-utils.js";
 import { makePluginStorage } from "./storage.js";
 
-// Real-DB integration test (no mocking). Requires Postgres at
-// TEST_DATABASE_URL or postgres://vonzio:vonzio_dev@localhost:5432/vonzio_test.
-//
-// We run the REAL migration runner (so migration 22 actually creates
-// plugin_storage) but pre-create a minimal `user` table stub: migration 17
-// ALTERs the Better Auth `user` table, which the shared createTestDB() can't
-// provide because it DROP SCHEMAs first (the known v0.1 auth-table/test-DB
-// limitation — see .github/workflows/ci.yml). The stub is enough for the
-// single ALTER ADD COLUMN; this test doesn't touch auth.
+// Real-DB integration test (no mocking), on the real migrations.
 let handle: DB;
 
 beforeAll(async () => {
-  const url =
-    process.env.TEST_DATABASE_URL ??
-    "postgres://vonzio:vonzio_dev@localhost:5432/vonzio_test";
-  handle = createDB(url);
-  await handle.db.execute(sql`DROP SCHEMA IF EXISTS public CASCADE`);
-  await handle.db.execute(sql`CREATE SCHEMA public`);
-  await handle.db.execute(sql`CREATE TABLE "user" (id TEXT PRIMARY KEY)`);
-  await runMigrations(handle);
+  handle = await createTestDB();
 });
 afterAll(async () => {
   await handle.close();

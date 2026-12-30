@@ -153,6 +153,9 @@ All notable changes to vonzio OSS core are recorded here. Releases are cut as
 
 ### Fixed
 
+- **`GET /v1/tasks`.** `total` is a number, no longer a string. `status` takes
+  the values tasks really have, so `done` works. The API description no longer
+  offers a `stream` mode that was always refused.
 - **A Telegram bot no longer tells its pairing code.** Until its owner had
   linked it, your own bot answered anyone who wrote to it with the code, which
   let them link it to themselves. Bots already linked were not affected. A call

@@ -1,9 +1,10 @@
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { sql } from "drizzle-orm";
-import { createDB, type DB } from "./index.js";
+import type { DB } from "./index.js";
 import { runMigrations } from "./migrations.js";
+import { createTestDB } from "./test-utils.js";
 
-// Real-DB tests of the migrations that change saved tool lists (39, 41); see plugins/storage.test.ts for the `user` stub.
+// Real-DB tests of the migrations that change saved tool lists (39, 41).
 const EVERY_TOOL = [
   "Read", "Edit", "Write", "NotebookEdit", "Grep", "Glob", "Bash", "WebFetch", "WebSearch", "Agent", "Skill", "ToolSearch",
   "EnterPlanMode", "ExitPlanMode", "TodoWrite", "AskUserQuestion", "TaskCreate", "TaskGet", "TaskList", "TaskUpdate",
@@ -14,11 +15,7 @@ const EVERY_TOOL = [
 let handle: DB;
 
 beforeAll(async () => {
-  handle = createDB(process.env.TEST_DATABASE_URL ?? "postgres://vonzio:vonzio_dev@localhost:5432/vonzio_test");
-  await handle.db.execute(sql`DROP SCHEMA IF EXISTS public CASCADE`);
-  await handle.db.execute(sql`CREATE SCHEMA public`);
-  await handle.db.execute(sql`CREATE TABLE "user" (id TEXT PRIMARY KEY)`);
-  await runMigrations(handle);
+  handle = await createTestDB();
   await handle.db.execute(sql`DELETE FROM _migrations WHERE version >= 39`);
 });
 afterAll(async () => {
