@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { extractTaskSummary, renderTriggerPayload } from "./chain-runner.js";
+import { EventEmitter } from "node:events";
+import { ChainRunner, extractTaskSummary, renderTriggerPayload } from "./chain-runner.js";
 import type { TaskResult } from "@vonzio/shared";
 
 /**
@@ -110,5 +111,46 @@ describe("renderTriggerPayload (webhook payload injection)", () => {
     expect(out).toContain("payload truncated at 16000 chars");
     // The rendered block stays near the cap (block chrome + 16k), not 50k.
     expect(out.length).toBeLessThan(17_000);
+  });
+});
+
+describe("a playbook run", () => {
+  /** Runs a playbook whose every round costs $6 and wants to go on. */
+  async function run(billing?: "metered" | "flat", fails?: string) {
+    const orchestrator = new EventEmitter();
+    let saved: Record<string, unknown> = {};
+    let rounds = 0;
+    await new ChainRunner({
+      orchestrator,
+      db: { update: () => ({ set: () => ({ where: async () => {} }) }) },
+      submitTask: async () => {
+        const id = `t${++rounds}`;
+        setTimeout(() => fails
+          ? orchestrator.emit("task:failed", id, "s", fails)
+          : orchestrator.emit("task:done", id, "s", mockResult({ turns: 200, cost_usd: 6, billing })));
+        return { task_id: id };
+      },
+      playbookService: {
+        createRun: async () => ({ id: "r" }), getRun: async () => ({ id: "r" }), setLastRunAt: async () => {},
+        updateRun: async (_id: string, fields: Record<string, unknown>) => { saved = { ...saved, ...fields }; },
+      },
+    } as never).execute({
+      id: "p", name: "p", prompt: "go", profile_id: "a",
+      chain_config: { max_chains: 3, budget_cap_usd: 10, chain_delay_ms: 0, max_turns_per_chain: 200 },
+    } as never, "u");
+    return saved;
+  }
+
+  it("says why a round failed", async () => {
+    expect(await run("flat", "Key rejected")).toMatchObject({ status: "failed", error: "Key rejected" });
+  });
+
+  it("stops at the budget cap when paid by use", async () => {
+    expect(await run("metered")).toMatchObject({ chain_count: 2, termination_reason: "budget_cap" });
+    expect(await run()).toMatchObject({ chain_count: 2, termination_reason: "budget_cap" });
+  });
+
+  it("goes on past the budget cap on a flat-rate plan", async () => {
+    expect(await run("flat")).toMatchObject({ chain_count: 3, termination_reason: "chain_limit", total_cost_usd: 18 });
   });
 });

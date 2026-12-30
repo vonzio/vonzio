@@ -33,7 +33,7 @@ import { removeSessionVolumes } from "../container/session-volumes.js";
 import { WorkspaceProvisioner } from "../container/workspace.js";
 import { agentFingerprint } from "./live-agents.js";
 import { AgentCommunicator, type AgentMessage, type TaskPayload, type GoalVerdict, type GoalStopReason } from "./agent-comms.js";
-import { decideGoalNext } from "./goal-loop.js";
+import { decideGoalNext, goalBudgetCap } from "./goal-loop.js";
 import { isPrivateEndpointAllowed } from "../services/byok-connection.js";
 import { modelHostsFromEnv, modelEndpointsFromEnv, planEgress, buildProxyEnv, routeModelThroughGateway, internalServerHost } from "./egress.js";
 import { judgeServerSide } from "./judge-server.js";
@@ -1176,7 +1176,7 @@ export class Orchestrator extends EventEmitter {
     const goalModeOn = task.goal_mode ?? profile.auto_continue;
     if (goalModeOn && task.session_id) {
       const maxIterations = profile.max_continuations ?? 5;
-      const budgetCap = profile.continuation_budget_usd ?? Infinity;
+      const budgetCap = goalBudgetCap(profile.continuation_budget_usd, profile.resolved_provider);
       // Resolve the judge's model the SAME way the turn does — task →
       // workspace.model_override → profile.model. Using profile.model alone
       // sent the profile default (e.g. an ollama model) to the workspace's

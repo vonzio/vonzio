@@ -707,7 +707,7 @@ export function EditAgent() {
                         <Field label="Max rounds" hint="Continuation rounds before stopping">
                           <Input type="number" min={1} max={200} value={String(maxContinuations)} onChange={(e) => setMaxContinuations(parseInt(e.target.value) || 5)} />
                         </Field>
-                        <Field label="Budget cap (USD)" hint="Empty = no cap">
+                        <Field label="Budget cap (USD)" hint="Empty = no cap. Subscriptions and flat-rate plans are not capped.">
                           <Input type="number" step="0.1" min={0} value={continuationBudgetUsd} onChange={(e) => setContinuationBudgetUsd(e.target.value)} placeholder="No limit" />
                         </Field>
                       </>

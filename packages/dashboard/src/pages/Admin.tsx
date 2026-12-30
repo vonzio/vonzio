@@ -6,6 +6,7 @@ import {
   Trash2 as TrashIcon,
   UserPlus,
   Activity,
+  Check,
 } from "lucide-react";
 import {
   fetchInvites,
@@ -588,8 +589,9 @@ function UsersTab() {
       )}
 
       {inviteResult && (
-        <Card style={{ marginBottom: 16, borderLeft: "3px solid var(--vz-ok)" }}>
+        <Card style={{ marginBottom: 16 }}>
           <p style={{ fontSize: 13.5, color: "var(--vz-ink)", margin: 0 }}>
+            <Check aria-hidden="true" className="inline w-4 h-4 mr-1.5" style={{ color: "var(--vz-ok)", verticalAlign: "-3px" }} />
             Invite sent to <strong>{inviteResult.email}</strong>
           </p>
           {inviteResult.token && (
