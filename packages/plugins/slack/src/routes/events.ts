@@ -884,7 +884,7 @@ function setupSlackRelay(
     // Always adopt the rewritten text (not just when images exist) so the
     // cookieless _pvt link-signing applies to clickable preview URLs too.
     if (rewriter) {
-      rawBody = rewriter.textWithoutImages || rawBody;
+      rawBody = rewriter.textWithoutImages;
     }
 
     let responseText = rawBody;
