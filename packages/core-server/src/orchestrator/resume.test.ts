@@ -153,6 +153,17 @@ describe("a chat after a server restart", () => {
     }
   });
 
+  it("does not go back to a record that may have expired with its volume", async () => {
+    await keepsFiles(true);
+    await say("hi");
+    await server.registry.remove(CHAT);
+    await server.registry.resurrect(CHAT, "u");
+    await restart();
+    const told = await say("still there?");
+    expect(told.resume).toBe(false);
+    expect(told.prompt).toContain("[User]: before");
+  });
+
   it("does not go back to a record that failed", async () => {
     await say("hi");
     fails = "400 does not support image input";

@@ -179,6 +179,7 @@ export class SessionRegistry {
       .update(schema.workspaces)
       .set({
         container_id: containerId,
+        agent_session: null,
         profile_id: profileId,
         persistent,
         status: "active",
@@ -490,7 +491,8 @@ export class SessionRegistry {
     this.sessions.set(sessionId, session);
     await this.db
       .update(schema.workspaces)
-      .set({ status: "resumable", container_id: null, last_active_at: session.last_active_at, expires_at: expiresAt })
+      // Its volumes may be gone, and new ones get the same name.
+      .set({ status: "resumable", container_id: null, agent_session: null, last_active_at: session.last_active_at, expires_at: expiresAt })
       .where(eq(schema.workspaces.session_id, sessionId));
     this.log.info({ sessionId, userId }, "Expired session resurrected (will replay EventLog on next task)");
     return session;
