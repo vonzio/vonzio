@@ -398,6 +398,17 @@ describe("rewriteAgentImages — what is and is not an image", () => {
     expect(rewriteAgentImages(text, baseCtx).textWithUrls).toBe(text);
   });
 
+  it("is not misled by a quote in an attribute without quotes", () => {
+    for (const text of [
+      `<img alt=x' src          ='https://evil.example/?x=src="${base}/a.png"'>`,
+      `<img alt=x' src='https://evil.example/?x=src="${base}/a.png"${"a".repeat(460)}'>`,
+    ]) expect(rewriteAgentImages(text, baseCtx).textWithUrls).toBe(text);
+  });
+
+  it("shows an image after a quoted code block that was not closed", () => {
+    expect(rewriteAgentImages("> ```text\n> Build succeeded\n\nHere it is:\n\n![a](" + base + "/a.png)", baseCtx).images).toHaveLength(1);
+  });
+
   it("does not turn a description into the start of an address", () => {
     const text = `![ok](${base}/a.png)\n[![<https://evil.example/?x=](${base}/a.png)](${base}/b>`;
     expect(rewriteAgentImages(text, baseCtx).textWithoutImages).toContain("[image](");
