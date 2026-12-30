@@ -142,7 +142,9 @@ export function WorkspaceSidebar({ grouped, activeId, onSelect, onCreate, onUpda
     const failed = (await Promise.allSettled(ids.map((id) => onDelete(id)))).filter((r) => r.status === "rejected");
     if (failed.length === 0) return;
     const what = ids.length === 1 ? "This chat" : `${failed.length} of ${ids.length} chats`;
-    setDeleteError(`${what} could not be deleted. ${failed[0].reason instanceof ApiError ? failed[0].reason.message : "The server can't be reached."}`);
+    const { reason } = failed[0];
+    const why = reason instanceof ApiError && reason.status < 500 ? reason.message : "Try again in a moment.";
+    setDeleteError(`${what} could not be deleted. ${why}`);
   };
 
   const runBulkDelete = () => {
