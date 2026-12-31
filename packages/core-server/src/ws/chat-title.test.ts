@@ -42,6 +42,15 @@ describe("naming a chat", () => {
     expect(completeText).toHaveBeenCalledTimes(1);
   });
 
+  it("does not ask again when the title is what the user said", async () => {
+    workspace.name = "Fix the build";
+    said = ["Fix the build"];
+    vi.mocked(completeText).mockResolvedValue("Fix the build");
+    await answer();
+    await answer();
+    expect(completeText).toHaveBeenCalledTimes(1);
+  });
+
   it("leaves a name somebody gave it, also while it is being named", async () => {
     workspace.name = "My project";
     said = ["Fix the build"];

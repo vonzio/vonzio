@@ -1,5 +1,5 @@
 import { beforeEach, describe, it, expect, vi } from "vitest";
-import { clean, heuristicTitle, isGreeting, isUnnamed, titleChat, type TitleAgent } from "./title-service.js";
+import { clean, heuristicTitle, isGreeting, isUnnamed, titleChat, userMessages, type TitleAgent } from "./title-service.js";
 import { completeText } from "./byok-connection.js";
 
 vi.mock("./byok-connection.js", () => ({ completeText: vi.fn() }));
@@ -34,8 +34,9 @@ describe("titleChat()", () => {
 
   it("uses the words of the first real message when no model answers", async () => {
     ask.mockRejectedValue(new Error("down"));
-    expect(await titleChat(["hello", "please fix the build"], "", agent, "big")).toBe("Fix the build");
-    expect(await titleChat(["please fix the build"], "", null, null)).toBe("Fix the build");
+    expect(await titleChat(["hello", "please fix the build"], "", agent, "big", { orWords: true })).toBe("Fix the build");
+    expect(await titleChat(["please fix the build"], "", null, null, { orWords: true })).toBe("Fix the build");
+    expect(await titleChat(["please fix the build"], "", agent, "big")).toBeNull();
   });
 });
 
@@ -48,8 +49,19 @@ describe("isGreeting()", () => {
 
 describe("isUnnamed()", () => {
   it("only counts a name the chat started with", () => {
-    for (const name of [null, "", "New session...", "Explain in great detail the entire...", "hi"]) expect(isUnnamed(name, "hi "), String(name)).toBe(true);
-    for (const name of ["My project", "Workspace cleanup", "A title of more than forty-five characters, by hand"]) expect(isUnnamed(name, "hi"), name).toBe(false);
+    const first = "Explain in great detail\nthe entire history of Rome ";
+    for (const name of [null, "", "New session...", "Explain in great detail\nthe entire...", first]) {
+      expect(isUnnamed(name, first), String(name)).toBe(true);
+      expect(isUnnamed(name, `> what they quoted\n\n${first}`), `quoted ${name}`).toBe(true);
+    }
+    for (const name of ["My project", "Investigating...", "Rome", "Explain"]) expect(isUnnamed(name, first), name).toBe(false);
+  });
+});
+
+describe("userMessages()", () => {
+  it("counts a message with only files by their names", () => {
+    const said = (data: Record<string, unknown>) => ({ type: "user_message", data });
+    expect(userMessages([said({ text: "", files: [{ name: "score.pdf" }] }), { type: "text", data: { text: "ok" } }, said({ text: " " }), said({ text: "Read it" })])).toEqual(["score.pdf", "Read it"]);
   });
 });
 

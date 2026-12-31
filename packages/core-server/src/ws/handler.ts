@@ -5,7 +5,7 @@ import type { FastifyInstance, FastifyRequest } from "fastify";
 import type WebSocket from "ws";
 import { randomUUID } from "node:crypto";
 import { ConnectionManager } from "./connection.js";
-import { isUnnamed, titleChat } from "../services/title-service.js";
+import { isUnnamed, titleChat, userMessages } from "../services/title-service.js";
 import type { TaskService } from "../services/task-service.js";
 import { ForbiddenError } from "../services/task-service.js";
 import type { WorkspaceService } from "../services/workspace-service.js";
@@ -161,6 +161,8 @@ export function setupWsHandler(
     relayToSubscribers(taskId, sessionId, { type: "goal_stop", task_id: taskId, session_id: sessionId, ...info });
   });
 
+  // Chats whose first message is also their title: no need to ask again.
+  const namedAsSaid = new Set<string>();
   orchestrator.on("task:done", async (taskId: string, sessionId: string | undefined, result?: { text: string; input_tokens?: number; output_tokens?: number; cost_usd?: number; billing?: "metered" | "flat" }) => {
     if (sessionId) {
       const rawText = result?.text;
@@ -197,14 +199,11 @@ export function setupWsHandler(
             return;
           }
 
-          const messages = eventLog.read(sessionId)
-            .filter((e) => e.type === "user_message")
-            .map((e) => (e.data.text as string) ?? "")
-            .filter((text) => text.trim());
+          const messages = userMessages(eventLog.read(sessionId));
           // On every turn until the chat has a name: the first one may have
           // been a greeting, or have failed. Never over a name somebody chose.
           const name = workspace.name ?? "";
-          if (!messages.length || !isUnnamed(name, messages[0])) return;
+          if (!messages.length || namedAsSaid.has(sessionId) || !isUnnamed(name, messages[0])) return;
 
           // Honors the per-workspace key + model overrides (not just the
           // profile default). The model that ACTUALLY produced this turn is
@@ -213,9 +212,11 @@ export function setupWsHandler(
           const resolved = await opts.profileService.getResolved(workspace.profile_id, {
             apiKeyIdOverride: workspace.api_key_id_override ?? undefined,
           });
-          const title = await titleChat(messages, result.text, resolved, workspace.last_run_model ?? workspace.model_override, wsLog as any);
-          // Renamed meanwhile: that name stays.
-          if (!title || title === name || (opts.sessionRegistry.get(sessionId)?.name ?? "") !== name) return;
+          const title = await titleChat(messages, result.text, resolved, workspace.last_run_model ?? workspace.model_override, { orWords: true, log: wsLog as any });
+          if (title && title === name) namedAsSaid.add(sessionId);
+          // Renamed meanwhile: that name stays. Or deleted.
+          const now = opts.sessionRegistry.get(sessionId);
+          if (!title || title === name || !now || (now.name ?? "") !== name) return;
           await opts.workspaceService.update(sessionId, { name: title });
           connectionManager.sendToSession(sessionId, {
             type: "workspace.title_updated",

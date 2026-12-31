@@ -6,7 +6,7 @@ import type { ApiKeyService } from "../services/api-key-service.js";
 import type { EventLog } from "../events/event-log.js";
 import type { Orchestrator } from "../orchestrator/orchestrator.js";
 import { ErrorCodes, errorResponse } from "../errors.js";
-import { titleChat } from "../services/title-service.js";
+import { titleChat, userMessages } from "../services/title-service.js";
 import { authorizeTenantAccess } from "../auth/user-auth.js";
 import { WORKSPACE_STATUSES, type Workspace, type WorkspaceStatus, type ContainerManager, type PreviewPortMode } from "@vonzio/shared";
 import { encrypt, decrypt } from "../auth/crypto.js";
@@ -359,7 +359,7 @@ export const workspaceRoutes = fp(
       }
 
       const events = eventLog.read(request.params.id);
-      const messages = events.filter((e) => e.type === "user_message").map((e) => (e.data.text as string) ?? "").filter((text) => text.trim());
+      const messages = userMessages(events);
       const lastText = events.filter((e) => e.type === "text").at(-1);
 
       // Honors the per-workspace key + model overrides (see ws/handler).

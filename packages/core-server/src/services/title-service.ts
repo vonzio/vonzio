@@ -55,11 +55,23 @@ export function isGreeting(message: string): boolean {
   return parts.every((p) => GREETING.test(p));
 }
 
-/** The chat still carries the name it started with (the beginning of its first
- *  message, or a placeholder), not one somebody chose or a title we gave it. */
+/** What the user said in the chat, in order. A message with only files counts
+ *  by their names. */
+export function userMessages(events: { type: string; data: Record<string, unknown> }[]): string[] {
+  return events
+    .filter((e) => e.type === "user_message")
+    .map(({ data }) => (data.text as string)?.trim() || ((data.files as { name: string }[] | undefined) ?? []).map((f) => f.name).join(", "))
+    .filter(Boolean);
+}
+
+/** The chat still carries the name it started with, not one somebody chose or
+ *  a title we gave it. That is the first message, whole or cut with "...", or
+ *  "New session..." (Telegram). In Telegram the message may follow a quote. */
 export function isUnnamed(name: string | null | undefined, firstMessage: string): boolean {
-  if (!name?.trim() || name.endsWith("...")) return true;
-  return name.trim() === firstMessage.trim();
+  const given = name?.trim();
+  if (!given || given === "New session...") return true;
+  const said = `\n\n${firstMessage.trim()}`;
+  return given.endsWith("...") ? said.includes(`\n\n${given.slice(0, -3).trim()}`) : said.endsWith(`\n\n${given}`);
 }
 
 /** Normalize a model's reply into a usable title (exported for tests). */
@@ -81,8 +93,8 @@ export function clean(raw: string | undefined | null): string | null {
 /**
  * Name a chat from the user's messages and the latest reply. Asks the agent's
  * small model when it has one, else the model that answered. Returns null when
- * there is nothing to name yet; when no model gives a usable title, the words
- * of the first message that has a topic.
+ * there is nothing to name yet, and when no model gives a usable title unless
+ * `orWords`: then the words of the first message that has a topic.
  */
 export async function titleChat(
   messages: string[],
@@ -90,7 +102,7 @@ export async function titleChat(
   agent: TitleAgent | null | undefined,
   /** The model that wrote the reply. It belongs to the agent's current key. */
   lastModel: string | null | undefined,
-  log?: Logger,
+  { orWords = false, log }: { orWords?: boolean; log?: Logger } = {},
 ): Promise<string | null> {
   const topic = messages.find((m) => !isGreeting(m));
   if (!topic) return null;
@@ -124,7 +136,7 @@ export async function titleChat(
       log?.error({ err, provider, model }, "title: generation failed");
     }
   }
-  return heuristicTitle(topic);
+  return orWords ? heuristicTitle(topic) : null;
 }
 
 /** Deterministic fallback when no model gives a title (no key, error, etc.). */
