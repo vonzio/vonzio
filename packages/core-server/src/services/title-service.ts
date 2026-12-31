@@ -29,7 +29,7 @@ const TITLE_SYSTEM =
   "You generate a single short chat title. Reply with ONLY the title — no preamble, no quotes, no reasoning. " +
   `If the user has only greeted, made small talk or tested the chat, there is nothing to name yet: reply ${NO_TOPIC}.`;
 
-/** How much of the chat the model sees, from the first message with a topic. */
+/** How much of the chat the model sees, the first message with a topic and the latest ones. */
 const MESSAGES_SHOWN = 5;
 const MESSAGE_CHARS = 300;
 
@@ -55,6 +55,9 @@ export function isGreeting(message: string): boolean {
   return parts.every((p) => GREETING.test(p));
 }
 
+/** The line the Telegram plugin puts before a reply (its quoteLine). */
+const QUOTE = /^\[The user is replying to .*\](\n\n|$)/;
+
 /** One message of the user: what they wrote, and the names of the files sent. */
 export interface UserMessage { text: string; files: string[] }
 
@@ -63,14 +66,11 @@ export function userMessages(events: { type: string; data: Record<string, unknow
   return events
     .filter((e) => e.type === "user_message")
     .map(({ data }) => ({
-      text: ((data.text as string) ?? "").trim(),
+      text: ((data.text as string) ?? "").trim().replace(QUOTE, "").trim(),
       files: ((data.files as { name: string }[] | undefined) ?? []).map((f) => f.name),
     }))
     .filter((m) => m.text || m.files.length);
 }
-
-/** The line the Telegram plugin puts before a reply (its quoteLine). */
-const QUOTE = /^\[The user is replying to .*\]\n\n/;
 
 /** The chat still carries the name it started with, not one somebody chose or
  *  a title we gave it. That is the first message, whole or cut with "...", or
@@ -78,10 +78,9 @@ const QUOTE = /^\[The user is replying to .*\]\n\n/;
 export function isUnnamed(name: string | null | undefined, first: UserMessage): boolean {
   const given = name?.trim();
   if (!given || given === "New session...") return true;
-  const said = first.text.replace(QUOTE, "").trim();
-  if (said === given) return true;
+  if (first.text === given) return true;
   const start = given.endsWith("...") && given.slice(0, -3).trim();
-  return !!start && said.startsWith(start);
+  return !!start && first.text.startsWith(start);
 }
 
 /** Normalize a model's reply into a usable title (exported for tests). */
@@ -117,7 +116,7 @@ export async function titleChat(
   const from = messages.findIndex((m) => m.files.length > 0 || !isGreeting(m.text));
   if (from < 0) return null;
   const topic = messages[from];
-  const shown = messages.slice(from, from + MESSAGES_SHOWN);
+  const shown = [topic, ...messages.slice(from + 1).slice(1 - MESSAGES_SHOWN)];
   const provider = agent?.resolved_provider;
   const isAnthropic = !provider || provider === "api_key" || provider === "claude_subscription";
   // Anthropic profiles often don't pin a model (the CLI picks a default), so
@@ -148,7 +147,7 @@ export async function titleChat(
       log?.error({ err, provider, model }, "title: generation failed");
     }
   }
-  return orWords ? heuristicTitle(topic.text.replace(QUOTE, "") || topic.files[0]) : null;
+  return orWords ? heuristicTitle(topic.text || topic.files[0]) : null;
 }
 
 /** Deterministic fallback when no model gives a title (no key, error, etc.). */
