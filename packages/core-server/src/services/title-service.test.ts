@@ -42,8 +42,8 @@ describe("titleChat()", () => {
 
 describe("isGreeting()", () => {
   it("tells a greeting from a request", () => {
-    for (const m of ["hi", "Hello!", "hey there 👋", "Hi, how are you?", "ça va ?", "test", "👋", "Good morning Claude"]) expect(isGreeting(m), m).toBe(true);
-    for (const m of ["hi, fix the build", "test the login page", "hello world in Rust", "What is 2+2?"]) expect(isGreeting(m), m).toBe(false);
+    for (const m of ["hi", "Hello!", "hey there 👋", "Hi, how are you?", "ça va ?", "test", "👋", "hi 👋🏼", "hello ❤️", "hey 👨‍💻", "Good morning Claude"]) expect(isGreeting(m), m).toBe(true);
+    for (const m of ["hi\n[q3.pdf]", "hi, fix the build", "test the login page", "hello world in Rust", "What is 2+2?"]) expect(isGreeting(m), m).toBe(false);
   });
 });
 
@@ -52,16 +52,18 @@ describe("isUnnamed()", () => {
     const first = "Explain in great detail\nthe entire history of Rome ";
     for (const name of [null, "", "New session...", "Explain in great detail\nthe entire...", first]) {
       expect(isUnnamed(name, first), String(name)).toBe(true);
-      expect(isUnnamed(name, `> what they quoted\n\n${first}`), `quoted ${name}`).toBe(true);
+      expect(isUnnamed(name, `[The user is replying to your message: "Done."]\n\n${first}`), `quoted ${name}`).toBe(true);
+      expect(isUnnamed(name, `${first.trim()}\n[score.pdf]`), `with a file ${name}`).toBe(true);
     }
-    for (const name of ["My project", "Investigating...", "Rome", "Explain"]) expect(isUnnamed(name, first), name).toBe(false);
+    for (const name of ["My project", "Investigating...", "Rome", "Explain", "..."]) expect(isUnnamed(name, first), name).toBe(false);
+    expect(isUnnamed("Deployment", "Help with my app\n\nDeployment")).toBe(false);
   });
 });
 
 describe("userMessages()", () => {
-  it("counts a message with only files by their names", () => {
+  it("includes the names of the files", () => {
     const said = (data: Record<string, unknown>) => ({ type: "user_message", data });
-    expect(userMessages([said({ text: "", files: [{ name: "score.pdf" }] }), { type: "text", data: { text: "ok" } }, said({ text: " " }), said({ text: "Read it" })])).toEqual(["score.pdf", "Read it"]);
+    expect(userMessages([said({ text: "", files: [{ name: "score.pdf" }] }), { type: "text", data: { text: "ok" } }, said({ text: " " }), said({ text: "hi", files: [{ name: "q3.pdf" }] })])).toEqual(["[score.pdf]", "hi\n[q3.pdf]"]);
   });
 });
 

@@ -51,27 +51,31 @@ const GREETING = /^(hi+|hello|hey+|yo|hola|bonjour|bonsoir|salut|coucou|hallo|pi
 
 /** Only a greeting or a test: says nothing about what the chat is for. */
 export function isGreeting(message: string): boolean {
-  const parts = message.replace(/\p{Extended_Pictographic}/gu, "").split(/[.,;:!?\n]+/).map((p) => p.trim()).filter(Boolean);
+  const parts = message.replace(/[\p{Extended_Pictographic}\p{Emoji_Modifier}\u200D\uFE0F]/gu, "").split(/[.,;:!?\n]+/).map((p) => p.trim()).filter(Boolean);
   return parts.every((p) => GREETING.test(p));
 }
 
-/** What the user said in the chat, in order. A message with only files counts
- *  by their names. */
+/** What the user said in the chat, in order, with the names of the files sent. */
 export function userMessages(events: { type: string; data: Record<string, unknown> }[]): string[] {
   return events
     .filter((e) => e.type === "user_message")
-    .map(({ data }) => (data.text as string)?.trim() || ((data.files as { name: string }[] | undefined) ?? []).map((f) => f.name).join(", "))
+    .map(({ data }) => [(data.text as string) ?? "", ...((data.files as { name: string }[] | undefined) ?? []).map((f) => `[${f.name}]`)].join("\n").trim())
     .filter(Boolean);
 }
 
+/** The line the Telegram plugin puts before a reply (its quoteLine). */
+const QUOTE = /^\[The user is replying to .*\]\n\n/;
+
 /** The chat still carries the name it started with, not one somebody chose or
  *  a title we gave it. That is the first message, whole or cut with "...", or
- *  "New session..." (Telegram). In Telegram the message may follow a quote. */
+ *  "New session..." (Telegram). `firstMessage` is as userMessages gives it. */
 export function isUnnamed(name: string | null | undefined, firstMessage: string): boolean {
   const given = name?.trim();
   if (!given || given === "New session...") return true;
-  const said = `\n\n${firstMessage.trim()}`;
-  return given.endsWith("...") ? said.includes(`\n\n${given.slice(0, -3).trim()}`) : said.endsWith(`\n\n${given}`);
+  const said = firstMessage.replace(QUOTE, "").trim();
+  if (said === given || said.startsWith(`${given}\n[`)) return true;
+  const start = given.endsWith("...") && given.slice(0, -3).trim();
+  return !!start && said.startsWith(start);
 }
 
 /** Normalize a model's reply into a usable title (exported for tests). */
@@ -136,7 +140,7 @@ export async function titleChat(
       log?.error({ err, provider, model }, "title: generation failed");
     }
   }
-  return orWords ? heuristicTitle(topic) : null;
+  return orWords ? heuristicTitle(topic.replace(QUOTE, "")) : null;
 }
 
 /** Deterministic fallback when no model gives a title (no key, error, etc.). */
