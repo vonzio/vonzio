@@ -6,7 +6,7 @@ import type { ApiKeyService } from "../services/api-key-service.js";
 import type { EventLog } from "../events/event-log.js";
 import type { Orchestrator } from "../orchestrator/orchestrator.js";
 import { ErrorCodes, errorResponse } from "../errors.js";
-import { generateTitle } from "../services/title-service.js";
+import { titleChat } from "../services/title-service.js";
 import { authorizeTenantAccess } from "../auth/user-auth.js";
 import { WORKSPACE_STATUSES, type Workspace, type WorkspaceStatus, type ContainerManager, type PreviewPortMode } from "@vonzio/shared";
 import { encrypt, decrypt } from "../auth/crypto.js";
@@ -345,7 +345,7 @@ export const workspaceRoutes = fp(
       return eventLog.read(request.params.id);
     });
 
-    // Generate a smart title using Claude Haiku
+    // Name the chat from what was said in it
     server.post<{ Params: { id: string } }>("/v1/workspaces/:id/generate-title", async (request, reply) => {
       if (!profileService || !eventLog) {
         return reply.code(501).send(errorResponse(ErrorCodes.INTERNAL_ERROR, "Not configured"));
@@ -358,35 +358,15 @@ export const workspaceRoutes = fp(
         return reply.code(404).send(errorResponse(ErrorCodes.NOT_FOUND, "Workspace not found"));
       }
 
-      // Read first user message and last assistant response from event log
       const events = eventLog.read(request.params.id);
-      const userMsg = events.find((e) => e.type === "user_message");
-      const textEvents = events.filter((e) => e.type === "text");
-      const lastText = textEvents[textEvents.length - 1];
-      if (!userMsg) {
-        return { name: workspace.name ?? "Untitled" };
-      }
+      const messages = events.filter((e) => e.type === "user_message").map((e) => (e.data.text as string) ?? "").filter((text) => text.trim());
+      const lastText = events.filter((e) => e.type === "text").at(-1);
 
-      const prompt = (userMsg.data.text as string).slice(0, 200);
-      const response = (lastText?.data?.text as string ?? "").slice(0, 200);
-
-      // Title via the workspace's ACTIVE model/provider — honoring the
-      // per-workspace key + model overrides. Single shared path (Anthropic /
-      // Ollama / OpenAI alike).
-      const resolved = await profileService.getResolved(workspace.profile_id, {
+      // Honors the per-workspace key + model overrides (see ws/handler).
+      const resolved = messages.length ? await profileService.getResolved(workspace.profile_id, {
         apiKeyIdOverride: workspace.api_key_id_override ?? undefined,
-      });
-      const title = await generateTitle(prompt, response, {
-        apiKey: resolved?.resolved_api_key,
-        provider: resolved?.resolved_provider,
-        baseUrl: resolved?.resolved_base_url,
-        accountId: resolved?.resolved_account_id,
-        // Prefer the model that actually ran this workspace's last turn — it's
-        // consistent with resolved_provider. model_override ?? resolved.model can
-        // desync from the provider (profile default model vs a switched-to key)
-        // and 404 — see the ws/handler post-turn hook for the full rationale.
-        model: workspace.last_run_model ?? workspace.model_override ?? resolved?.model,
-      });
+      }) : null;
+      const title = resolved && await titleChat(messages, (lastText?.data?.text as string) ?? "", resolved, workspace.last_run_model ?? workspace.model_override);
       if (title) {
         await workspaceService.update(request.params.id, { name: title });
         return { name: title };

@@ -1,5 +1,57 @@
-import { describe, it, expect } from "vitest";
-import { clean, heuristicTitle } from "./title-service.js";
+import { beforeEach, describe, it, expect, vi } from "vitest";
+import { clean, heuristicTitle, isGreeting, isUnnamed, titleChat, type TitleAgent } from "./title-service.js";
+import { completeText } from "./byok-connection.js";
+
+vi.mock("./byok-connection.js", () => ({ completeText: vi.fn() }));
+const ask = vi.mocked(completeText);
+
+describe("titleChat()", () => {
+  const agent = { resolved_provider: "openai", resolved_api_key: "k", resolved_api_key_id: "key", api_key_id: "key", model: "big", small_model: "small" } as TitleAgent;
+  const models = () => ask.mock.calls.map((c) => c[1]);
+  beforeEach(() => { ask.mockReset(); ask.mockResolvedValue("Sheet Music Recognition"); });
+
+  it("waits for a topic, then names the chat after it", async () => {
+    expect(await titleChat(["hi"], "Hello! How can I help?", agent, "big")).toBeNull();
+    expect(ask).not.toHaveBeenCalled();
+    expect(await titleChat(["hi", "Read these 90 pages of sheet music"], "Sure.", agent, "big")).toBe("Sheet Music Recognition");
+    expect(JSON.stringify(ask.mock.calls[0][2])).toContain("90 pages of sheet music");
+    ask.mockResolvedValue("None.");
+    expect(await titleChat(["so, here we are"], "Indeed.", agent, "big")).toBeNull();
+  });
+
+  it("asks the small model first, and the main one if that fails", async () => {
+    await titleChat(["Fix the build"], "", agent, "big");
+    expect(models()).toEqual(["small"]);
+    ask.mockReset().mockRejectedValueOnce(new Error("404")).mockResolvedValueOnce("Build Fix");
+    expect(await titleChat(["Fix the build"], "", agent, "big")).toBe("Build Fix");
+    expect(models()).toEqual(["small", "big"]);
+  });
+
+  it("leaves the small model out when the chat runs on another key", async () => {
+    await titleChat(["Fix the build"], "", { ...agent, resolved_api_key_id: "other" }, "theirs");
+    expect(models()).toEqual(["theirs"]);
+  });
+
+  it("uses the words of the first real message when no model answers", async () => {
+    ask.mockRejectedValue(new Error("down"));
+    expect(await titleChat(["hello", "please fix the build"], "", agent, "big")).toBe("Fix the build");
+    expect(await titleChat(["please fix the build"], "", null, null)).toBe("Fix the build");
+  });
+});
+
+describe("isGreeting()", () => {
+  it("tells a greeting from a request", () => {
+    for (const m of ["hi", "Hello!", "hey there 👋", "Hi, how are you?", "ça va ?", "test", "👋", "Good morning Claude"]) expect(isGreeting(m), m).toBe(true);
+    for (const m of ["hi, fix the build", "test the login page", "hello world in Rust", "What is 2+2?"]) expect(isGreeting(m), m).toBe(false);
+  });
+});
+
+describe("isUnnamed()", () => {
+  it("only counts a name the chat started with", () => {
+    for (const name of [null, "", "New session...", "Explain in great detail the entire...", "hi"]) expect(isUnnamed(name, "hi "), String(name)).toBe(true);
+    for (const name of ["My project", "Workspace cleanup", "A title of more than forty-five characters, by hand"]) expect(isUnnamed(name, "hi"), name).toBe(false);
+  });
+});
 
 describe("title-service clean()", () => {
   it("returns null for empty/whitespace", () => {
