@@ -102,6 +102,12 @@ describe("title-service clean()", () => {
     expect(clean("Let me think about this...\n\nTogo's President")).toBe("Togo's President");
   });
 
+  it("drops control tokens a local model leaks", () => {
+    expect(clean("NONE<channel|>NONE")).toBe("NONE");
+    expect(clean("Sheet music to MIDI<|im_end|>")).toBe("Sheet music to MIDI");
+    expect(clean("Compare a<b and b>c")).toBe("Compare a<b and b>c");
+  });
+
   it("rejects an over-long reply (likely a paragraph, not a title)", () => {
     const long = "x".repeat(120);
     expect(clean(long)).toBeNull();

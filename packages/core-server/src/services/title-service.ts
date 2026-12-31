@@ -89,7 +89,8 @@ export function clean(raw: string | undefined | null): string | null {
   // Reasoning/instruct models often wrap the title: take the last non-empty
   // line (the answer usually comes after any preamble), drop a leading
   // "Title:" label, strip surrounding quotes + trailing punctuation.
-  const lastLine = raw.split("\n").map((l) => l.trim()).filter(Boolean).pop() ?? "";
+  // Some local models leak their control tokens (<channel|>, <|im_end|>).
+  const lastLine = raw.split(/\n|<\|\w+\|?>|<\w+\|>/).map((l) => l.trim()).filter(Boolean).pop() ?? "";
   const title = lastLine
     .replace(/^title\s*[:\-]\s*/i, "")
     .replace(/^["'`]|["'`]$/g, "")
