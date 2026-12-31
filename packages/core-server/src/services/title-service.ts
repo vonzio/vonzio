@@ -147,7 +147,7 @@ export async function titleChat(
       log?.error({ err, provider, model }, "title: generation failed");
     }
   }
-  return orWords ? heuristicTitle(topic.text || topic.files[0]) : null;
+  return orWords ? heuristicTitle(isGreeting(topic.text) ? topic.files[0] : topic.text) : null;
 }
 
 /** Deterministic fallback when no model gives a title (no key, error, etc.). */

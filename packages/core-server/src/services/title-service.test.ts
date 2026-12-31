@@ -27,7 +27,7 @@ describe("titleChat()", () => {
     await titleChat([{ text: "hi", files: ["q3-report.pdf"] }], "", agent, "big");
     expect(JSON.stringify(ask.mock.calls[1][2])).toContain("q3-report.pdf");
     ask.mockRejectedValue(new Error("down"));
-    expect(await titleChat([{ text: "", files: ["score.pdf"] }], "", agent, "big", { orWords: true })).toBe("Score.pdf");
+    expect(await titleChat([{ text: "hi", files: ["score.pdf"] }], "", agent, "big", { orWords: true })).toBe("Score.pdf");
   });
 
   it("asks the small model first, and the main one if that fails", async () => {
