@@ -29,7 +29,7 @@ const TITLE_SYSTEM =
   "You generate a single short chat title. Reply with ONLY the title — no preamble, no quotes, no reasoning. " +
   `If the user has only greeted, made small talk or tested the chat, there is nothing to name yet: reply ${NO_TOPIC}.`;
 
-/** How much of the chat the model sees: enough for its topic. */
+/** How much of the chat the model sees, from the first message with a topic. */
 const MESSAGES_SHOWN = 5;
 const MESSAGE_CHARS = 300;
 
@@ -38,11 +38,11 @@ type Logger = {
   error: (obj: Record<string, unknown>, msg?: string) => void;
 };
 
-function buildPrompt(messages: string[], response: string): string {
+function buildPrompt(messages: UserMessage[], response: string): string {
   return (
     "Generate a very short title (3-6 words, no quotes, no punctuation) " +
     "summarizing this conversation topic:\n\n" +
-    messages.slice(-MESSAGES_SHOWN).map((m) => `User: ${m.slice(0, MESSAGE_CHARS)}`).join("\n") +
+    messages.map((m) => `User: ${m.text.slice(0, MESSAGE_CHARS)}${m.files.length ? ` [files: ${m.files.join(", ").slice(0, MESSAGE_CHARS)}]` : ""}`).join("\n") +
     `\nAssistant: ${response.slice(0, MESSAGE_CHARS)}`
   );
 }
@@ -55,12 +55,18 @@ export function isGreeting(message: string): boolean {
   return parts.every((p) => GREETING.test(p));
 }
 
-/** What the user said in the chat, in order, with the names of the files sent. */
-export function userMessages(events: { type: string; data: Record<string, unknown> }[]): string[] {
+/** One message of the user: what they wrote, and the names of the files sent. */
+export interface UserMessage { text: string; files: string[] }
+
+/** What the user said in the chat, in order. */
+export function userMessages(events: { type: string; data: Record<string, unknown> }[]): UserMessage[] {
   return events
     .filter((e) => e.type === "user_message")
-    .map(({ data }) => [(data.text as string) ?? "", ...((data.files as { name: string }[] | undefined) ?? []).map((f) => `[${f.name}]`)].join("\n").trim())
-    .filter(Boolean);
+    .map(({ data }) => ({
+      text: ((data.text as string) ?? "").trim(),
+      files: ((data.files as { name: string }[] | undefined) ?? []).map((f) => f.name),
+    }))
+    .filter((m) => m.text || m.files.length);
 }
 
 /** The line the Telegram plugin puts before a reply (its quoteLine). */
@@ -68,12 +74,12 @@ const QUOTE = /^\[The user is replying to .*\]\n\n/;
 
 /** The chat still carries the name it started with, not one somebody chose or
  *  a title we gave it. That is the first message, whole or cut with "...", or
- *  "New session..." (Telegram). `firstMessage` is as userMessages gives it. */
-export function isUnnamed(name: string | null | undefined, firstMessage: string): boolean {
+ *  "New session..." (Telegram). */
+export function isUnnamed(name: string | null | undefined, first: UserMessage): boolean {
   const given = name?.trim();
   if (!given || given === "New session...") return true;
-  const said = firstMessage.replace(QUOTE, "").trim();
-  if (said === given || said.startsWith(`${given}\n[`)) return true;
+  const said = first.text.replace(QUOTE, "").trim();
+  if (said === given) return true;
   const start = given.endsWith("...") && given.slice(0, -3).trim();
   return !!start && said.startsWith(start);
 }
@@ -101,15 +107,17 @@ export function clean(raw: string | undefined | null): string | null {
  * `orWords`: then the words of the first message that has a topic.
  */
 export async function titleChat(
-  messages: string[],
+  messages: UserMessage[],
   response: string,
   agent: TitleAgent | null | undefined,
   /** The model that wrote the reply. It belongs to the agent's current key. */
   lastModel: string | null | undefined,
   { orWords = false, log }: { orWords?: boolean; log?: Logger } = {},
 ): Promise<string | null> {
-  const topic = messages.find((m) => !isGreeting(m));
-  if (!topic) return null;
+  const from = messages.findIndex((m) => m.files.length > 0 || !isGreeting(m.text));
+  if (from < 0) return null;
+  const topic = messages[from];
+  const shown = messages.slice(from, from + MESSAGES_SHOWN);
   const provider = agent?.resolved_provider;
   const isAnthropic = !provider || provider === "api_key" || provider === "claude_subscription";
   // Anthropic profiles often don't pin a model (the CLI picks a default), so
@@ -124,7 +132,7 @@ export async function titleChat(
         model,
         {
           system: TITLE_SYSTEM,
-          messages: [{ role: "user", content: buildPrompt(messages, response) }],
+          messages: [{ role: "user", content: buildPrompt(shown, response) }],
           // Reasoning models spend tokens "thinking" before the answer; a tiny
           // budget leaves the text empty. Give room to finish, then clean() takes
           // the short title from the tail.
@@ -140,7 +148,7 @@ export async function titleChat(
       log?.error({ err, provider, model }, "title: generation failed");
     }
   }
-  return orWords ? heuristicTitle(topic.replace(QUOTE, "")) : null;
+  return orWords ? heuristicTitle(topic.text.replace(QUOTE, "") || topic.files[0]) : null;
 }
 
 /** Deterministic fallback when no model gives a title (no key, error, etc.). */

@@ -51,6 +51,17 @@ describe("naming a chat", () => {
     expect(completeText).toHaveBeenCalledTimes(1);
   });
 
+  it("asks once when turns end faster than the model answers", async () => {
+    said = ["Fix the build"];
+    vi.mocked(completeText).mockImplementation(() => new Promise((resolve) => setTimeout(() => resolve("Build Fix"), 50)));
+    workspace.name = null;
+    await answer();
+    await answer();
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(workspace.name).toBe("Build Fix");
+    expect(completeText).toHaveBeenCalledTimes(1);
+  });
+
   it("leaves a name somebody gave it, also while it is being named", async () => {
     workspace.name = "My project";
     said = ["Fix the build"];

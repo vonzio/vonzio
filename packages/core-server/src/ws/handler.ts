@@ -161,8 +161,9 @@ export function setupWsHandler(
     relayToSubscribers(taskId, sessionId, { type: "goal_stop", task_id: taskId, session_id: sessionId, ...info });
   });
 
-  // Chats whose first message is also their title: no need to ask again.
-  const namedAsSaid = new Set<string>();
+  // Chats named or being named: a title may read like the first message, and
+  // turns may end faster than a model gives a title.
+  const named = new Set<string>();
   orchestrator.on("task:done", async (taskId: string, sessionId: string | undefined, result?: { text: string; input_tokens?: number; output_tokens?: number; cost_usd?: number; billing?: "metered" | "flat" }) => {
     if (sessionId) {
       const rawText = result?.text;
@@ -203,17 +204,18 @@ export function setupWsHandler(
           // On every turn until the chat has a name: the first one may have
           // been a greeting, or have failed. Never over a name somebody chose.
           const name = workspace.name ?? "";
-          if (!messages.length || namedAsSaid.has(sessionId) || !isUnnamed(name, messages[0])) return;
+          if (!messages.length || named.has(sessionId) || !isUnnamed(name, messages[0])) return;
 
           // Honors the per-workspace key + model overrides (not just the
           // profile default). The model that ACTUALLY produced this turn is
           // consistent with resolved_provider (the same api_key_id_override ran
           // it); model_override ?? resolved.model can desync from the provider.
+          named.add(sessionId);
           const resolved = await opts.profileService.getResolved(workspace.profile_id, {
             apiKeyIdOverride: workspace.api_key_id_override ?? undefined,
           });
           const title = await titleChat(messages, result.text, resolved, workspace.last_run_model ?? workspace.model_override, { orWords: true, log: wsLog as any });
-          if (title && title === name) namedAsSaid.add(sessionId);
+          if (!title) named.delete(sessionId);
           // Renamed meanwhile: that name stays. Or deleted.
           const now = opts.sessionRegistry.get(sessionId);
           if (!title || title === name || !now || (now.name ?? "") !== name) return;
@@ -223,7 +225,10 @@ export function setupWsHandler(
             session_id: sessionId,
             name: title,
           });
-        } catch (err) { wsLog?.error({ err, sessionId }, "Title generation failed"); }
+        } catch (err) {
+          named.delete(sessionId);
+          wsLog?.error({ err, sessionId }, "Title generation failed");
+        }
       })();
     } else {
       connectionManager.sendToTask(taskId, { type: "done", task_id: taskId, result_text: result?.text });
