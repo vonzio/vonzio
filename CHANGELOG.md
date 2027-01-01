@@ -15,6 +15,11 @@ All notable changes to vonzio OSS core are recorded here. Releases are cut as
 
 ### Added
 
+- **Chats are named after their topic.** A chat that starts with "hi" gets its
+  name once there is something to name it after, instead of "Simple greeting
+  exchange" for good. So does one whose first message failed or was stopped. The
+  agent's small model writes the name when it has one. A name you give a chat
+  yourself is never replaced.
 - **Agents are only stopped when they are stuck.** A turn used to end after 30
   minutes, however busy it was. The 30 minutes now count time without any
   activity (`TASK_IDLE_TIMEOUT_SECONDS`), and a busy turn may take up to 4 hours
